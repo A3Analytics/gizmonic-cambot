@@ -1,0 +1,19 @@
+# Overlay for the face-masking prototype (milestone M6a). Build with:
+#   idf.py -B build-privacy -D SDKCONFIG=build-privacy/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.privacy" \
+#     -D CAMBOT_DEPENDENCIES_LOCK=dependencies.privacy.lock build
+CONFIG_CAMBOT_PRIVACY=y
+CONFIG_CAMBOT_PRIVACY_FACE_DETECT=y
+
+# esp-dl and the msr+mnp model do not fit the 1.5 MB single_app_large app.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_privacy.csv"
+
+# Model weights in flash rodata (mmapped, no extra partition to flash).
+CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
+CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+CONFIG_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+
+# Link only the esp-dl operators the face model uses (human_face_detect
+# registers its .espdl files for stripping).
+CONFIG_ESPDL_COMPILE_STRIP=y

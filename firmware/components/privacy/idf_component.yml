@@ -1,0 +1,10 @@
+dependencies:
+  # Only fetched when the privacy build flag is on, so the default build is unchanged.
+  espressif/esp_new_jpeg:
+    version: "^1.0.2"
+    rules:
+      - if: "$CONFIG{CAMBOT_PRIVACY} == True"
+  espressif/human_face_detect:
+    version: "0.5.3"
+    rules:
+      - if: "$CONFIG{CAMBOT_PRIVACY_FACE_DETECT} == True"

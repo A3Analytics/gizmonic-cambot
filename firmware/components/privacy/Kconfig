@@ -1,0 +1,59 @@
+menu "Cambot privacy"
+
+    config CAMBOT_PRIVACY
+        bool "Mask faces in every frame that leaves the device"
+        default n
+        help
+            Egress stage (M6a). LAN frame endpoints, clip.mjpg, the MCP frame
+            tools and the model calls in the indexer pass each JPEG through
+            cambot_privacy_filter() before sending. The card copy is not
+            changed. Off: frames leave unchanged and /api/v1/status reports
+            "privacy":{"enabled":false}.
+
+    # No "depends on": the component manager reads this symbol to decide
+    # whether to fetch esp-dl, and Kconfig drops symbols whose dependency is
+    # off. The code uses it only together with CAMBOT_PRIVACY.
+    config CAMBOT_PRIVACY_FACE_DETECT
+        bool "Detect faces with esp-dl human_face_detect (needs CAMBOT_PRIVACY)"
+        default n
+        help
+            Pulls espressif/human_face_detect and esp-dl (about 0.5 MB of
+            flash with the msr+mnp model), so the app partition must be
+            larger than the 1.5 MB single_app_large layout. Use
+            sdkconfig.privacy, which selects partitions_privacy.csv.
+            Off: no detector, so every outbound frame is masked whole.
+
+    config CAMBOT_PRIVACY_USE_ESPDL
+        bool
+        default y if CAMBOT_PRIVACY && CAMBOT_PRIVACY_FACE_DETECT
+
+    config CAMBOT_PRIVACY_TIMEOUT_MS
+        int "Wait for the privacy worker, ms"
+        depends on CAMBOT_PRIVACY
+        range 200 10000
+        default 1500
+        help
+            A caller that waits longer than this sends nothing (fail closed).
+
+    config CAMBOT_PRIVACY_SCORE_PCT
+        int "Face score threshold, percent"
+        depends on CAMBOT_PRIVACY_USE_ESPDL
+        range 5 95
+        default 35
+        help
+            Lower than the model default of 50: a false mask costs a few
+            pixels, a missed face leaves the device.
+
+    config CAMBOT_PRIVACY_PAD_PCT
+        int "Grow each face box by this percent per side"
+        depends on CAMBOT_PRIVACY
+        range 0 100
+        default 30
+
+    config CAMBOT_PRIVACY_JPEG_QUALITY
+        int "Quality of re-encoded frames"
+        depends on CAMBOT_PRIVACY
+        range 30 95
+        default 80
+
+endmenu
