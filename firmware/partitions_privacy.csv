@@ -1,7 +1,0 @@
-# Same nvs and phy_init offsets as single_app_large, so flashing this table
-# keeps the camera's NVS (token, Wi-Fi). Only the app partition grows,
-# from 1.5 MB to 4 MB, for esp-dl and the face model.
-# Name,     Type, SubType, Offset,   Size
-nvs,        data, nvs,     0x9000,   0x6000
-phy_init,   data, phy,     0xf000,   0x1000
-factory,    app,  factory, 0x10000,  4M

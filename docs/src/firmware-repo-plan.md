@@ -74,7 +74,7 @@ current path.
 | `recorder` | Prefer 1 | Grab VGA JPEG, copy to PSRAM, append segment + idx, eviction |
 | `indexer` | Prefer 0 | Motion score, keyframe policy, GPT/JEV calls, JSONL index/events |
 | `httpd` | 0 (with Wi-Fi) | REST, MCP, frame and clip serving |
-| `privacy` | 1, priority 2 | Build flag only: face detection and masking for outbound frames (section 14) |
+| `privacy` | 1, priority 2 | Face detection and masking for outbound frames, on by default (section 14) |
 | Registrar (host) | — | Live UI, noul editor, ask, SQLite index history, perf/dev switches |
 
 **Rule:** the recorder never waits on the model. If the SD card stalls, capture
@@ -87,8 +87,13 @@ registrar to poll the live frame every 0.5 s. Flag file:
 `/sdcard/cambot/high_perf`.
 
 **Memory:** 8 MB PSRAM holds camera buffers, JPEG copies for indexing and HTTP
-bodies. **Flash:** single bring-up app image for now; dual OTA slots remain
-planned.
+bodies. **Flash:** `firmware/partitions.csv` holds two 6 MB app slots
+(`ota_0`, `ota_1`), a 64 KB NVS, OTA data and a 64 KB core dump partition.
+The bootloader rolls back to the previous slot if a new image never marks
+itself valid; `bringup.c` marks it valid once the camera, web server, recorder
+and masking have started. Updates over Wi-Fi (M5) are not built yet. A board
+flashed with the older single-slot table needs one full erase before its first
+flash with this table, which clears its stored Wi-Fi settings and token.
 
 ## 4. Storage format on the SD card
 
@@ -245,8 +250,8 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 | M3 | Motion, on-device GPT + JEV, nouls, registrar live UI | **Done** |
 | M4a | MCP on camera; registrar ask + SQLite history | **Done** |
 | M4b | On-board `/ask`, marks, richer index/events HTTP | Planned |
-| M5 | OTA rollback, encrypted builds, second BSP | Planned |
-| M6a | Face masking on egress: every frame that leaves the device (section 14) | **Prototype** (builds; hardware checks open) |
+| M5 | OTA updates, encrypted builds, second BSP | Partition layout and rollback done; rest planned |
+| M6a | Face masking on egress: every frame that leaves the device (section 14) | **In the default build** (hardware checks open) |
 | M6b | Face masking at rest: deferred rewrite of card segments (section 14.5) | Planned |
 | Later | Embeddings, multi-camera hub | Planned |
 
@@ -317,7 +322,7 @@ stripping on):
 | Resource | Default build | Privacy build | Notes |
 |---|---|---|---|
 | App image | 1,285,413 B | 2,191,913 B (+906 KB) (*measured*) | esp-dl 558 KB code, model 191.5 KB, esp_new_jpeg 91 KB, `privacy` 3.5 KB. Without `CONFIG_ESPDL_COMPILE_STRIP` the image is 2.89 MB. |
-| App partition | 1.5 MB `single_app_large`, 16% free | 4 MB `partitions_privacy.csv`, 48% free | The privacy image does not fit 1.5 MB. The new table keeps `nvs` and `phy_init` at the same offsets, so the token and Wi-Fi settings survive. Flash is 16 MB, so dual 4 MB OTA slots (M5) still fit. |
+| App partition | 1.5 MB `single_app_large`, 16% free | 6 MB OTA slot in `partitions.csv`, 65% free | The masking image does not fit 1.5 MB. The two-slot table moves NVS and the app, so the first flash with it needs a full erase. |
 | Static internal RAM (DIRAM) | 150,331 B used, 191,429 B free | 165,699 B used, 176,061 B free (+15.4 KB) (*measured*) | esp-dl and esp_new_jpeg globals and fast paths. This is the RAM the SD DMA and TLS fight over (section 3), so check `internal_block` on hardware. |
 | PSRAM per frame | — | input copy (up to 120 KB) + 900 KB RGB888 VGA, + up to 450 KB encoder output when masking, trimmed to the JPEG size after encode (*from code*) | Peak about 1.5 MB while a frame is masked. Freed after each frame. |
 | PSRAM for the model | — | not yet measured | Reported as `load_psram` and `load_internal` in `/api/v1/status` after boot. |
@@ -393,19 +398,11 @@ shape only; none are measured):
 
 With the flag off it is `{"enabled":false}` and frames pass unchanged.
 
-**Build flag.** `CONFIG_CAMBOT_PRIVACY` (default off) and
-`CONFIG_CAMBOT_PRIVACY_FACE_DETECT`. The component manager fetches esp-dl,
-`human_face_detect` and `esp_new_jpeg` only when they are on, so the default
-build is unchanged apart from the status field. The overlay turns both on,
-selects the 4 MB partition table and esp-dl operator stripping, and keeps its
-own lock file:
-
-```sh
-cd firmware
-idf.py -B build-privacy -D SDKCONFIG=build-privacy/sdkconfig \
-  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.privacy" \
-  -D CAMBOT_DEPENDENCIES_LOCK=dependencies.privacy.lock build
-```
+**Build flag.** `CONFIG_CAMBOT_PRIVACY` and
+`CONFIG_CAMBOT_PRIVACY_FACE_DETECT` are on in `sdkconfig.defaults`, together
+with esp-dl operator stripping and the face model in flash rodata, so a plain
+`idf.py build` includes masking. The component manager fetches esp-dl,
+`human_face_detect` and `esp_new_jpeg` only while these flags are on.
 
 `CAMBOT_PRIVACY` without `FACE_DETECT` is a valid, smaller build: no detector,
 so every outbound frame is masked whole. It suits deployments where nobody
@@ -466,11 +463,13 @@ open segment.
 
 ### 14.7 Hardware checks still to do
 
-Nothing above has run on the board. The board was in use by another session,
-so this branch was built and not flashed.
+Nothing above has been checked on a board yet. The prototype was flashed once
+(December 2026), but that board's camera sensor failed to start under every
+firmware, including the build that ran on it before; checks wait for a
+replacement sensor.
 
-1. Flash the privacy build with the new partition table (no erase needed;
-   `nvs` stays at `0x9000`). Confirm `privacy=ready`, `load_ms`,
+1. Erase the board once, then flash the default build with the two-slot
+   partition table. Confirm `privacy=ready`, `load_ms`,
    `load_internal` and `load_psram` in the boot log and status.
 2. Measure `last_ms` and `avg_ms` for clear and masked frames with recording,
    indexing and TLS running; compare with section 14.1.

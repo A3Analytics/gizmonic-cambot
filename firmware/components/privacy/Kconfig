@@ -2,7 +2,7 @@ menu "Cambot privacy"
 
     config CAMBOT_PRIVACY
         bool "Mask faces in every frame that leaves the device"
-        default n
+        default y
         help
             Egress stage (M6a). LAN frame endpoints, clip.mjpg, the MCP frame
             tools and the model calls in the indexer pass each JPEG through
@@ -15,12 +15,11 @@ menu "Cambot privacy"
     # off. The code uses it only together with CAMBOT_PRIVACY.
     config CAMBOT_PRIVACY_FACE_DETECT
         bool "Detect faces with esp-dl human_face_detect (needs CAMBOT_PRIVACY)"
-        default n
+        default y
         help
             Pulls espressif/human_face_detect and esp-dl (about 0.5 MB of
-            flash with the msr+mnp model), so the app partition must be
-            larger than the 1.5 MB single_app_large layout. Use
-            sdkconfig.privacy, which selects partitions_privacy.csv.
+            flash with the msr+mnp model). It fits the 6 MB app slots in
+            partitions.csv.
             Off: no detector, so every outbound frame is masked whole.
 
     config CAMBOT_PRIVACY_USE_ESPDL

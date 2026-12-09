@@ -390,7 +390,7 @@ index/events</td>
 <tr>
 <td><code>privacy</code></td>
 <td>1, priority 2</td>
-<td>Build flag only: face detection and masking for outbound frames
+<td>Face detection and masking for outbound frames, on by default
 (section 14)</td>
 </tr>
 <tr>
@@ -411,8 +411,15 @@ pace, flushes the card less often and tells the registrar to poll the
 live frame every 0.5 s. Flag file:
 <code>/sdcard/cambot/high_perf</code>.</p>
 <p><strong>Memory:</strong> 8 MB PSRAM holds camera buffers, JPEG copies
-for indexing and HTTP bodies. <strong>Flash:</strong> single bring-up
-app image for now; dual OTA slots remain planned.</p>
+for indexing and HTTP bodies. <strong>Flash:</strong>
+<code>firmware/partitions.csv</code> holds two 6 MB app slots
+(<code>ota_0</code>, <code>ota_1</code>), a 64 KB NVS, OTA data and a 64
+KB core dump partition. The bootloader rolls back to the previous slot
+if a new image never marks itself valid; <code>bringup.c</code> marks it
+valid once the camera, web server, recorder and masking have started.
+Updates over Wi-Fi (M5) are not built yet. A board flashed with the
+older single-slot table needs one full erase before its first flash with
+this table, which clears its stored Wi-Fi settings and token.</p>
 <h2 id="storage-format-on-the-sd-card">4. Storage format on the SD
 card</h2>
 <p>Root: <code>/sdcard/cambot</code> (<code>CAMBOT_ROOT</code>). Host
@@ -722,14 +729,14 @@ running registrar.</li>
 </tr>
 <tr>
 <td>M5</td>
-<td>OTA rollback, encrypted builds, second BSP</td>
-<td>Planned</td>
+<td>OTA updates, encrypted builds, second BSP</td>
+<td>Partition layout and rollback done; rest planned</td>
 </tr>
 <tr>
 <td>M6a</td>
 <td>Face masking on egress: every frame that leaves the device (section
 14)</td>
-<td><strong>Prototype</strong> (builds; hardware checks open)</td>
+<td><strong>In the default build</strong> (hardware checks open)</td>
 </tr>
 <tr>
 <td>M6b</td>
@@ -912,11 +919,9 @@ operator stripping on):</p>
 <tr>
 <td>App partition</td>
 <td>1.5 MB <code>single_app_large</code>, 16% free</td>
-<td>4 MB <code>partitions_privacy.csv</code>, 48% free</td>
-<td>The privacy image does not fit 1.5 MB. The new table keeps
-<code>nvs</code> and <code>phy_init</code> at the same offsets, so the
-token and Wi-Fi settings survive. Flash is 16 MB, so dual 4 MB OTA slots
-(M5) still fit.</td>
+<td>6 MB OTA slot in <code>partitions.csv</code>, 65% free</td>
+<td>The masking image does not fit 1.5 MB. The two-slot table moves NVS
+and the app, so the first flash with it needs a full erase.</td>
 </tr>
 <tr>
 <td>Static internal RAM (DIRAM)</td>
@@ -1101,17 +1106,13 @@ measured):</p>
 <span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;load_ms&quot;</span><span class="fu">:</span><span class="dv">350</span><span class="fu">,</span><span class="dt">&quot;load_internal&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span><span class="dt">&quot;load_psram&quot;</span><span class="fu">:</span><span class="dv">300000</span><span class="fu">}</span></span></code></pre></div>
 <p>With the flag off it is <code>{&quot;enabled&quot;:false}</code> and frames
 pass unchanged.</p>
-<p><strong>Build flag.</strong> <code>CONFIG_CAMBOT_PRIVACY</code>
-(default off) and <code>CONFIG_CAMBOT_PRIVACY_FACE_DETECT</code>. The
-component manager fetches esp-dl, <code>human_face_detect</code> and
-<code>esp_new_jpeg</code> only when they are on, so the default build is
-unchanged apart from the status field. The overlay turns both on,
-selects the 4 MB partition table and esp-dl operator stripping, and
-keeps its own lock file:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> firmware</span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">idf.py</span> <span class="at">-B</span> build-privacy <span class="at">-D</span> SDKCONFIG=build-privacy/sdkconfig <span class="dt">\</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-D</span> SDKCONFIG_DEFAULTS=<span class="st">&quot;sdkconfig.defaults;sdkconfig.privacy&quot;</span> <span class="dt">\</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-D</span> CAMBOT_DEPENDENCIES_LOCK=dependencies.privacy.lock build</span></code></pre></div>
+<p><strong>Build flag.</strong> <code>CONFIG_CAMBOT_PRIVACY</code> and
+<code>CONFIG_CAMBOT_PRIVACY_FACE_DETECT</code> are on in
+<code>sdkconfig.defaults</code>, together with esp-dl operator stripping
+and the face model in flash rodata, so a plain <code>idf.py build</code>
+includes masking. The component manager fetches esp-dl,
+<code>human_face_detect</code> and <code>esp_new_jpeg</code> only while
+these flags are on.</p>
 <p><code>CAMBOT_PRIVACY</code> without <code>FACE_DETECT</code> is a
 valid, smaller build: no detector, so every outbound frame is masked
 whole. It suits deployments where nobody needs a sharp remote view.</p>
@@ -1252,14 +1253,15 @@ labels or screens.</li>
 </ul>
 <h3 id="hardware-checks-still-to-do">14.7 Hardware checks still to
 do</h3>
-<p>Nothing above has run on the board. The board was in use by another
-session, so this branch was built and not flashed.</p>
+<p>Nothing above has been checked on a board yet. The prototype was
+flashed once (December 2026), but that board’s camera sensor failed to
+start under every firmware, including the build that ran on it before;
+checks wait for a replacement sensor.</p>
 <ol type="1">
-<li>Flash the privacy build with the new partition table (no erase
-needed; <code>nvs</code> stays at <code>0x9000</code>). Confirm
-<code>privacy=ready</code>, <code>load_ms</code>,
-<code>load_internal</code> and <code>load_psram</code> in the boot log
-and status.</li>
+<li>Erase the board once, then flash the default build with the two-slot
+partition table. Confirm <code>privacy=ready</code>,
+<code>load_ms</code>, <code>load_internal</code> and
+<code>load_psram</code> in the boot log and status.</li>
 <li>Measure <code>last_ms</code> and <code>avg_ms</code> for clear and
 masked frames with recording, indexing and TLS running; compare with
 section 14.1.</li>

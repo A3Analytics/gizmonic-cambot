@@ -17,6 +17,7 @@
 #include "esp_http_server.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_ota_ops.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -310,6 +311,12 @@ void app_main(void) {
     cambot_recorder_start(camera_lock);
     cambot_privacy_start();
     cambot_llm_drivers_ready();
+    /* The camera, web server, recorder and masking all started, so this image
+     * is good. After an update over Wi-Fi the bootloader returns to the
+     * previous image if a new one reboots before reaching this point. */
+    esp_err_t valid = esp_ota_mark_app_valid_cancel_rollback();
+    printf("ota slot=%s valid=%s\n", esp_ota_get_running_partition()->label,
+           valid == ESP_OK ? "yes" : esp_err_to_name(valid));
     printf("llm openai=%s anthropic=%s jev=%s\n", CAMBOT_MODEL_KEY[0] ? "set" : "missing",
            CAMBOT_ANTHROPIC_KEY[0] ? "set" : "missing", CAMBOT_JEV_KEY[0] ? "set" : "missing");
     xTaskCreate(register_task, "register", 8192, NULL, 5, NULL);

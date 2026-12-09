@@ -1,0 +1,13 @@
+# Flash layout for the 16 MB FORIOT ESP32-S3-CAM (MVP requirement R-2).
+# Two app slots so firmware can update over Wi-Fi later: the camera writes
+# the new image into the spare slot and switches with otadata. The table and
+# the bootloader can only change over USB, so this is set before any unit
+# ships. Moving from the old single_app_large table needs one full erase.
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   64K
+otadata,    data, ota,      0x19000,  8K
+phy_init,   data, phy,      0x1b000,  4K
+ota_0,      app,  ota_0,    0x20000,  6M
+ota_1,      app,  ota_1,    0x620000, 6M
+coredump,   data, coredump, 0xc20000, 64K
+# 0xc30000 to the end of flash (3.8 MB) is unallocated and reserved.
