@@ -22,6 +22,71 @@ margin: 0 0.8em 0.2em -1.6em;
 vertical-align: middle;
 }
 .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+{ counter-reset: source-line 0; }
+pre.numberSource code > span
+{ position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+{ content: counter(source-line);
+position: relative; left: -1em; text-align: right; vertical-align: baseline;
+border: none; display: inline-block;
+-webkit-touch-callout: none; -webkit-user-select: none;
+-khtml-user-select: none; -moz-user-select: none;
+-ms-user-select: none; user-select: none;
+padding: 0 4px; width: 4em;
+color: #aaaaaa;
+}
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
+div.sourceCode
+{ }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } 
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.at { color: #7d9029; } 
+code span.bn { color: #40a070; } 
+code span.bu { color: #008000; } 
+code span.cf { color: #007020; font-weight: bold; } 
+code span.ch { color: #4070a0; } 
+code span.cn { color: #880000; } 
+code span.co { color: #60a0b0; font-style: italic; } 
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.do { color: #ba2121; font-style: italic; } 
+code span.dt { color: #902000; } 
+code span.dv { color: #40a070; } 
+code span.er { color: #ff0000; font-weight: bold; } 
+code span.ex { } 
+code span.fl { color: #40a070; } 
+code span.fu { color: #06287e; } 
+code span.im { color: #008000; font-weight: bold; } 
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.kw { color: #007020; font-weight: bold; } 
+code span.op { color: #666666; } 
+code span.ot { color: #007020; } 
+code span.pp { color: #bc7a00; } 
+code span.sc { color: #4070a0; } 
+code span.ss { color: #bb6688; } 
+code span.st { color: #4070a0; } 
+code span.va { color: #19177c; } 
+code span.vs { color: #4070a0; } 
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
 </style>
   <style type="text/css">:root {
 --ink: #1c2330;
@@ -201,7 +266,7 @@ break-before: page;
 <p class="subtitle">Firmware, host libraries, registrar, API and
 remaining work</p>
 <p class="author">Gizmonic Cambot project · Apache-2.0</p>
-<p class="date">Plan rev B · November 2026</p>
+<p class="date">Plan rev C · December 2026</p>
 </header>
 <nav id="TOC" role="doc-toc">
 <ul>
@@ -228,6 +293,8 @@ Registrar (LAN host)</a></li>
 <li><a href="#milestones" id="toc-milestones">12. Milestones</a></li>
 <li><a href="#contributor-rules-agents.md-summary" id="toc-contributor-rules-agents.md-summary">13. Contributor rules
 (<code>AGENTS.md</code> summary)</a></li>
+<li><a href="#privacy-face-masking-on-the-device" id="toc-privacy-face-masking-on-the-device">14. Privacy: face masking on
+the device</a></li>
 </ul>
 </nav>
 <h2 id="goals">1. Goals</h2>
@@ -270,6 +337,7 @@ listed in section 12.</p>
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
+│       ├── privacy/       face masking on egress (build flag, section 14)
 │       ├── store/         frame index (idx) helpers
 │       └── timebase/      SNTP / sync flags
 ├── host/
@@ -318,6 +386,12 @@ index/events</td>
 <td><code>httpd</code></td>
 <td>0 (with Wi-Fi)</td>
 <td>REST, MCP, frame and clip serving</td>
+</tr>
+<tr>
+<td><code>privacy</code></td>
+<td>1, priority 2</td>
+<td>Build flag only: face detection and masking for outbound frames
+(section 14)</td>
 </tr>
 <tr>
 <td>Registrar (host)</td>
@@ -498,7 +572,8 @@ the discovery/setup surface.</p>
 </tr>
 <tr>
 <td><code>GET /api/v1/status</code></td>
-<td>Wi-Fi, time, SD, recording, perf, indexing flags</td>
+<td>Wi-Fi, time, SD, recording, perf, indexing flags,
+<code>privacy</code> counters</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/recordings?from&amp;to</code></td>
@@ -651,6 +726,18 @@ running registrar.</li>
 <td>Planned</td>
 </tr>
 <tr>
+<td>M6a</td>
+<td>Face masking on egress: every frame that leaves the device (section
+14)</td>
+<td><strong>Prototype</strong> (builds; hardware checks open)</td>
+</tr>
+<tr>
+<td>M6b</td>
+<td>Face masking at rest: deferred rewrite of card segments (section
+14.5)</td>
+<td>Planned</td>
+</tr>
+<tr>
 <td>Later</td>
 <td>Embeddings, multi-camera hub</td>
 <td>Planned</td>
@@ -673,6 +760,526 @@ recorder task is rejected.</li>
 token.</li>
 <li>Until M2 ships, do not invent <code>cambot</code> CLI commands;
 follow <code>fixr/SETUP.md</code>.</li>
+<li>Every image that leaves the device goes through
+<code>cambot_privacy_filter()</code> (section 14), and a frame that
+cannot be checked is not sent.</li>
 </ul>
+<h2 id="privacy-face-masking-on-the-device">14. Privacy: face masking on
+the device</h2>
+<p>Cambot watches benches and machines, not people. On an Opentrons OT-2
+bench it still sees people incidentally: a gloved hand loading a plate,
+a face leaning in to read a label, someone walking past behind the deck.
+The licence moves to one that bans surveillance of people, so faces are
+masked on the camera before a frame leaves it. This is detection only.
+The firmware stores no identity, no embedding and no face box beyond a
+per-frame count; recognition stays a non-goal (section 1).</p>
+<p>Two stages. <strong>M6a (egress)</strong> masks every frame that
+leaves the device and leaves the card copy as recorded. <strong>M6b (at
+rest)</strong> masks the card copy too, later and off the recording
+path. M6a is prototyped in <code>firmware/components/privacy</code>
+behind a build flag; M6b is design only.</p>
+<h3 id="feasibility-on-the-esp32-s3">14.1 Feasibility on the
+ESP32-S3</h3>
+<p>Detector candidates come from Espressif’s
+<code>human_face_detect</code> 0.5.3 on esp-dl 3.3.16 (the esp-dl 3.x
+successor of the esp-who face models). Timings marked <em>published</em>
+are Espressif’s figures for the S3 at 240 MHz with 80 MHz octal PSRAM
+and <code>-O2</code>, one task, nothing else running. Timings marked
+<em>estimate</em> are derived from those. Sizes marked <em>measured</em>
+come from <code>idf.py size</code> on this branch. Nothing here has run
+on the board yet (section 14.7).</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>Detector (S3)</th>
+<th>Model input</th>
+<th>Latency</th>
+<th>Model flash</th>
+<th>Accuracy (mAP50-95, Espressif val)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MSR + MNP s8 v1 (prototype default)</td>
+<td>160×120, then 48×48 per candidate</td>
+<td>36.5 ms + 6.6 ms per candidate, about 45–60 ms
+(<em>published</em>)</td>
+<td>187 KB (<em>measured</em> 191.5 KB rodata)</td>
+<td>0.367</td>
+</tr>
+<tr>
+<td>ESPDet-Pico 224</td>
+<td>224×224</td>
+<td>137 ms (<em>published</em>)</td>
+<td>469 KB</td>
+<td>0.504</td>
+</tr>
+<tr>
+<td>ESPDet-Pico 416</td>
+<td>416×416</td>
+<td>445 ms (<em>published</em>)</td>
+<td>488 KB</td>
+<td>0.598</td>
+</tr>
+</tbody>
+</table>
+<p>The detector resizes whatever it is given to its own input, so its
+latency hardly depends on whether the frame is QVGA or VGA. The frame
+size matters for the JPEG work around it (esp_new_jpeg 1.0.2,
+<em>published</em> S3 rates):</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Step</th>
+<th>QVGA 320×240</th>
+<th>VGA 640×480</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decode JPEG to RGB</td>
+<td>about 14 ms (<em>estimate</em>, quarter of VGA)</td>
+<td>49–56 ms (<em>published</em>, 4:2:0 / 4:2:2)</td>
+</tr>
+<tr>
+<td>Detect, MSR+MNP</td>
+<td>45–60 ms</td>
+<td>45–60 ms</td>
+</tr>
+<tr>
+<td>Mask boxes in RGB</td>
+<td>under 1 ms</td>
+<td>1–2 ms</td>
+</tr>
+<tr>
+<td>Encode RGB888 to JPEG 4:2:0</td>
+<td>about 30 ms (<em>estimate</em>)</td>
+<td>78–120 ms (<em>published</em>, with / without the helper task)</td>
+</tr>
+<tr>
+<td><strong>Frame with no face</strong> (decode + detect, original bytes
+sent)</td>
+<td><strong>about 60–75 ms</strong></td>
+<td><strong>about 95–115 ms</strong></td>
+</tr>
+<tr>
+<td><strong>Frame with faces</strong> (+ mask + re-encode)</td>
+<td><strong>about 90–105 ms</strong></td>
+<td><strong>about 175–235 ms</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Expect 1.5 to 2 times those numbers on the camera, where Wi-Fi, TLS,
+the indexer and the recorder share both cores and the PSRAM bus.</p>
+<p>Cost alongside the recorder, indexer and TLS (VGA, MSR+MNP, esp-dl
+operator stripping on):</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Default build</th>
+<th>Privacy build</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App image</td>
+<td>1,285,413 B</td>
+<td>2,191,913 B (+906 KB) (<em>measured</em>)</td>
+<td>esp-dl 558 KB code, model 191.5 KB, esp_new_jpeg 91 KB,
+<code>privacy</code> 3.5 KB. Without
+<code>CONFIG_ESPDL_COMPILE_STRIP</code> the image is 2.89 MB.</td>
+</tr>
+<tr>
+<td>App partition</td>
+<td>1.5 MB <code>single_app_large</code>, 16% free</td>
+<td>4 MB <code>partitions_privacy.csv</code>, 48% free</td>
+<td>The privacy image does not fit 1.5 MB. The new table keeps
+<code>nvs</code> and <code>phy_init</code> at the same offsets, so the
+token and Wi-Fi settings survive. Flash is 16 MB, so dual 4 MB OTA slots
+(M5) still fit.</td>
+</tr>
+<tr>
+<td>Static internal RAM (DIRAM)</td>
+<td>150,331 B used, 191,429 B free</td>
+<td>165,699 B used, 176,061 B free (+15.4 KB) (<em>measured</em>)</td>
+<td>esp-dl and esp_new_jpeg globals and fast paths. This is the RAM the
+SD DMA and TLS fight over (section 3), so check
+<code>internal_block</code> on hardware.</td>
+</tr>
+<tr>
+<td>PSRAM per frame</td>
+<td>—</td>
+<td>input copy (up to 120 KB) + 900 KB RGB888 VGA, + up to 450 KB
+encoder output when masking, trimmed to the JPEG size after encode
+(<em>from code</em>)</td>
+<td>Peak about 1.5 MB while a frame is masked. Freed after each
+frame.</td>
+</tr>
+<tr>
+<td>PSRAM for the model</td>
+<td>—</td>
+<td>not yet measured</td>
+<td>Reported as <code>load_psram</code> and <code>load_internal</code>
+in <code>/api/v1/status</code> after boot.</td>
+</tr>
+<tr>
+<td>Worker stack</td>
+<td>—</td>
+<td>16 KB, in PSRAM</td>
+<td><code>FREERTOS_TASK_CREATE_ALLOW_EXT_MEM</code> is on for the S3.
+The worker never writes flash.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Verdict.</strong> MSR+MNP fits: about 0.1 s per clear VGA
+frame and about 0.2 s per masked one, about 0.9 MB more flash, 15 KB
+more internal RAM, and a transient 1.5 MB of PSRAM. That is fine for the
+live frame, MCP frame tools, indexer keyframes and the one-a-minute
+thumbnail. It is too slow to mask every frame at 5 fps as it is recorded
+(section 14.5). Its weak point is small faces: MSR sees a VGA frame at
+160×120, so a face under roughly 60–80 px across in VGA (a passer-by a
+few metres behind the bench) is likely missed. ESPDet-Pico 224 is the
+fallback if hardware tests show that, at about three times the
+latency.</p>
+<h3 id="stage-1-m6a-mask-on-egress">14.2 Stage 1, M6a: mask on
+egress</h3>
+<p>Every outbound JPEG goes through one call:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>esp_err_t cambot_privacy_filter<span class="op">(</span><span class="dt">const</span> <span class="dt">uint8_t</span> <span class="op">*</span>jpeg<span class="op">,</span> <span class="dt">size_t</span> len<span class="op">,</span> cambot_privacy_frame_t <span class="op">*</span>out<span class="op">);</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> cambot_privacy_done<span class="op">(</span>cambot_privacy_frame_t <span class="op">*</span>frame<span class="op">);</span></span></code></pre></div>
+<p><code>ESP_OK</code> means send <code>out-&gt;jpeg</code> and
+<code>out-&gt;len</code>. They point at the caller’s own bytes when no
+face was found, so clear frames are not re-encoded. Any other result
+means send nothing.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Egress point</th>
+<th>Where</th>
+<th>Hook</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/frame.jpg</code> (cached and live)</td>
+<td><code>main/bringup.c</code></td>
+<td><code>cambot_privacy_httpd_send_jpeg()</code>. The live path now
+copies the frame and releases <code>camera_lock</code> before masking;
+it used to send while holding the lock.</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/frame/{t}.jpg</code></td>
+<td><code>recorder_http.c</code></td>
+<td><code>cambot_privacy_httpd_send_jpeg()</code></td>
+</tr>
+<tr>
+<td><code>GET /api/v1/clip.mjpg</code></td>
+<td><code>recorder_http.c</code></td>
+<td><code>cambot_privacy_httpd_send_chunk()</code> per frame. A frame
+that cannot be checked is skipped.</td>
+</tr>
+<tr>
+<td>MCP <code>get_live_frame</code>, <code>inspect_window</code></td>
+<td><code>recorder_http.c</code></td>
+<td><code>cambot_privacy_filter()</code> before base64. The live
+fallback copies out of the frame buffer first.</td>
+</tr>
+<tr>
+<td>GPT caption and JEV scoring</td>
+<td><code>indexer.c</code> <code>flush_batch</code></td>
+<td>One filter per keyframe, in the indexer task. Both model calls use
+the masked bytes.</td>
+</tr>
+<tr>
+<td>Noul example JPEGs sent to JEV with every keyframe</td>
+<td><code>recorder_http.c</code></td>
+<td>Masked once at upload (<code>PUT</code>) and stored masked.
+<code>GET</code> filters again for examples stored before this
+change.</td>
+</tr>
+<tr>
+<td>Cloud relay (<code>req</code> → handlers)</td>
+<td><code>components/cloud</code> (other branch)</td>
+<td>Covered once the relay calls the shared handler cores, if the filter
+sits in the sink’s JPEG writer (section 14.4).</td>
+</tr>
+<tr>
+<td>Thumbnail push, <code>PUT /device/v1/thumbnail</code></td>
+<td><code>components/cloud</code> (other branch)</td>
+<td>Must call <code>cambot_privacy_filter()</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Fail closed.</strong> The outcome is reported in an
+<code>X-Cambot-Privacy</code> response header and counted in
+<code>/api/v1/status</code>:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Outcome</th>
+<th>When</th>
+<th>What is sent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>clear</code></td>
+<td>Detector ran and found no face</td>
+<td>Original bytes</td>
+</tr>
+<tr>
+<td><code>masked</code></td>
+<td>1 to 8 faces</td>
+<td>Each box grown by 30% per side (half again upward for hair),
+replaced by a mosaic at most 4 cells across, then re-encoded at quality
+80</td>
+</tr>
+<tr>
+<td><code>whole</code></td>
+<td>Detector not loaded, failed, or more than 8 faces</td>
+<td>Whole frame as a 32 px mosaic, re-encoded</td>
+</tr>
+<tr>
+<td><code>dropped</code></td>
+<td>Frame unreadable, out of memory, or no answer within 1.5 s</td>
+<td>Nothing. HTTP 503, an MCP error, a skipped clip frame, or no model
+call.</td>
+</tr>
+</tbody>
+</table>
+<p>There is no path that sends a frame clear because of an error. The
+one way a face still leaves the device is a detector miss: a frame the
+model scored <code>clear</code>. The score threshold is set to 0.35
+rather than the model default of 0.5 for that reason
+(<code>CONFIG_CAMBOT_PRIVACY_SCORE_PCT</code>).</p>
+<p><strong>Recorder first.</strong> Detection and re-encoding run in a
+<code>privacy</code> task pinned to core 1 at priority 2, below the
+recorder (4) and the indexer (3), so the recorder preempts it. Callers
+hand it a copy and wait on a semaphore with a timeout. A caller that
+gives up drops the frame and the worker frees the job later, so a slow
+mask never holds the caller’s buffer. No caller holds
+<code>camera_lock</code> or the preview lock while it waits, and the
+recorder never calls the filter. The model loads in the worker at boot
+(<code>lazy_load=false</code>) and only if 2 MB of PSRAM is free,
+because an allocation failure inside esp-dl aborts (C++ exceptions are
+off).</p>
+<p><strong>Status.</strong> <code>GET /api/v1/status</code> gains a
+<code>privacy</code> object (the numbers show the shape only; none are
+measured):</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;enabled&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;stage&quot;</span><span class="fu">:</span><span class="st">&quot;egress&quot;</span><span class="fu">,</span><span class="dt">&quot;detector&quot;</span><span class="fu">:</span><span class="st">&quot;ready&quot;</span><span class="fu">,</span><span class="dt">&quot;model&quot;</span><span class="fu">:</span><span class="st">&quot;msr_s8_v1+mnp_s8_v1&quot;</span><span class="fu">,</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;frames&quot;</span><span class="fu">:</span><span class="dv">120</span><span class="fu">,</span><span class="dt">&quot;clear&quot;</span><span class="fu">:</span><span class="dv">97</span><span class="fu">,</span><span class="dt">&quot;masked&quot;</span><span class="fu">:</span><span class="dv">18</span><span class="fu">,</span><span class="dt">&quot;whole&quot;</span><span class="fu">:</span><span class="dv">2</span><span class="fu">,</span><span class="dt">&quot;dropped&quot;</span><span class="fu">:</span><span class="dv">3</span><span class="fu">,</span><span class="dt">&quot;timeouts&quot;</span><span class="fu">:</span><span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;last_faces&quot;</span><span class="fu">:</span><span class="dv">1</span><span class="fu">,</span><span class="dt">&quot;last_ms&quot;</span><span class="fu">:</span><span class="dv">186</span><span class="fu">,</span><span class="dt">&quot;avg_ms&quot;</span><span class="fu">:</span><span class="dv">131</span><span class="fu">,</span><span class="dt">&quot;max_ms&quot;</span><span class="fu">:</span><span class="dv">402</span><span class="fu">,</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;load_ms&quot;</span><span class="fu">:</span><span class="dv">350</span><span class="fu">,</span><span class="dt">&quot;load_internal&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span><span class="dt">&quot;load_psram&quot;</span><span class="fu">:</span><span class="dv">300000</span><span class="fu">}</span></span></code></pre></div>
+<p>With the flag off it is <code>{&quot;enabled&quot;:false}</code> and frames
+pass unchanged.</p>
+<p><strong>Build flag.</strong> <code>CONFIG_CAMBOT_PRIVACY</code>
+(default off) and <code>CONFIG_CAMBOT_PRIVACY_FACE_DETECT</code>. The
+component manager fetches esp-dl, <code>human_face_detect</code> and
+<code>esp_new_jpeg</code> only when they are on, so the default build is
+unchanged apart from the status field. The overlay turns both on,
+selects the 4 MB partition table and esp-dl operator stripping, and
+keeps its own lock file:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> firmware</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="ex">idf.py</span> <span class="at">-B</span> build-privacy <span class="at">-D</span> SDKCONFIG=build-privacy/sdkconfig <span class="dt">\</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-D</span> SDKCONFIG_DEFAULTS=<span class="st">&quot;sdkconfig.defaults;sdkconfig.privacy&quot;</span> <span class="dt">\</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-D</span> CAMBOT_DEPENDENCIES_LOCK=dependencies.privacy.lock build</span></code></pre></div>
+<p><code>CAMBOT_PRIVACY</code> without <code>FACE_DETECT</code> is a
+valid, smaller build: no detector, so every outbound frame is masked
+whole. It suits deployments where nobody needs a sharp remote view.</p>
+<h3 id="throughput-per-path">14.3 Throughput per path</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Path</th>
+<th>Rate</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Live frame, MCP frame tools</td>
+<td>On request</td>
+<td>Adds about 0.1–0.2 s, plus the load factor</td>
+</tr>
+<tr>
+<td>Indexer keyframes</td>
+<td>A few per minute, within the daily budget</td>
+<td>Negligible next to the model call</td>
+</tr>
+<tr>
+<td>Thumbnail push</td>
+<td>1 per minute</td>
+<td>Negligible</td>
+</tr>
+<tr>
+<td><code>clip.mjpg</code> and relayed clips</td>
+<td>5 fps recorded</td>
+<td>Masking at about 4–10 fps best case, so replay runs at or below real
+time. Next step: detect on every third frame and hold the padded boxes
+over the frames between.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="rebase-onto-the-handler-refactor-and-the-cloud-relay">14.4
+Rebase onto the handler refactor and the cloud relay</h3>
+<p>The concurrent refactor splits each handler into a core that writes
+to a <code>cambot_sink_t</code>, shared by the LAN server and the relay
+(<code>../cambot_platform/docs/firmware-integration.md</code> §3.3).
+After the rebase:</p>
+<ol type="1">
+<li>Put <code>cambot_privacy_filter()</code> inside the sink’s JPEG
+writer, the one place every handler core sends image bytes through. That
+covers LAN, relay and any later sink with a single call, and lets the
+per-handler hooks in <code>recorder_http.c</code> and
+<code>bringup.c</code> go back to plain sink writes.</li>
+<li>Remove <code>cambot_privacy_httpd_send_jpeg()</code> and
+<code>_send_chunk()</code>; they are the LAN-only stand-in for step
+1.</li>
+<li>Keep the indexer’s call. Model requests do not go through
+sinks.</li>
+<li>The thumbnail push in <code>components/cloud</code> calls the filter
+itself.</li>
+</ol>
+<h3 id="stage-2-m6b-mask-at-rest">14.5 Stage 2, M6b: mask at rest</h3>
+<p>Masking before the card write means a card pulled from the camera
+holds no clear face. The trade-off is CPU time on the recording
+path:</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Option</th>
+<th>Privacy on the card</th>
+<th>Recording</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mask every frame in the recorder before the write</td>
+<td>Full</td>
+<td>5 fps needs 0.5–1.2 s of masking per second of video, more than one
+core. The recorder would wait.</td>
+<td>Rejected: breaks “recording comes first”.</td>
+</tr>
+<tr>
+<td>Queue frames to a masking writer, drop when it falls behind</td>
+<td>Full</td>
+<td>Loses frames whenever more than about one face frame in two
+arrives</td>
+<td>Rejected: recording loss is the failure the design exists to
+prevent.</td>
+</tr>
+<tr>
+<td>Queue frames, write clear when it falls behind</td>
+<td>Partial, silently</td>
+<td>Kept</td>
+<td>Rejected: no guarantee, and the card does not say which frames are
+clear.</td>
+</tr>
+<tr>
+<td><strong>Deferred rewrite:</strong> record clear as today; a
+low-priority task detects on keyframes and on 1–2 fps of each closed
+segment, writes a box sidecar, then rewrites the segment with masked
+frames and swaps it in. Combine with card encryption (M5) so the clear
+window is not readable off the card.</td>
+<td>Full after a lag of minutes; encrypted before</td>
+<td>Untouched</td>
+<td><strong>Recommended</strong></td>
+</tr>
+<tr>
+<td>Record at QVGA so masking keeps up</td>
+<td>Full</td>
+<td>Lower resolution for everyone</td>
+<td>Only if a deployment asks for it</td>
+</tr>
+</tbody>
+</table>
+<p>The deferred rewrite reuses the egress worker and its box sidecar
+also serves <code>clip.mjpg</code> and <code>frame/{t}.jpg</code>
+without detecting again. It must yield to the recorder and to eviction,
+pause when the card is busy, and never rewrite the open segment.</p>
+<h3 id="lab-footage-and-known-gaps">14.6 Lab footage and known gaps</h3>
+<ul>
+<li>Gloved hands, arms and lab coats are not faces and are not masked.
+That is intended: they are the work the camera watches.</li>
+<li>Faces under about 60–80 px across in VGA, profiles, faces partly
+behind a pipette or the OT-2 door, and faces under goggles and masks are
+the likely misses. Measure recall on bench footage before relying on
+M6a.</li>
+<li>A crowd (more than 8 faces) masks the whole frame.</li>
+<li>The 32 px whole-frame mosaic keeps the bench layout readable but not
+labels or screens.</li>
+</ul>
+<h3 id="hardware-checks-still-to-do">14.7 Hardware checks still to
+do</h3>
+<p>Nothing above has run on the board. The board was in use by another
+session, so this branch was built and not flashed.</p>
+<ol type="1">
+<li>Flash the privacy build with the new partition table (no erase
+needed; <code>nvs</code> stays at <code>0x9000</code>). Confirm
+<code>privacy=ready</code>, <code>load_ms</code>,
+<code>load_internal</code> and <code>load_psram</code> in the boot log
+and status.</li>
+<li>Measure <code>last_ms</code> and <code>avg_ms</code> for clear and
+masked frames with recording, indexing and TLS running; compare with
+section 14.1.</li>
+<li>Check the recorder under privacy load: <code>recording=ok</code>
+frame rate, <code>internal_free</code> and <code>internal_block</code>,
+SD write stalls, and whether any frame is dropped while a clip or live
+view is masked.</li>
+<li>Hit <code>frame.jpg</code>, <code>frame/{t}.jpg</code>,
+<code>clip.mjpg</code>, MCP <code>get_live_frame</code> and the noul
+example upload with a face in view; confirm
+<code>X-Cambot-Privacy</code> and that no response carries a clear
+face.</li>
+<li>Force the fail-closed paths: a corrupt JPEG, a very short
+<code>CAMBOT_PRIVACY_TIMEOUT_MS</code>, and the detector off. Expect
+<code>dropped</code>, <code>timeouts</code> and <code>whole</code>.</li>
+<li>Run recall on OT-2 bench footage: near faces, passers-by, profiles,
+goggles and masks. Compare MSR+MNP with ESPDet-Pico 224 if passers-by
+are missed.</li>
+<li>Check that a long <code>clip.mjpg</code> request does not starve the
+indexer or the live view.</li>
+</ol>
 </body>
 </html>

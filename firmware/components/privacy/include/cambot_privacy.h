@@ -1,0 +1,57 @@
+#pragma once
+
+/* Face masking for frames that leave the device (milestone M6a, egress stage).
+ *
+ * Every outbound JPEG goes through cambot_privacy_filter(). Detection and
+ * re-encoding run in a "privacy" worker task on core 1 at a priority below
+ * the recorder, so the recorder preempts it and never waits on it. Callers
+ * must not hold camera_lock or the preview lock while they call this.
+ *
+ * Fail closed: if the detector is not ready or fails, the whole frame is
+ * masked. If masking fails or the worker does not answer within
+ * CONFIG_CAMBOT_PRIVACY_TIMEOUT_MS, the call returns an error and the caller
+ * sends nothing. With the build flag off, frames pass unchanged. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "esp_http_server.h"
+
+typedef enum {
+    CAMBOT_PRIVACY_PASS = 0, /* build flag off: bytes unchanged */
+    CAMBOT_PRIVACY_CLEAR,    /* detector ran and found no face: bytes unchanged */
+    CAMBOT_PRIVACY_MASKED,   /* faces found and masked, re-encoded */
+    CAMBOT_PRIVACY_WHOLE,    /* no usable detector result: whole frame masked */
+} cambot_privacy_outcome_t;
+
+typedef struct {
+    const uint8_t *jpeg; /* send these bytes; may point at the caller's input */
+    size_t len;
+    cambot_privacy_outcome_t outcome;
+    uint8_t faces;
+    void *owned; /* internal; released by cambot_privacy_done() */
+} cambot_privacy_frame_t;
+
+/* Starts the worker and loads the model in the background. Safe to call more
+ * than once; cambot_privacy_filter() also starts it on first use. */
+void cambot_privacy_start(void);
+
+/* ESP_OK: send out->len bytes at out->jpeg, then call cambot_privacy_done().
+ * The input must stay valid until then, because out->jpeg may point into it.
+ * Any other result: send nothing. Never call from the recorder task. */
+esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out);
+
+void cambot_privacy_done(cambot_privacy_frame_t *frame);
+
+const char *cambot_privacy_outcome_name(cambot_privacy_outcome_t outcome);
+
+/* Writes a JSON object such as {"enabled":true,"detector":"ready",...}.
+ * Returns the length written, or -1 if it does not fit. */
+int cambot_privacy_status_json(char *dst, size_t cap);
+
+/* LAN helpers: filter, set X-Cambot-Privacy, and send. On failure they send
+ * 503 (whole response) or skip the frame (chunk) and never send it clear. */
+esp_err_t cambot_privacy_httpd_send_jpeg(httpd_req_t *req, const uint8_t *jpeg, size_t len);
+esp_err_t cambot_privacy_httpd_send_chunk(httpd_req_t *req, const uint8_t *jpeg, size_t len);

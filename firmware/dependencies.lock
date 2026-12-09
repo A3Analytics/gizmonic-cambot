@@ -54,6 +54,6 @@ dependencies:
 direct_dependencies:
 - espressif/esp32-camera
 - espressif/openai
-manifest_hash: 62c72e4032821ad076d5997c45b49dd433e519ab2656f198870b8f411c419240
+manifest_hash: 28863dcdd988f5781d31f023dfac1182f6083df01ecb30eabc3498eb93426046
 target: esp32s3
 version: 2.0.0
