@@ -1,6 +1,7 @@
 /* Setup test. Joins Wi-Fi, serves the live frame, and registers with the
- * computer running fixr/registrar/serve.py. Credentials are in secrets.h,
- * which is not committed. Freeze this file once that path works.
+ * computer running fixr/registrar/serve.py. Settings live in NVS
+ * (components/config). A build may include an optional secrets.h, which is
+ * not committed; its values seed NVS on first boot and whenever they change.
  */
 
 #include <stdio.h>
@@ -23,11 +24,17 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
-#include "secrets.h"
+#include "cambot_config.h"
+#include "cambot_config_nvs.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
 #include "cambot_recorder.h"
 #include "cambot_time.h"
+
+#if __has_include("secrets.h")
+#include "secrets.h"
+#define CAMBOT_HAVE_SECRETS 1
+#endif
 
 #define WIFI_CONNECTED_BIT BIT0
 
@@ -65,6 +72,9 @@ static const camera_config_t camera_cfg = {
 static EventGroupHandle_t wifi_events;
 static SemaphoreHandle_t camera_lock;
 static char camera_id[20];
+/* Read by the recorder, indexer and HTTP handlers for the life of the
+ * firmware; written only during boot. */
+static cambot_config_t config;
 
 static void make_id(void) {
     uint8_t mac[6];
@@ -87,15 +97,92 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
     }
 }
 
-static void start_wifi(void) {
+static void start_nvs(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+}
+
+#ifdef CAMBOT_HAVE_SECRETS
+#ifndef CAMBOT_REGISTRAR_URL
+#define CAMBOT_REGISTRAR_URL ""
+#endif
+#ifndef CAMBOT_TZ
+#define CAMBOT_TZ "UTC"
+#endif
+#ifndef CAMBOT_MODEL_KEY
+#define CAMBOT_MODEL_KEY ""
+#endif
+#ifndef CAMBOT_ANTHROPIC_KEY
+#define CAMBOT_ANTHROPIC_KEY ""
+#endif
+#ifndef CAMBOT_JEV_KEY
+#define CAMBOT_JEV_KEY ""
+#endif
+
+static void seed_set(cambot_config_t *seed, const char *key, const char *value) {
+    cambot_config_err_t err = cambot_config_set(seed, key, value);
+    if (err != CAMBOT_CONFIG_OK) {
+        printf("config=seed_skip field=%s err=%s\n", key, cambot_config_err_name(err));
+    }
+}
+
+/* Copy secrets.h into NVS when NVS is empty or secrets.h changed since the
+ * last seed. Settings changed on the camera since then are kept until
+ * secrets.h changes again. */
+static void seed_from_secrets(bool found) {
+    static cambot_config_t seed;
+    cambot_config_defaults(&seed);
+    seed_set(&seed, "wifi_ssid", CAMBOT_WIFI_SSID);
+    seed_set(&seed, "wifi_password", CAMBOT_WIFI_PASSWORD);
+    seed_set(&seed, "api_token", CAMBOT_CAMERA_PASSWORD);
+    seed_set(&seed, "registrar_url", CAMBOT_REGISTRAR_URL);
+    seed_set(&seed, "tz", CAMBOT_TZ);
+    seed_set(&seed, "openai_key", CAMBOT_MODEL_KEY);
+    seed_set(&seed, "anthropic_key", CAMBOT_ANTHROPIC_KEY);
+    seed_set(&seed, "jev_key", CAMBOT_JEV_KEY);
+    uint32_t hash = cambot_config_hash(&seed);
+    uint32_t stored = 0;
+    if (found && cambot_config_seed_hash(&stored) && stored == hash) {
+        return;
+    }
+    esp_err_t err = cambot_config_save_seeded(&seed, hash);
+    if (err == ESP_OK) {
+        config = seed;
+        printf("config=seeded source=secrets.h\n");
+    } else {
+        printf("config=seed_fail err=%s\n", esp_err_to_name(err));
+    }
+}
+#endif
+
+static void load_config(void) {
+    bool found = false;
+    esp_err_t err = cambot_config_load(&config, &found);
+    if (err != ESP_OK) {
+        printf("config=load_fail err=%s\n", esp_err_to_name(err));
+    }
+#ifdef CAMBOT_HAVE_SECRETS
+    seed_from_secrets(found);
+#else
+    if (!found) {
+        printf("config=empty (no settings saved yet)\n");
+    }
+#endif
+    cambot_config_log(&config);
+}
+
+static void start_wifi(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+    if (!cambot_config_wifi_ready(&config)) {
+        /* Setup over Bluetooth or serial will provide Wi-Fi (S-1, S-2). */
+        printf("wifi=unset (no SSID saved)\n");
+        return;
+    }
     esp_netif_create_default_wifi_sta();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
@@ -103,14 +190,16 @@ static void start_wifi(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
 
     wifi_config_t wifi = {0};
-    strncpy((char *)wifi.sta.ssid, CAMBOT_WIFI_SSID, sizeof wifi.sta.ssid - 1);
-    strncpy((char *)wifi.sta.password, CAMBOT_WIFI_PASSWORD, sizeof wifi.sta.password - 1);
-    wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    /* Validated lengths: SSID at most 32 bytes, password at most 64. Both
+     * fields may be full with no terminator. */
+    memcpy(wifi.sta.ssid, config.wifi_ssid, strlen(config.wifi_ssid));
+    memcpy(wifi.sta.password, config.wifi_password, strlen(config.wifi_password));
+    wifi.sta.threshold.authmode = config.wifi_password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     wifi.sta.pmf_cfg.capable = true;
     wifi.sta.pmf_cfg.required = false;
 
-    printf("wifi=connecting ssid=%s\n", CAMBOT_WIFI_SSID);
+    printf("wifi=connecting ssid=%s\n", config.wifi_ssid);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -121,7 +210,7 @@ static void register_once(void) {
     snprintf(body, sizeof body, "{\"id\":\"%s\",\"fw\":\"setup\",\"board\":\"foriot_s3cam\"}", camera_id);
 
     esp_http_client_config_t cfg = {
-        .url = CAMBOT_REGISTRAR_URL,
+        .url = config.registrar_url,
         .method = HTTP_METHOD_POST,
         .timeout_ms = 4000,
     };
@@ -143,10 +232,12 @@ static void register_once(void) {
 }
 
 static void register_task(void *arg) {
-#ifndef CAMBOT_TZ
-#define CAMBOT_TZ "UTC"
-#endif
-    cambot_time_start(CAMBOT_TZ);
+    cambot_time_start(config.tz);
+    if (!config.registrar_url[0]) {
+        printf("register=off (no registrar URL)\n");
+        vTaskDelete(NULL);
+        return;
+    }
     while (1) {
         xEventGroupWaitBits(wifi_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
         register_once();
@@ -155,8 +246,11 @@ static void register_task(void *arg) {
 }
 
 static bool authorized(httpd_req_t *req) {
+    if (!config.api_token[0]) {
+        return false; /* no token saved: deny everything */
+    }
     char expected[96];
-    int n = snprintf(expected, sizeof expected, "Bearer %s", CAMBOT_CAMERA_PASSWORD);
+    int n = snprintf(expected, sizeof expected, "Bearer %s", config.api_token);
     if (n < 0 || n >= (int)sizeof expected) {
         return false;
     }
@@ -251,7 +345,7 @@ static void start_http(void) {
     httpd_uri_t frame = {.uri = "/api/v1/frame.jpg", .method = HTTP_GET, .handler = frame_get};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ping));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &frame));
-    cambot_http_register(server, CAMBOT_CAMERA_PASSWORD);
+    cambot_http_register(server, config.api_token);
     printf("httpd=ok port=80\n");
 }
 
@@ -287,6 +381,9 @@ void app_main(void) {
     printf("chip=esp32s3 cores=%d rev=%d flash_mb=%u psram_mb=%u\n", chip.cores, chip.revision,
            (unsigned)(flash_bytes / (1024 * 1024)), (unsigned)(psram_bytes / (1024 * 1024)));
 
+    start_nvs();
+    load_config();
+
     esp_err_t err = esp_camera_init(&camera_cfg);
     if (err != ESP_OK) {
         printf("camera=fail err=%d\n", (int)err);
@@ -298,16 +395,7 @@ void app_main(void) {
     wifi_events = xEventGroupCreate();
     start_wifi();
     start_http();
-#ifndef CAMBOT_MODEL_KEY
-#define CAMBOT_MODEL_KEY ""
-#endif
-#ifndef CAMBOT_ANTHROPIC_KEY
-#define CAMBOT_ANTHROPIC_KEY ""
-#endif
-#ifndef CAMBOT_JEV_KEY
-#define CAMBOT_JEV_KEY ""
-#endif
-    cambot_indexer_set_keys(CAMBOT_MODEL_KEY, CAMBOT_JEV_KEY);
+    cambot_indexer_set_keys(config.openai_key, config.jev_key);
     cambot_recorder_start(camera_lock);
     cambot_privacy_start();
     cambot_llm_drivers_ready();
@@ -317,7 +405,7 @@ void app_main(void) {
     esp_err_t valid = esp_ota_mark_app_valid_cancel_rollback();
     printf("ota slot=%s valid=%s\n", esp_ota_get_running_partition()->label,
            valid == ESP_OK ? "yes" : esp_err_to_name(valid));
-    printf("llm openai=%s anthropic=%s jev=%s\n", CAMBOT_MODEL_KEY[0] ? "set" : "missing",
-           CAMBOT_ANTHROPIC_KEY[0] ? "set" : "missing", CAMBOT_JEV_KEY[0] ? "set" : "missing");
+    printf("llm openai=%s anthropic=%s jev=%s\n", config.openai_key[0] ? "set" : "missing",
+           config.anthropic_key[0] ? "set" : "missing", config.jev_key[0] ? "set" : "missing");
     xTaskCreate(register_task, "register", 8192, NULL, 5, NULL);
 }

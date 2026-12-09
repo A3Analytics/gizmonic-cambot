@@ -37,9 +37,15 @@ jobs:
       fail-fast: false
       matrix:
         # The default build includes face masking. Add cloud when it merges.
+        # release: no secrets.h, as shipped; the camera boots unconfigured.
+        # dev-seed: the example secrets.h, which compiles the NVS seed path.
         config:
           - name: release
             defaults: sdkconfig.defaults
+            secrets: none
+          - name: dev-seed
+            defaults: sdkconfig.defaults
+            secrets: example
     defaults:
       run:
         shell: bash
@@ -47,7 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use the example secrets
-        # The build needs a secrets.h; the example holds placeholders only.
+        if: matrix.config.secrets == 'example'
+        # Placeholders only; they seed NVS on first boot.
         run: cp main/secrets.h.example main/secrets.h
       - name: Build
         run: |

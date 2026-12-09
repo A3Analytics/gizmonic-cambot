@@ -40,7 +40,7 @@ gizmonic-cambot/
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, secrets.h
+│   ├── main/              bring-up: Wi-Fi, HTTP, register, optional secrets.h seed
 │   └── components/
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
@@ -153,8 +153,9 @@ HTTPS webhooks that fire on edge into yes or no. Managed via
 | Anthropic | Firmware + host | Messages API path exists |
 | JEV / TypeSafe | Firmware + host | Noul scoring on camera |
 
-Bring-up keys are compile-time: `CAMBOT_MODEL_KEY`, `CAMBOT_JEV_KEY` in
-`secrets.h` (gitignored; see `secrets.h.example`). Registrar ask uses
+Model keys are stored settings (`openai_key`, `anthropic_key`, `jev_key` in
+NVS, section 9), seeded from `CAMBOT_MODEL_KEY`, `CAMBOT_ANTHROPIC_KEY` and
+`CAMBOT_JEV_KEY` in the optional `secrets.h`. Registrar ask uses
 `CAMBOT_MODEL_KEY` from the environment or `fixr/run/secrets.env`.
 
 ## 7. MCP tools (on camera)
@@ -204,10 +205,18 @@ poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
 
 ## 9. Provisioning and configuration (today)
 
-- **Compile-time secrets.** Copy `firmware/main/secrets.h.example` to
-  `secrets.h`. Fill every required field in that template (SSID, Wi-Fi
-  password, camera password, registrar URL, `CAMBOT_TZ`, optional model keys).
-  Never commit the copy.
+- **Settings in NVS.** `components/config` keeps Wi-Fi, the API token,
+  registrar URL, time zone and model keys in NVS namespace `cambot`, one
+  string per field, with a schema version. The field table and validation are
+  plain C with host tests (`test/host/c/test_config.c`). Boot logs which
+  fields are set, never their values. With no SSID the camera skips Wi-Fi;
+  with no API token it refuses every API request.
+- **Optional `secrets.h` seed.** Copy `firmware/main/secrets.h.example` to
+  `secrets.h` and fill it (SSID, Wi-Fi password, camera password, registrar
+  URL, `CAMBOT_TZ`, optional model keys). On boot the camera copies it into
+  NVS when NVS is empty or when `secrets.h` changed since the last seed (a
+  hash is stored). Without `secrets.h` the build still succeeds and the camera
+  boots unconfigured. Never commit the copy.
 - **Flash.** ESP-IDF 5.x on the TTL UART (CH340) at 115200. Physical BOOT/RST
   steps are in `fixr/SETUP.md`.
 - **Join and register.** Firmware joins the 2.4 GHz network, serves HTTP, and

@@ -561,12 +561,13 @@ building.</li>
 makes outbound connections to Wi-Fi, SNTP, the registrar and the model
 hosts. It is meant for a trusted LAN, not for exposure to the
 internet.</li>
-<li>Today secrets are compiled into <code>firmware/main/secrets.h</code>
-for bring-up (copy from <code>secrets.h.example</code>:
-<code>CAMBOT_WIFI_*</code>, <code>CAMBOT_CAMERA_PASSWORD</code>,
-<code>CAMBOT_REGISTRAR_URL</code>, <code>CAMBOT_TZ</code>, optional
-<code>CAMBOT_MODEL_KEY</code> / <code>CAMBOT_JEV_KEY</code>). NVS-backed
-provisioning and encrypted builds are still planned.</li>
+<li>Today the camera’s settings live in NVS, seeded at bring-up from an
+optional <code>firmware/main/secrets.h</code> (copy from
+<code>secrets.h.example</code>: <code>CAMBOT_WIFI_*</code>,
+<code>CAMBOT_CAMERA_PASSWORD</code>, <code>CAMBOT_REGISTRAR_URL</code>,
+<code>CAMBOT_TZ</code>, optional <code>CAMBOT_MODEL_KEY</code> /
+<code>CAMBOT_JEV_KEY</code>). Setup over Bluetooth, which writes those
+settings without a build, and encrypted builds are still planned.</li>
 </ul>
 <h2 id="limitations">Limitations</h2>
 <ul>

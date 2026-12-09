@@ -213,11 +213,12 @@ enforces a daily frame budget; recording continues when indexing pauses.
 - The API requires a bearer token (the camera password). The camera makes
   outbound connections to Wi-Fi, SNTP, the registrar and the model hosts. It is
   meant for a trusted LAN, not for exposure to the internet.
-- Today secrets are compiled into `firmware/main/secrets.h` for bring-up
+- Today the camera's settings live in NVS, seeded at bring-up from an
+  optional `firmware/main/secrets.h`
   (copy from `secrets.h.example`: `CAMBOT_WIFI_*`, `CAMBOT_CAMERA_PASSWORD`,
   `CAMBOT_REGISTRAR_URL`, `CAMBOT_TZ`, optional `CAMBOT_MODEL_KEY` /
-  `CAMBOT_JEV_KEY`). NVS-backed provisioning and encrypted builds are still
-  planned.
+  `CAMBOT_JEV_KEY`). Setup over Bluetooth, which writes those settings without
+  a build, and encrypted builds are still planned.
 
 ## Limitations
 
