@@ -20,7 +20,7 @@ Apple Silicon Macs).
 You will need to supply the Wi-Fi SSID, Wi-Fi password, model endpoint (optional
 for recording-only), time zone, and a short description of what the camera
 watches. Copy `firmware/main/secrets.h.example` to `secrets.h` and fill it as
-documented there. Host secrets stay in environment variables or hidden prompts;
+documented there; the camera copies it into its stored settings on first boot. Host secrets stay in environment variables or hidden prompts;
 they are never committed. Set `CAMBOT_TZ` (or `TZ`) to the same IANA zone for
 the registrar.
 

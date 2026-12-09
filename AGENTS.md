@@ -53,6 +53,8 @@ request so other architectures benefit.
 - Edit the Markdown in `docs/src` and `fixr/SETUP.md`, then rebuild with
   `docs/build.sh`. Commit the sources and the rebuilt HTML and PDF together.
 - Do not commit secrets. `secrets.h`, `.env`, and credential files stay out.
-- Copy `firmware/main/secrets.h.example` to `secrets.h` and fill every required
-  field before building. Set `CAMBOT_TZ` or `TZ` on the host to the same IANA
-  zone used in `CAMBOT_TZ` inside `secrets.h`.
+- The camera keeps its settings in NVS. `firmware/main/secrets.h` is optional:
+  when present, its values seed NVS on first boot and again whenever they
+  change. Without it the camera boots unconfigured. For the setup path today,
+  copy `secrets.h.example` to `secrets.h` and fill every required field. Set
+  `CAMBOT_TZ` or `TZ` on the host to the same IANA zone used in `CAMBOT_TZ`.
