@@ -24,6 +24,9 @@ bool cambot_jev_set_enabled(bool enabled);
 void cambot_indexer_submit(const uint8_t *jpeg, size_t len, time_t when, uint16_t motion_milli, uint32_t frame,
                             const char *seg);
 void cambot_http_register(httpd_handle_t server, const char *bearer_token);
+/* Reported as "camera" in GET /api/v1/status: "ok", or "fail" when the
+ * sensor did not start at boot. */
+void cambot_status_set_camera_ok(bool ok);
 bool cambot_sd_ready(void);
 SemaphoreHandle_t cambot_recorder_lock(void);
 

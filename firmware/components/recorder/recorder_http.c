@@ -20,6 +20,11 @@
 #include "cambot_time.h"
 
 static const char *bearer;
+static bool camera_ok = true;
+
+void cambot_status_set_camera_ok(bool ok) {
+    camera_ok = ok;
+}
 
 static bool authorized(httpd_req_t *req) {
     if (!bearer || bearer[0] == '\0') {
@@ -390,8 +395,9 @@ static esp_err_t status_get(httpd_req_t *req) {
     }
     char body[640];
     snprintf(body, sizeof body,
-             "{\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\",\"privacy\":%s}",
-             cambot_time_synced() ? "true" : "false", cambot_sd_ready() ? "true" : "false",
+             "{\"camera\":\"%s\",\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\",\"privacy\":%s}",
+             camera_ok ? "ok" : "fail", cambot_time_synced() ? "true" : "false",
+             cambot_sd_ready() ? "true" : "false",
              cambot_sd_ready() ? "ok" : "none", privacy);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, body);

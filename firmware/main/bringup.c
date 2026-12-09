@@ -384,24 +384,36 @@ void app_main(void) {
     start_nvs();
     load_config();
 
-    esp_err_t err = esp_camera_init(&camera_cfg);
-    if (err != ESP_OK) {
-        printf("camera=fail err=%d\n", (int)err);
-        return;
-    }
+    /* A sensor that fails to start (loose ribbon, damaged module) must not take
+     * the network down with it: the camera still joins Wi-Fi, serves its API
+     * and reports "camera":"fail" in status, so it can be diagnosed and
+     * updated without a USB cable. Frame requests answer 503. */
     camera_lock = xSemaphoreCreateMutex();
-    log_camera();
+    esp_err_t err = esp_camera_init(&camera_cfg);
+    bool camera_ok = err == ESP_OK;
+    if (camera_ok) {
+        log_camera();
+    } else {
+        printf("camera=fail err=%d (continuing without the sensor)\n", (int)err);
+    }
+    cambot_status_set_camera_ok(camera_ok);
 
     wifi_events = xEventGroupCreate();
     start_wifi();
     start_http();
     cambot_indexer_set_keys(config.openai_key, config.jev_key);
-    cambot_recorder_start(camera_lock);
+    if (camera_ok) {
+        cambot_recorder_start(camera_lock);
+    } else {
+        printf("recording=off (no camera)\n");
+    }
     cambot_privacy_start();
     cambot_llm_drivers_ready();
-    /* The camera, web server, recorder and masking all started, so this image
-     * is good. After an update over Wi-Fi the bootloader returns to the
-     * previous image if a new one reboots before reaching this point. */
+    /* The web server and masking started, so this image is good. After an
+     * update over Wi-Fi the bootloader returns to the previous image if a new
+     * one reboots before reaching this point. A sensor fault does not block
+     * this: the previous image would not fix the hardware, and a reachable
+     * image can still be updated. */
     esp_err_t valid = esp_ota_mark_app_valid_cancel_rollback();
     printf("ota slot=%s valid=%s\n", esp_ota_get_running_partition()->label,
            valid == ESP_OK ? "yes" : esp_err_to_name(valid));
