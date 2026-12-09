@@ -11,6 +11,7 @@ __pycache__/
 *_password.txt
 fixr/run/
 firmware/build/
+firmware/build-*/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/

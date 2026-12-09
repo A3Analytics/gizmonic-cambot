@@ -17,6 +17,7 @@
 #include "esp_http_server.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_ota_ops.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -24,6 +25,7 @@
 #include "nvs_flash.h"
 #include "secrets.h"
 #include "cambot_llm_client.h"
+#include "cambot_privacy.h"
 #include "cambot_recorder.h"
 #include "cambot_time.h"
 
@@ -186,10 +188,9 @@ static esp_err_t frame_get(httpd_req_t *req) {
     size_t cached_len = 0;
     uint8_t *cached = heap_caps_malloc(120 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (cached && cambot_recorder_peek_jpeg(cached, 120 * 1024, &cached_len) && cached_len > 0) {
-        httpd_resp_set_type(req, "image/jpeg");
         httpd_resp_set_hdr(req, "Cache-Control", "no-store");
         httpd_resp_set_hdr(req, "X-Cambot-Preview", "cached");
-        esp_err_t err = httpd_resp_send(req, (const char *)cached, (ssize_t)cached_len);
+        esp_err_t err = cambot_privacy_httpd_send_jpeg(req, cached, cached_len);
         free(cached);
         return err;
     }
@@ -218,12 +219,22 @@ static esp_err_t frame_get(httpd_req_t *req) {
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_sendstr(req, "camera=fail err=no_frame\n");
     }
-    httpd_resp_set_type(req, "image/jpeg");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_set_hdr(req, "X-Cambot-Preview", "live");
-    esp_err_t err = httpd_resp_send(req, (const char *)frame->buf, (ssize_t)frame->len);
+    /* Copy out and release the sensor before masking and sending. */
+    uint8_t *copy = heap_caps_malloc(frame->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t copy_len = frame->len;
+    if (copy) {
+        memcpy(copy, frame->buf, frame->len);
+    }
     esp_camera_fb_return(frame);
     xSemaphoreGive(camera_lock);
+    if (!copy) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Cambot-Preview", "live");
+    esp_err_t err = cambot_privacy_httpd_send_jpeg(req, copy, copy_len);
+    free(copy);
     return err;
 }
 
@@ -298,7 +309,14 @@ void app_main(void) {
 #endif
     cambot_indexer_set_keys(CAMBOT_MODEL_KEY, CAMBOT_JEV_KEY);
     cambot_recorder_start(camera_lock);
+    cambot_privacy_start();
     cambot_llm_drivers_ready();
+    /* The camera, web server, recorder and masking all started, so this image
+     * is good. After an update over Wi-Fi the bootloader returns to the
+     * previous image if a new one reboots before reaching this point. */
+    esp_err_t valid = esp_ota_mark_app_valid_cancel_rollback();
+    printf("ota slot=%s valid=%s\n", esp_ota_get_running_partition()->label,
+           valid == ESP_OK ? "yes" : esp_err_to_name(valid));
     printf("llm openai=%s anthropic=%s jev=%s\n", CAMBOT_MODEL_KEY[0] ? "set" : "missing",
            CAMBOT_ANTHROPIC_KEY[0] ? "set" : "missing", CAMBOT_JEV_KEY[0] ? "set" : "missing");
     xTaskCreate(register_task, "register", 8192, NULL, 5, NULL);

@@ -16,6 +16,7 @@
 #include "esp_http_server.h"
 #include "mbedtls/base64.h"
 #include "cambot_clock.h"
+#include "cambot_privacy.h"
 #include "cambot_time.h"
 
 static const char *bearer;
@@ -332,8 +333,7 @@ static esp_err_t frame_at_get(httpd_req_t *req) {
         return ESP_OK;
     }
     fclose(file);
-    httpd_resp_set_type(req, "image/jpeg");
-    esp_err_t err = httpd_resp_send(req, (const char *)jpeg, (ssize_t)best.length);
+    esp_err_t err = cambot_privacy_httpd_send_jpeg(req, jpeg, best.length);
     free(jpeg);
     return err;
 }
@@ -357,7 +357,7 @@ static void send_clip_frame(const char *mjpg, uint64_t t_ms, uint32_t offset, ui
     }
     uint8_t *jpeg = malloc(length);
     if (jpeg && fseek(file, (long)offset, SEEK_SET) == 0 && fread(jpeg, 1, length, file) == length) {
-        clip->err = httpd_resp_send_chunk(clip->req, (const char *)jpeg, (ssize_t)length);
+        clip->err = cambot_privacy_httpd_send_chunk(clip->req, jpeg, length);
     }
     free(jpeg);
     fclose(file);
@@ -384,11 +384,15 @@ static esp_err_t status_get(httpd_req_t *req) {
         deny(req);
         return ESP_OK;
     }
-    char body[192];
+    char privacy[448];
+    if (cambot_privacy_status_json(privacy, sizeof privacy) < 0) {
+        snprintf(privacy, sizeof privacy, "null");
+    }
+    char body[640];
     snprintf(body, sizeof body,
-             "{\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\"}",
+             "{\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\",\"privacy\":%s}",
              cambot_time_synced() ? "true" : "false", cambot_sd_ready() ? "true" : "false",
-             cambot_sd_ready() ? "ok" : "none");
+             cambot_sd_ready() ? "ok" : "none", privacy);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, body);
 }
@@ -496,31 +500,30 @@ static cJSON *call_tool(const char *name, cJSON *arguments) {
                 return tool_result(text_content("camera busy"), true);
             }
             camera_fb_t *frame = esp_camera_fb_get();
+            /* Copy out and let the sensor go before masking. */
+            jpeg = frame ? heap_caps_malloc(frame->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+            if (jpeg) {
+                memcpy(jpeg, frame->buf, frame->len);
+                jpeg_len = frame->len;
+            }
+            if (frame) {
+                esp_camera_fb_return(frame);
+            }
             xSemaphoreGive(lock);
-            if (!frame) {
+            if (!jpeg) {
                 return tool_result(text_content("no frame"), true);
             }
-            size_t cap = 0;
-            mbedtls_base64_encode(NULL, 0, &cap, frame->buf, frame->len);
-            unsigned char *encoded = malloc(cap + 1);
-            cJSON *content = cJSON_CreateArray();
-            if (encoded && mbedtls_base64_encode(encoded, cap, &cap, frame->buf, frame->len) == 0) {
-                encoded[cap] = '\0';
-                cJSON *block = cJSON_CreateObject();
-                cJSON_AddStringToObject(block, "type", "image");
-                cJSON_AddStringToObject(block, "mimeType", "image/jpeg");
-                cJSON_AddStringToObject(block, "data", (char *)encoded);
-                cJSON_AddItemToArray(content, block);
-            }
-            free(encoded);
-            esp_camera_fb_return(frame);
-            return tool_result(content, false);
+        }
+        cambot_privacy_frame_t safe;
+        if (cambot_privacy_filter(jpeg, jpeg_len, &safe) != ESP_OK) {
+            free(jpeg);
+            return tool_result(text_content("privacy=dropped"), true);
         }
         size_t cap = 0;
-        mbedtls_base64_encode(NULL, 0, &cap, jpeg, jpeg_len);
+        mbedtls_base64_encode(NULL, 0, &cap, safe.jpeg, safe.len);
         unsigned char *encoded = malloc(cap + 1);
         cJSON *content = cJSON_CreateArray();
-        if (encoded && mbedtls_base64_encode(encoded, cap, &cap, jpeg, jpeg_len) == 0) {
+        if (encoded && mbedtls_base64_encode(encoded, cap, &cap, safe.jpeg, safe.len) == 0) {
             encoded[cap] = '\0';
             cJSON *block = cJSON_CreateObject();
             cJSON_AddStringToObject(block, "type", "image");
@@ -529,6 +532,7 @@ static cJSON *call_tool(const char *name, cJSON *arguments) {
             cJSON_AddItemToArray(content, block);
         }
         free(encoded);
+        cambot_privacy_done(&safe);
         free(jpeg);
         return tool_result(content, false);
     }
@@ -1112,8 +1116,8 @@ static esp_err_t noul_example_get(httpd_req_t *req) {
         return ESP_OK;
     }
     fclose(file);
-    httpd_resp_set_type(req, "image/jpeg");
-    err = httpd_resp_send(req, body, (ssize_t)size);
+    /* Examples stored before masking existed may still hold faces. */
+    err = cambot_privacy_httpd_send_jpeg(req, (const uint8_t *)body, (size_t)size);
     free(body);
     return err;
 }
@@ -1141,21 +1145,35 @@ static esp_err_t noul_example_put(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "example must be a JPEG under 80KB");
         return ESP_OK;
     }
+    cambot_privacy_frame_t safe;
+    if (cambot_privacy_filter((const uint8_t *)body, len, &safe) != ESP_OK) {
+        free(body);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "privacy check failed; example not stored");
+        return ESP_OK;
+    }
+    if (safe.len > CAMBOT_NOUL_JPEG_MAX) {
+        cambot_privacy_done(&safe);
+        free(body);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "example is over 80KB after masking faces");
+        return ESP_OK;
+    }
     mkdir(CAMBOT_ROOT, 0775);
     mkdir(CAMBOT_ROOT "/nouls", 0775);
     snprintf(dir, sizeof dir, CAMBOT_ROOT "/nouls/%s", name);
     mkdir(dir, 0775);
     example_path(name, id, path, sizeof path);
     file = fopen(path, "wb");
-    if (!file || fwrite(body, 1, len, file) != len) {
+    if (!file || fwrite(safe.jpeg, 1, safe.len, file) != safe.len) {
         if (file) {
             fclose(file);
         }
+        cambot_privacy_done(&safe);
         free(body);
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not store example");
         return ESP_OK;
     }
     fclose(file);
+    cambot_privacy_done(&safe);
     free(body);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true}");

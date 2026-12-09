@@ -2,7 +2,7 @@
 title: "Gizmonic Cambot: software architecture"
 subtitle: "Firmware, host libraries, registrar, API and remaining work"
 author: "Gizmonic Cambot project · Apache-2.0"
-date: "Plan rev B · November 2026"
+date: "Plan rev C · December 2026"
 ---
 
 ## 1. Goals
@@ -45,6 +45,7 @@ gizmonic-cambot/
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
+│       ├── privacy/       face masking on egress (build flag, section 14)
 │       ├── store/         frame index (idx) helpers
 │       └── timebase/      SNTP / sync flags
 ├── host/
@@ -73,6 +74,7 @@ current path.
 | `recorder` | Prefer 1 | Grab VGA JPEG, copy to PSRAM, append segment + idx, eviction |
 | `indexer` | Prefer 0 | Motion score, keyframe policy, GPT/JEV calls, JSONL index/events |
 | `httpd` | 0 (with Wi-Fi) | REST, MCP, frame and clip serving |
+| `privacy` | 1, priority 2 | Face detection and masking for outbound frames, on by default (section 14) |
 | Registrar (host) | — | Live UI, noul editor, ask, SQLite index history, perf/dev switches |
 
 **Rule:** the recorder never waits on the model. If the SD card stalls, capture
@@ -85,8 +87,13 @@ registrar to poll the live frame every 0.5 s. Flag file:
 `/sdcard/cambot/high_perf`.
 
 **Memory:** 8 MB PSRAM holds camera buffers, JPEG copies for indexing and HTTP
-bodies. **Flash:** single bring-up app image for now; dual OTA slots remain
-planned.
+bodies. **Flash:** `firmware/partitions.csv` holds two 6 MB app slots
+(`ota_0`, `ota_1`), a 64 KB NVS, OTA data and a 64 KB core dump partition.
+The bootloader rolls back to the previous slot if a new image never marks
+itself valid; `bringup.c` marks it valid once the camera, web server, recorder
+and masking have started. Updates over Wi-Fi (M5) are not built yet. A board
+flashed with the older single-slot table needs one full erase before its first
+flash with this table, which clears its stored Wi-Fi settings and token.
 
 ## 4. Storage format on the SD card
 
@@ -177,7 +184,7 @@ Auth: `Authorization: Bearer <CAMBOT_CAMERA_PASSWORD>` on protected routes.
 |---|---|
 | `GET /api/v1/ping` | Liveness / id |
 | `GET /api/v1/frame.jpg` | Live JPEG |
-| `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags |
+| `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags, `privacy` counters |
 | `GET /api/v1/recordings?from&to` | Segment list |
 | `GET /api/v1/frame/{t}.jpg` | Recorded frame nearest to `t` |
 | `GET /api/v1/clip.mjpg?from&to` | Replay window as MJPEG |
@@ -243,7 +250,9 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 | M3 | Motion, on-device GPT + JEV, nouls, registrar live UI | **Done** |
 | M4a | MCP on camera; registrar ask + SQLite history | **Done** |
 | M4b | On-board `/ask`, marks, richer index/events HTTP | Planned |
-| M5 | OTA rollback, encrypted builds, second BSP | Planned |
+| M5 | OTA updates, encrypted builds, second BSP | Partition layout and rollback done; rest planned |
+| M6a | Face masking on egress: every frame that leaves the device (section 14) | **In the default build** (hardware checks open) |
+| M6b | Face masking at rest: deferred rewrite of card segments (section 14.5) | Planned |
 | Later | Embeddings, multi-camera hub | Planned |
 
 ## 13. Contributor rules (`AGENTS.md` summary)
@@ -258,3 +267,222 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
   `manifest.json` together.
 - Ask before formatting an SD card, erasing flash or rotating a token.
 - Until M2 ships, do not invent `cambot` CLI commands; follow `fixr/SETUP.md`.
+- Every image that leaves the device goes through `cambot_privacy_filter()`
+  (section 14), and a frame that cannot be checked is not sent.
+
+## 14. Privacy: face masking on the device
+
+Cambot watches benches and machines, not people. On an Opentrons OT-2 bench it
+still sees people incidentally: a gloved hand loading a plate, a face leaning
+in to read a label, someone walking past behind the deck. The licence moves to
+one that bans surveillance of people, so faces are masked on the camera before
+a frame leaves it. This is detection only. The firmware stores no identity, no
+embedding and no face box beyond a per-frame count; recognition stays a
+non-goal (section 1).
+
+Two stages. **M6a (egress)** masks every frame that leaves the device and leaves
+the card copy as recorded. **M6b (at rest)** masks the card copy too, later and
+off the recording path. M6a is prototyped in `firmware/components/privacy`
+behind a build flag; M6b is design only.
+
+### 14.1 Feasibility on the ESP32-S3
+
+Detector candidates come from Espressif's `human_face_detect` 0.5.3 on esp-dl
+3.3.16 (the esp-dl 3.x successor of the esp-who face models). Timings marked
+*published* are Espressif's figures for the S3 at 240 MHz with 80 MHz octal
+PSRAM and `-O2`, one task, nothing else running. Timings marked *estimate* are
+derived from those. Sizes marked *measured* come from `idf.py size` on this
+branch. Nothing here has run on the board yet (section 14.7).
+
+| Detector (S3) | Model input | Latency | Model flash | Accuracy (mAP50-95, Espressif val) |
+|---|---|---|---|---|
+| MSR + MNP s8 v1 (prototype default) | 160×120, then 48×48 per candidate | 36.5 ms + 6.6 ms per candidate, about 45–60 ms (*published*) | 187 KB (*measured* 191.5 KB rodata) | 0.367 |
+| ESPDet-Pico 224 | 224×224 | 137 ms (*published*) | 469 KB | 0.504 |
+| ESPDet-Pico 416 | 416×416 | 445 ms (*published*) | 488 KB | 0.598 |
+
+The detector resizes whatever it is given to its own input, so its latency
+hardly depends on whether the frame is QVGA or VGA. The frame size matters for
+the JPEG work around it (esp_new_jpeg 1.0.2, *published* S3 rates):
+
+| Step | QVGA 320×240 | VGA 640×480 |
+|---|---|---|
+| Decode JPEG to RGB | about 14 ms (*estimate*, quarter of VGA) | 49–56 ms (*published*, 4:2:0 / 4:2:2) |
+| Detect, MSR+MNP | 45–60 ms | 45–60 ms |
+| Mask boxes in RGB | under 1 ms | 1–2 ms |
+| Encode RGB888 to JPEG 4:2:0 | about 30 ms (*estimate*) | 78–120 ms (*published*, with / without the helper task) |
+| **Frame with no face** (decode + detect, original bytes sent) | **about 60–75 ms** | **about 95–115 ms** |
+| **Frame with faces** (+ mask + re-encode) | **about 90–105 ms** | **about 175–235 ms** |
+
+Expect 1.5 to 2 times those numbers on the camera, where Wi-Fi, TLS, the
+indexer and the recorder share both cores and the PSRAM bus.
+
+Cost alongside the recorder, indexer and TLS (VGA, MSR+MNP, esp-dl operator
+stripping on):
+
+| Resource | Default build | Privacy build | Notes |
+|---|---|---|---|
+| App image | 1,285,413 B | 2,191,913 B (+906 KB) (*measured*) | esp-dl 558 KB code, model 191.5 KB, esp_new_jpeg 91 KB, `privacy` 3.5 KB. Without `CONFIG_ESPDL_COMPILE_STRIP` the image is 2.89 MB. |
+| App partition | 1.5 MB `single_app_large`, 16% free | 6 MB OTA slot in `partitions.csv`, 65% free | The masking image does not fit 1.5 MB. The two-slot table moves NVS and the app, so the first flash with it needs a full erase. |
+| Static internal RAM (DIRAM) | 150,331 B used, 191,429 B free | 165,699 B used, 176,061 B free (+15.4 KB) (*measured*) | esp-dl and esp_new_jpeg globals and fast paths. This is the RAM the SD DMA and TLS fight over (section 3), so check `internal_block` on hardware. |
+| PSRAM per frame | — | input copy (up to 120 KB) + 900 KB RGB888 VGA, + up to 450 KB encoder output when masking, trimmed to the JPEG size after encode (*from code*) | Peak about 1.5 MB while a frame is masked. Freed after each frame. |
+| PSRAM for the model | — | not yet measured | Reported as `load_psram` and `load_internal` in `/api/v1/status` after boot. |
+| Worker stack | — | 16 KB, in PSRAM | `FREERTOS_TASK_CREATE_ALLOW_EXT_MEM` is on for the S3. The worker never writes flash. |
+
+**Verdict.** MSR+MNP fits: about 0.1 s per clear VGA frame and about 0.2 s per
+masked one, about 0.9 MB more flash, 15 KB more internal RAM, and a transient
+1.5 MB of PSRAM. That is fine for the live frame, MCP frame tools, indexer
+keyframes and the one-a-minute thumbnail. It is too slow to mask every frame
+at 5 fps as it is recorded (section 14.5). Its weak point is small faces: MSR
+sees a VGA frame at 160×120, so a face under roughly 60–80 px across in VGA
+(a passer-by a few metres behind the bench) is likely missed. ESPDet-Pico 224
+is the fallback if hardware tests show that, at about three times the latency.
+
+### 14.2 Stage 1, M6a: mask on egress
+
+Every outbound JPEG goes through one call:
+
+```c
+esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out);
+void cambot_privacy_done(cambot_privacy_frame_t *frame);
+```
+
+`ESP_OK` means send `out->jpeg` and `out->len`. They point at the caller's own
+bytes when no face was found, so clear frames are not re-encoded. Any other
+result means send nothing.
+
+| Egress point | Where | Hook |
+|---|---|---|
+| `GET /api/v1/frame.jpg` (cached and live) | `main/bringup.c` | `cambot_privacy_httpd_send_jpeg()`. The live path now copies the frame and releases `camera_lock` before masking; it used to send while holding the lock. |
+| `GET /api/v1/frame/{t}.jpg` | `recorder_http.c` | `cambot_privacy_httpd_send_jpeg()` |
+| `GET /api/v1/clip.mjpg` | `recorder_http.c` | `cambot_privacy_httpd_send_chunk()` per frame. A frame that cannot be checked is skipped. |
+| MCP `get_live_frame`, `inspect_window` | `recorder_http.c` | `cambot_privacy_filter()` before base64. The live fallback copies out of the frame buffer first. |
+| GPT caption and JEV scoring | `indexer.c` `flush_batch` | One filter per keyframe, in the indexer task. Both model calls use the masked bytes. |
+| Noul example JPEGs sent to JEV with every keyframe | `recorder_http.c` | Masked once at upload (`PUT`) and stored masked. `GET` filters again for examples stored before this change. |
+| Cloud relay (`req` → handlers) | `components/cloud` (other branch) | Covered once the relay calls the shared handler cores, if the filter sits in the sink's JPEG writer (section 14.4). |
+| Thumbnail push, `PUT /device/v1/thumbnail` | `components/cloud` (other branch) | Must call `cambot_privacy_filter()`. |
+
+**Fail closed.** The outcome is reported in an `X-Cambot-Privacy` response
+header and counted in `/api/v1/status`:
+
+| Outcome | When | What is sent |
+|---|---|---|
+| `clear` | Detector ran and found no face | Original bytes |
+| `masked` | 1 to 8 faces | Each box grown by 30% per side (half again upward for hair), replaced by a mosaic at most 4 cells across, then re-encoded at quality 80 |
+| `whole` | Detector not loaded, failed, or more than 8 faces | Whole frame as a 32 px mosaic, re-encoded |
+| `dropped` | Frame unreadable, out of memory, or no answer within 1.5 s | Nothing. HTTP 503, an MCP error, a skipped clip frame, or no model call. |
+
+There is no path that sends a frame clear because of an error. The one way a
+face still leaves the device is a detector miss: a frame the model scored
+`clear`. The score threshold is set to 0.35 rather than the model default of
+0.5 for that reason (`CONFIG_CAMBOT_PRIVACY_SCORE_PCT`).
+
+**Recorder first.** Detection and re-encoding run in a `privacy` task pinned to
+core 1 at priority 2, below the recorder (4) and the indexer (3), so the
+recorder preempts it. Callers hand it a copy and wait on a semaphore with a
+timeout. A caller that gives up drops the frame and the worker frees the job
+later, so a slow mask never holds the caller's buffer. No caller holds
+`camera_lock` or the preview lock while it waits, and the recorder never calls
+the filter. The model loads in the worker at boot (`lazy_load=false`) and only
+if 2 MB of PSRAM is free, because an allocation failure inside esp-dl aborts
+(C++ exceptions are off).
+
+**Status.** `GET /api/v1/status` gains a `privacy` object (the numbers show the
+shape only; none are measured):
+
+```json
+{"enabled":true,"stage":"egress","detector":"ready","model":"msr_s8_v1+mnp_s8_v1",
+ "frames":120,"clear":97,"masked":18,"whole":2,"dropped":3,"timeouts":1,
+ "last_faces":1,"last_ms":186,"avg_ms":131,"max_ms":402,
+ "load_ms":350,"load_internal":4096,"load_psram":300000}
+```
+
+With the flag off it is `{"enabled":false}` and frames pass unchanged.
+
+**Build flag.** `CONFIG_CAMBOT_PRIVACY` and
+`CONFIG_CAMBOT_PRIVACY_FACE_DETECT` are on in `sdkconfig.defaults`, together
+with esp-dl operator stripping and the face model in flash rodata, so a plain
+`idf.py build` includes masking. The component manager fetches esp-dl,
+`human_face_detect` and `esp_new_jpeg` only while these flags are on.
+
+`CAMBOT_PRIVACY` without `FACE_DETECT` is a valid, smaller build: no detector,
+so every outbound frame is masked whole. It suits deployments where nobody
+needs a sharp remote view.
+
+### 14.3 Throughput per path
+
+| Path | Rate | Effect |
+|---|---|---|
+| Live frame, MCP frame tools | On request | Adds about 0.1–0.2 s, plus the load factor |
+| Indexer keyframes | A few per minute, within the daily budget | Negligible next to the model call |
+| Thumbnail push | 1 per minute | Negligible |
+| `clip.mjpg` and relayed clips | 5 fps recorded | Masking at about 4–10 fps best case, so replay runs at or below real time. Next step: detect on every third frame and hold the padded boxes over the frames between. |
+
+### 14.4 Rebase onto the handler refactor and the cloud relay
+
+The concurrent refactor splits each handler into a core that writes to a
+`cambot_sink_t`, shared by the LAN server and the relay
+(`../cambot_platform/docs/firmware-integration.md` §3.3). After the rebase:
+
+1. Put `cambot_privacy_filter()` inside the sink's JPEG writer, the one place
+   every handler core sends image bytes through. That covers LAN, relay and
+   any later sink with a single call, and lets the per-handler hooks in
+   `recorder_http.c` and `bringup.c` go back to plain sink writes.
+2. Remove `cambot_privacy_httpd_send_jpeg()` and `_send_chunk()`; they are the
+   LAN-only stand-in for step 1.
+3. Keep the indexer's call. Model requests do not go through sinks.
+4. The thumbnail push in `components/cloud` calls the filter itself.
+
+### 14.5 Stage 2, M6b: mask at rest
+
+Masking before the card write means a card pulled from the camera holds no
+clear face. The trade-off is CPU time on the recording path:
+
+| Option | Privacy on the card | Recording | Verdict |
+|---|---|---|---|
+| Mask every frame in the recorder before the write | Full | 5 fps needs 0.5–1.2 s of masking per second of video, more than one core. The recorder would wait. | Rejected: breaks "recording comes first". |
+| Queue frames to a masking writer, drop when it falls behind | Full | Loses frames whenever more than about one face frame in two arrives | Rejected: recording loss is the failure the design exists to prevent. |
+| Queue frames, write clear when it falls behind | Partial, silently | Kept | Rejected: no guarantee, and the card does not say which frames are clear. |
+| **Deferred rewrite:** record clear as today; a low-priority task detects on keyframes and on 1–2 fps of each closed segment, writes a box sidecar, then rewrites the segment with masked frames and swaps it in. Combine with card encryption (M5) so the clear window is not readable off the card. | Full after a lag of minutes; encrypted before | Untouched | **Recommended** |
+| Record at QVGA so masking keeps up | Full | Lower resolution for everyone | Only if a deployment asks for it |
+
+The deferred rewrite reuses the egress worker and its box sidecar also serves
+`clip.mjpg` and `frame/{t}.jpg` without detecting again. It must yield to the
+recorder and to eviction, pause when the card is busy, and never rewrite the
+open segment.
+
+### 14.6 Lab footage and known gaps
+
+- Gloved hands, arms and lab coats are not faces and are not masked. That is
+  intended: they are the work the camera watches.
+- Faces under about 60–80 px across in VGA, profiles, faces partly behind a
+  pipette or the OT-2 door, and faces under goggles and masks are the likely
+  misses. Measure recall on bench footage before relying on M6a.
+- A crowd (more than 8 faces) masks the whole frame.
+- The 32 px whole-frame mosaic keeps the bench layout readable but not labels
+  or screens.
+
+### 14.7 Hardware checks still to do
+
+Nothing above has been checked on a board yet. The prototype was flashed once
+(December 2026), but that board's camera sensor failed to start under every
+firmware, including the build that ran on it before; checks wait for a
+replacement sensor.
+
+1. Erase the board once, then flash the default build with the two-slot
+   partition table. Confirm `privacy=ready`, `load_ms`,
+   `load_internal` and `load_psram` in the boot log and status.
+2. Measure `last_ms` and `avg_ms` for clear and masked frames with recording,
+   indexing and TLS running; compare with section 14.1.
+3. Check the recorder under privacy load: `recording=ok` frame rate,
+   `internal_free` and `internal_block`, SD write stalls, and whether any frame
+   is dropped while a clip or live view is masked.
+4. Hit `frame.jpg`, `frame/{t}.jpg`, `clip.mjpg`, MCP `get_live_frame` and the
+   noul example upload with a face in view; confirm `X-Cambot-Privacy` and
+   that no response carries a clear face.
+5. Force the fail-closed paths: a corrupt JPEG, a very short
+   `CAMBOT_PRIVACY_TIMEOUT_MS`, and the detector off. Expect `dropped`,
+   `timeouts` and `whole`.
+6. Run recall on OT-2 bench footage: near faces, passers-by, profiles, goggles
+   and masks. Compare MSR+MNP with ESPDet-Pico 224 if passers-by are missed.
+7. Check that a long `clip.mjpg` request does not starve the indexer or the
+   live view.

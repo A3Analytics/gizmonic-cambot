@@ -18,6 +18,7 @@
 #include "cambot_alert.h"
 #include "cambot_llm.h"
 #include "cambot_llm_client.h"
+#include "cambot_privacy.h"
 
 /* One pending keyframe: a newer frame replaces it, so JEV always scores the
  * freshest picture instead of working through a backlog. */
@@ -1156,6 +1157,15 @@ static void flush_batch(keyframe_t *batch, int count) {
             discard_batch(batch + i, count - i);
             return;
         }
+        /* Mask faces once per keyframe, here in the indexer task and never in
+         * the recorder. A frame that cannot be masked is not sent to a model. */
+        cambot_privacy_frame_t safe;
+        if (cambot_privacy_filter(batch[i].jpeg, batch[i].len, &safe) != ESP_OK) {
+            printf("index=dropped reason=privacy\n");
+            free(batch[i].jpeg);
+            batch[i].jpeg = NULL;
+            continue;
+        }
         cJSON *caption = NULL;
         if (index_enabled && openai_key[0]) {
             char response[3072];
@@ -1166,7 +1176,7 @@ static void flush_batch(keyframe_t *batch, int count) {
                 if (!index_enabled) {
                     break;
                 }
-                if (cambot_llm_openai(openai_key, NULL, "gpt-4.1-mini", batch[i].jpeg, batch[i].len, CAPTION_PROMPT,
+                if (cambot_llm_openai(openai_key, NULL, "gpt-4.1-mini", safe.jpeg, safe.len, CAPTION_PROMPT,
                                        response, sizeof response) == ESP_OK) {
                     caption = parse_caption(response);
                 }
@@ -1174,6 +1184,7 @@ static void flush_batch(keyframe_t *batch, int count) {
         }
         if (!either_index()) {
             cJSON_Delete(caption);
+            cambot_privacy_done(&safe);
             discard_batch(batch + i, count - i);
             return;
         }
@@ -1183,7 +1194,7 @@ static void flush_batch(keyframe_t *batch, int count) {
         bool have_watch = false;
         stamp(batch[i].when, iso, sizeof iso, day, sizeof day, hour, sizeof hour);
         if (jev_enabled && watch && boxes) {
-            have_watch = ask_jev(batch[i].jpeg, batch[i].len, questions, question_count, watch, boxes, iso);
+            have_watch = ask_jev(safe.jpeg, safe.len, questions, question_count, watch, boxes, iso);
         }
         if (caption || have_watch) {
             write_record(&batch[i], caption, watch, boxes, have_watch);
@@ -1194,6 +1205,7 @@ static void flush_batch(keyframe_t *batch, int count) {
             cJSON_Delete(boxes);
         }
         cJSON_Delete(caption);
+        cambot_privacy_done(&safe);
         free(batch[i].jpeg);
         batch[i].jpeg = NULL;
     }
