@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Branches with a pull request are tested by the pull_request event, so
+  # push runs only on main to avoid running every job twice.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
