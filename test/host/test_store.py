@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import struct
-import subprocess
 from datetime import datetime, timedelta, timezone
 
 from host.cambot_store.api import Camera
 from host.cambot_store.format import IDX, Card
 from host.cambot_store.timeparse import parse_bound
 from zoneinfo import ZoneInfo
+
+from cbuild import build_and_run
 
 LA = ZoneInfo("America/Los_Angeles")
 JPEG_A = b"\xff\xd8" + b"A" * 20 + b"\xff\xd9"
@@ -28,25 +29,14 @@ def test_idx_layout_matches_python_and_c(tmp_path):
     assert packed == bytes(
         [0xE8, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00]
     )
-    binary = tmp_path / "test_idx_bin"
-    subprocess.check_call(
-        ["cc", "-I", "firmware/components/store/include", "-o", str(binary), "test/host/c/test_idx.c", "firmware/components/store/idx.c"]
+    build_and_run(tmp_path, "test_idx_bin", ["test/host/c/test_idx.c", "firmware/components/store/idx.c"],
+                  ["firmware/components/store/include"])
+    build_and_run(
+        tmp_path,
+        "test_llm_bin",
+        ["test/host/c/test_llm_body.c", "firmware/components/llm/llm_body.c", "firmware/components/llm/alert.c"],
+        ["firmware/components/llm/include"],
     )
-    subprocess.check_call([str(binary)])
-    llm = tmp_path / "test_llm_bin"
-    subprocess.check_call(
-        [
-            "cc",
-            "-I",
-            "firmware/components/llm/include",
-            "-o",
-            str(llm),
-            "test/host/c/test_llm_body.c",
-            "firmware/components/llm/llm_body.c",
-            "firmware/components/llm/alert.c",
-        ]
-    )
-    subprocess.check_call([str(llm)])
 
 
 def test_minute_segment_roundtrip_and_queries(tmp_path):
