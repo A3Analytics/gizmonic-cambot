@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Gizmonic Cambot project · CC BY 4.0" />
+  <title>Gizmonic Cambot: MVP requirements</title>
+  <style>
+
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
+</style>
+  <style type="text/css">:root {
+--ink: #1c2330;
+--muted: #5b6678;
+--rule: #d9dee7;
+--accent: #0f6c7a;
+--accent-soft: #e6f3f4;
+--warn-soft: #fff6e0;
+--warn: #9a6700;
+--code-bg: #f4f6f9;
+}
+@page {
+size: Letter;
+margin: 18mm 17mm 18mm 17mm;
+}
+html {
+font-size: 10.5pt;
+}
+body {
+font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+color: var(--ink);
+line-height: 1.5;
+max-width: 7.4in;
+margin: 2.5rem auto;
+padding: 0 1.25rem;
+}
+@media print {
+body {
+margin: 0 auto;
+padding: 0;
+}
+}
+header#title-block-header {
+border-bottom: 3px solid var(--accent);
+padding-bottom: 0.9rem;
+margin-bottom: 1.6rem;
+}
+h1.title {
+font-size: 2.05rem;
+line-height: 1.15;
+margin: 0 0 0.35rem 0;
+letter-spacing: -0.01em;
+}
+p.subtitle {
+font-size: 1.15rem;
+color: var(--muted);
+margin: 0 0 0.5rem 0;
+}
+p.author,
+p.date {
+margin: 0;
+color: var(--muted);
+font-size: 0.92rem;
+}
+h2 {
+font-size: 1.35rem;
+color: var(--accent);
+border-bottom: 1px solid var(--rule);
+padding-bottom: 0.2rem;
+margin-top: 1.9rem;
+break-after: avoid;
+}
+h3 {
+font-size: 1.08rem;
+margin-top: 1.35rem;
+break-after: avoid;
+}
+h4 {
+font-size: 0.98rem;
+margin-top: 1.1rem;
+break-after: avoid;
+}
+p,
+li {
+orphans: 3;
+widows: 3;
+}
+a {
+color: var(--accent);
+}
+code {
+font-family: "SF Mono", Menlo, Consolas, monospace;
+font-size: 0.88em;
+background: var(--code-bg);
+padding: 0.05em 0.3em;
+border-radius: 3px;
+}
+pre {
+background: var(--code-bg);
+border: 1px solid var(--rule);
+border-radius: 5px;
+padding: 0.65rem 0.8rem;
+overflow-x: auto;
+font-size: 0.84rem;
+line-height: 1.4;
+break-inside: avoid;
+}
+pre code {
+background: none;
+padding: 0;
+font-size: inherit;
+}
+table {
+border-collapse: collapse;
+width: 100%;
+margin: 0.8rem 0 1.1rem 0;
+font-size: 0.9rem;
+}
+tr {
+break-inside: avoid;
+}
+thead {
+display: table-header-group;
+}
+th,
+td {
+border-bottom: 1px solid var(--rule);
+padding: 0.32rem 0.5rem;
+text-align: left;
+vertical-align: top;
+}
+th {
+background: var(--accent-soft);
+font-weight: 600;
+}
+blockquote {
+margin: 1rem 0;
+padding: 0.6rem 0.9rem;
+border-left: 4px solid var(--accent);
+background: var(--accent-soft);
+color: var(--ink);
+}
+blockquote p {
+margin: 0.25rem 0;
+}
+.note {
+background: var(--warn-soft);
+border-left: 4px solid var(--warn);
+padding: 0.6rem 0.9rem;
+margin: 1rem 0;
+}
+figure {
+margin: 1.2rem 0;
+text-align: center;
+break-inside: avoid;
+}
+figure img {
+max-width: 100%;
+}
+figcaption {
+font-size: 0.86rem;
+color: var(--muted);
+margin-top: 0.4rem;
+}
+nav#TOC {
+border: 1px solid var(--rule);
+border-radius: 5px;
+padding: 0.5rem 1rem;
+margin-bottom: 1.5rem;
+font-size: 0.92rem;
+}
+nav#TOC ul {
+margin: 0.2rem 0;
+padding-left: 1.1rem;
+}
+nav#TOC > ul > li > ul {
+display: none;
+}
+.pagebreak {
+break-before: page;
+}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Gizmonic Cambot: MVP requirements</h1>
+<p class="subtitle">A camera a grad student can set up alone, for SLAS
+2027 and the lab pilots</p>
+<p class="author">Gizmonic Cambot project · CC BY 4.0</p>
+<p class="date">Draft 1 · December 2026</p>
+</header>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#goal" id="toc-goal">1. Goal</a></li>
+<li><a href="#recommended-architecture" id="toc-recommended-architecture">2. Recommended architecture</a></li>
+<li><a href="#setup-paths" id="toc-setup-paths">3. Setup paths</a></li>
+<li><a href="#requirements" id="toc-requirements">4.
+Requirements</a></li>
+<li><a href="#case-requirements-for-the-astra-redesign" id="toc-case-requirements-for-the-astra-redesign">5. Case requirements
+for the Astra redesign</a></li>
+<li><a href="#what-happens-to-existing-pieces" id="toc-what-happens-to-existing-pieces">6. What happens to existing
+pieces</a></li>
+<li><a href="#firmware-budget" id="toc-firmware-budget">7. Firmware
+budget</a></li>
+<li><a href="#plan-to-january" id="toc-plan-to-january">8. Plan to
+January</a></li>
+<li><a href="#pilot-success-measures" id="toc-pilot-success-measures">9.
+Pilot success measures</a></li>
+<li><a href="#decisions-needed" id="toc-decisions-needed">10. Decisions
+needed</a></li>
+<li><a href="#license-options" id="toc-license-options">11. License
+options</a></li>
+</ul>
+</nav>
+<div class="note">
+<p><strong>Status.</strong> Draft for review. This document sets the
+scope for the first public release. It changes the architecture in
+<code>firmware-repo-plan.md</code>: the camera becomes self-sufficient,
+and the LAN registrar becomes optional. That plan,
+<code>fixr/SETUP.md</code> and <code>AGENTS.md</code> are revised once
+the decisions in section 10 are made. Items marked <strong>TBV</strong>
+are not verified on hardware yet.</p>
+</div>
+<h2 id="goal">1. Goal</h2>
+<p>Put working cameras in front of real lab users and learn whether they
+find something useful with them. Two audiences:</p>
+<ul>
+<li><strong>SLAS 2027 (late January).</strong> Visitors see a live
+camera answer questions about a running instrument, and leave with a
+link to the repo, the docs and the setup page.</li>
+<li><strong>Pilot labs (January to March).</strong> About 5 to 10 labs
+each get 1 to 3 cameras, either pre-flashed by us or built from the
+repo.</li>
+</ul>
+<p><strong>The bar for every requirement:</strong> a grad student with a
+laptop, no embedded experience and no help from us gets from “box on the
+bench” to “the camera answered my first question” in <strong>under 15
+minutes</strong> for a pre-flashed unit, and in <strong>under 1 hour
+plus print time</strong> for a self-built one.</p>
+<p><strong>Not goals for the MVP:</strong> a hosted service, multi-user
+accounts, remote access from outside the LAN, enterprise Wi-Fi such as
+eduroam (labs use a device or IoT network; see 4.1), audio, cloud video
+storage, face recognition, the setup chat, the cost estimate, firmware
+updates over Wi-Fi (all planned right after the MVP), and the
+<code>cambot</code> CLI described in <code>fixr/SETUP.md</code>.</p>
+<h2 id="recommended-architecture">2. Recommended architecture</h2>
+<p><strong>The camera is the product. No server is
+required.</strong></p>
+<p>The camera already records, indexes with a vision model, and serves
+REST and MCP. What a separate computer does today is three things: hold
+the admin UI, keep index history and run the ask loop. All three can
+move to the camera and the browser without making the ESP32 do more work
+than it does now.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Runs on</th>
+<th>Job</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Firmware</td>
+<td>Camera</td>
+<td>Record, index, face-mask outbound frames, serve the API, the MCP
+endpoint and the admin page</td>
+</tr>
+<tr>
+<td>Admin page</td>
+<td>Camera serves it, the <strong>browser runs it</strong></td>
+<td>Setup wizard, live view, timeline, nouls, settings, and the chat
+agent</td>
+</tr>
+<tr>
+<td>Chat agent loop</td>
+<td><strong>Browser</strong></td>
+<td>Holds the conversation, calls the camera’s own MCP tools, calls the
+model through the camera</td>
+</tr>
+<tr>
+<td>Setup page</td>
+<td>GitHub Pages (HTTPS)</td>
+<td>Browser flasher and Bluetooth Wi-Fi setup. Static; holds no
+data</td>
+</tr>
+<tr>
+<td><code>cambot</code> companion</td>
+<td>User’s computer, optional</td>
+<td>Multi-camera view, longer history, MCP bridge. Post-MVP</td>
+</tr>
+<tr>
+<td>Cambot Cloud</td>
+<td>Hosted, optional</td>
+<td>Remote access through the existing relay. Not in the open-source MVP
+path</td>
+</tr>
+</tbody>
+</table>
+<p>Why this split:</p>
+<ul>
+<li><strong>Nothing to install.</strong> The only software a user
+touches is a web page.</li>
+<li><strong>The ESP32 serves static files and JSON.</strong> The agent
+loop, the chat state and the rendering run in the browser tab. The
+earlier lesson (the camera became unreachable while it ran long asks)
+stays respected, because the camera only answers bounded tool
+calls.</li>
+<li><strong>One tool surface.</strong> The built-in chat uses the same
+<code>/mcp</code> tools that Claude Desktop, Claude Code or Cursor use.
+Improving a tool improves both.</li>
+<li><strong>Keys stay on the camera.</strong> The browser sends model
+requests to a camera endpoint that adds the key and forwards them (see
+A-4). The browser never sees a key.</li>
+</ul>
+<p>The cost is that each camera is its own island: one tab per camera
+and history only as deep as its SD card. That is acceptable for 1 to 3
+cameras per lab, and the optional companion addresses it later.</p>
+<pre class="text"><code> Setup page (GitHub Pages)        Cambot (ESP32-S3) on the lab LAN
+ ┌─────────────────────────┐      ┌──────────────────────────────────┐
+ │ Browser flasher (USB)   │─USB─►│ recorder → SD card (raw video)   │
+ │ Wi-Fi setup (BLE / USB) │─BLE─►│ indexer  → model APIs ───────────┼─┐
+ └─────────────────────────┘      │ privacy: face mask on all egress │ │
+                                  │ admin page, REST, /mcp           │ │
+ Browser tab on the LAN           │ model proxy (adds the key) ──────┼─┤
+ ┌─────────────────────────┐ HTTP │                                  │ │
+ │ Admin page + chat loop  │◄────►│                                  │ │
+ └─────────────────────────┘      └──────────────────────────────────┘ │
+ Claude Desktop / Code / Cursor ─► /mcp      OpenAI · Anthropic · JEV ◄┘</code></pre>
+<h2 id="setup-paths">3. Setup paths</h2>
+<p>Both paths end at the same first-run wizard on the camera.</p>
+<h3 id="pre-flashed-unit-from-us">3.1 Pre-flashed unit (from us)</h3>
+<ol type="1">
+<li>Unbox. The SD card is in, the case is assembled, and a sticker has a
+QR code to the setup page and the camera’s name
+(<code>cambot-ab12</code>).</li>
+<li>Plug USB-C into a 5 V supply. The LED blinks: waiting for
+Wi-Fi.</li>
+<li>On a laptop or Android phone, open the setup page in Chrome or Edge
+and click <strong>Connect by Bluetooth</strong>. Pick the camera, pick
+the network, type the password.</li>
+<li>The page shows <strong>Open your camera</strong> with a one-time
+link (<code>http://192.168.1.42/setup#code=…</code>) and the camera’s
+MAC address.</li>
+<li>On the camera’s page: set an admin password, paste an API key,
+confirm the time zone (filled in from the browser).</li>
+<li>The <strong>Scene</strong> page: aim the camera with the live view,
+describe what it watches (a pre-filled example shows the form), and pick
+or edit watch questions (nouls) from starter examples.
+<strong>Test</strong> scores them on the live frame right away.</li>
+<li>Ask a first question on the <strong>Ask</strong> page.</li>
+</ol>
+<h3 id="self-built-unit-from-the-repo">3.2 Self-built unit (from the
+repo)</h3>
+<ol type="1">
+<li>Order the parts in the README bill of materials. Print the kit.</li>
+<li>Insert the SD card, assemble, connect the <strong>TTL</strong> USB-C
+port to the laptop.</li>
+<li>Flash the latest release binary by one of the three paths
+below.</li>
+<li>Continue from step 4 above.</li>
+</ol>
+<p>Pre-flashed units skip this step. Every path below writes the
+<strong>same release binary</strong> and hands over to the
+<strong>same</strong> Wi-Fi setup and first-run wizard, so there is one
+thing to test and one set of docs after flashing.</p>
+<p><strong>Path A: browser flasher (default).</strong> Open the setup
+page in Chrome or Edge and click <strong>Install firmware</strong>.
+Nothing is downloaded or installed. The browser asks which serial port
+to use (Web Serial), then JavaScript on the page writes the binary (ESP
+Web Tools, built on Espressif’s esptool-js) and asks for Wi-Fi over the
+same USB connection (Improv serial). The page follows a fixed script: it
+can explain known failures but cannot adapt to an unusual machine.</p>
+<p><strong>Path B: coding agent (backup, and first choice for anyone who
+has one).</strong> When the browser flasher fails, or the user prefers
+it, the page shows a prompt to paste into Claude Code, Cursor or Codex.
+The prompt points the agent at <code>fixr/SETUP.md</code>. The agent
+installs esptool with pip, downloads the release binary, checks its
+checksum, finds the port, fixes driver and permission problems, flashes,
+and verifies the boot. It does <strong>not</strong> install ESP-IDF or
+compile, which removes the slowest and most fragile part of today’s
+path. The agent reports what it saw at each step and stops after two
+failed attempts, as the setup contract requires.</p>
+<p><strong>Path C: build from source (developers).</strong> For people
+changing the firmware: install ESP-IDF, build, flash, as today. Secrets
+no longer go into <code>secrets.h</code>; it stays only as optional
+development defaults.</p>
+<p>Known failures the browser flasher must explain, and the agent must
+handle:</p>
+<table>
+<colgroup>
+<col style="width: 21%" />
+<col style="width: 41%" />
+<col style="width: 36%" />
+</colgroup>
+<thead>
+<tr>
+<th>Failure</th>
+<th>Usual cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No port in the browser list</td>
+<td>Charge-only cable, cable in the OTG port, missing CH340 driver
+(older Windows, some macOS)</td>
+<td>Other cable, TTL port, driver link</td>
+</tr>
+<tr>
+<td>Port found, cannot connect</td>
+<td>Board did not enter download mode</td>
+<td>Hold BOOT, tap RST, release BOOT, retry</td>
+</tr>
+<tr>
+<td>Permission denied (Linux)</td>
+<td>User not in <code>dialout</code></td>
+<td><code>sudo usermod -aG dialout $USER</code>, log out and in</td>
+</tr>
+<tr>
+<td>Fails partway</td>
+<td>Loose cable, unpowered hub, baud too high for the CH340 link</td>
+<td>Direct port, retry at 115200</td>
+</tr>
+<tr>
+<td>Browser not supported</td>
+<td>Firefox or Safari (no Web Serial)</td>
+<td>Chrome or Edge, or Path B</td>
+</tr>
+</tbody>
+</table>
+<h2 id="requirements">4. Requirements</h2>
+<p>Priorities: <strong>P0</strong> ships for SLAS and the pilots.
+<strong>P1</strong> ships for the pilots if time allows, else soon
+after. <strong>P2</strong> is later.</p>
+<h3 id="setup-and-provisioning-s">4.1 Setup and provisioning (S)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S-1</td>
+<td>All configuration lives in NVS, set at runtime: Wi-Fi, admin
+password, API keys, time zone, name, scene description, indexing
+settings. A build with an empty <code>secrets.h</code> boots into setup
+mode.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-2</td>
+<td>Bluetooth LE Wi-Fi setup using the Improv Wi-Fi protocol, from the
+hosted setup page through Web Bluetooth (Chrome and Edge on macOS,
+Windows, Linux, Android). The page lists networks the camera can
+see.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-3</td>
+<td>Improv over the USB serial port, in the same page right after
+flashing.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-4</td>
+<td>After Wi-Fi joins, the camera returns its setup URL through Improv:
+IP address plus a one-time setup code. The page shows it as a link, with
+the MAC address and the mDNS name.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-5</td>
+<td>Setup mode starts on first boot, after a factory reset, and when
+saved Wi-Fi fails for 5 minutes. Bluetooth turns off once the camera is
+set up and connected, to free memory (Wi-Fi and BLE coexistence on the
+S3 costs RAM, TBV how much).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-6</td>
+<td>Factory reset: hold BOOT for 10 seconds. It erases the NVS
+configuration, not the SD card. The admin page also has it, behind the
+password.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-7</td>
+<td>Fallback for iPhones and browsers without Web Bluetooth: a SoftAP
+network <code>Cambot-Setup-XXXX</code> with a captive page for Wi-Fi
+only.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>S-8</td>
+<td>Network assumption: labs join the camera to a 2.4 GHz WPA2 or WPA3
+Personal network they are allowed to use, usually the institution’s
+device or IoT network (the camera’s MAC address registered by IT) or a
+lab router. Enterprise Wi-Fi (eduroam, per-person logins) is not
+supported, and we do not document workarounds for it. Revisit only if
+pilots show a common need we can meet.</td>
+<td>P0 (doc)</td>
+</tr>
+<tr>
+<td>S-9</td>
+<td>The camera stays reachable at <code>http://cambot-XXXX.local</code>
+(mDNS) in addition to its IP.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-10</td>
+<td>The setup page warns about the common failures before the user
+tries: 5 GHz-only networks, guest networks with sign-in pages, and
+networks that block devices from seeing each other (client
+isolation).</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-flashing-l">4.1a Flashing (L)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L-1</td>
+<td>Browser flasher on the setup page (ESP Web Tools manifest from R-3),
+flashing at a baud the CH340 link handles reliably (115200 unless tests
+show more works; TBV whether ESP Web Tools allows setting it).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>L-2</td>
+<td>The flasher detects each failure in the table in section 3.2 where
+it can, and shows that row’s fix. After any failure it offers Path B
+with a ready-to-copy agent prompt.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>L-3</td>
+<td><code>fixr/SETUP.md</code> gains a release-binary path: pip install
+esptool, download the binary from GitHub Releases, verify the checksum,
+flash, check the boot line. No ESP-IDF. Building from source moves to
+its own section.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>L-4</td>
+<td>Host profiles (<code>fixr/profiles/</code>) cover the release-binary
+path on macOS, Windows and Linux, so agents start with known driver and
+port notes.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>L-5</td>
+<td>Both paths are tested on a clean macOS, Windows and Linux laptop
+before the freeze.</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="admin-page-and-access-a">4.2 Admin page and access (A)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A-1</td>
+<td>The camera serves a single-page admin app, gzipped and embedded in
+the firmware image, so a firmware update updates the UI. Target size
+under 400 KB.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-2</td>
+<td>First-run wizard: admin password, model keys, time zone, camera
+name. It opens only with the one-time setup code from S-4, or after a
+BOOT press within 2 minutes (physical presence). Anyone else on the
+network sees “This camera is being set up.”</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-3</td>
+<td>Model keys for OpenAI, Anthropic and JEV. Any subset may be set.
+Keys are write-only: the API shows only the last four characters. Each
+key has a <strong>Test</strong> button that makes one small live call
+and reports the exact error (bad key, no credit, model not found,
+network blocked).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-4</td>
+<td>Model proxy: <code>POST /api/v1/llm</code> takes a provider-neutral
+chat request from the browser, adds the key and streams the provider’s
+answer back. Bounded request size and one request at a time. Verify with
+a spike that this does not starve the recorder (TBV); if it does, fall
+back to the browser calling the provider directly with a short-lived key
+reveal.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-5</td>
+<td>Provider choice: captions and chat use OpenAI or Anthropic,
+whichever has a key; if both, the user picks. JEV powers nouls only. An
+OpenAI-compatible base URL setting lets labs use a local model server
+(Ollama, vLLM) or another provider (P1).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-6</td>
+<td>Pages: <strong>Live</strong> (with an aim grid),
+<strong>Timeline</strong> (keyframes, motion, captions, noul scores;
+scrub; clip download), <strong>Ask</strong> (chat),
+<strong>Scene</strong> (description and nouls, see A-11),
+<strong>Settings</strong>, <strong>Health</strong>.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-7</td>
+<td>Health: SD card present and free space, hours of video kept, Wi-Fi
+signal, time sync, indexing on or off, calls today against the budget,
+last model error, firmware version, uptime. Every red item links to its
+fix in the docs.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-8</td>
+<td>Download a support bundle: status, recent log lines, config with
+secrets removed. Users attach it to a GitHub issue.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-9</td>
+<td>Format the SD card from the admin page, behind a typed
+confirmation.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-10</td>
+<td>Set the camera clock from the browser when SNTP is blocked (common
+on lab networks), and show a warning while time is unsynced.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-11</td>
+<td>Scene page: live view with an aim grid; a scene description field
+pre-filled with an example (“An Opentrons OT-2 liquid handler on a lab
+bench, seen from the front”); a noul editor ported from the registrar
+with starter nouls to copy (“Is a pipette tip attached?”, “Is the deck
+door open?”, “Is a person at the bench?”); and a <strong>Test</strong>
+button that scores the nouls on the live frame.</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="chat-agent-c">4.3 Chat agent (C)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C-1</td>
+<td>The chat runs in the browser, uses the camera’s MCP tools
+(<code>get_status</code>, <code>search_index</code>,
+<code>read_index_page</code>, <code>inspect_window</code>,
+<code>make_clip</code>, <code>get_live_frame</code>) and calls the model
+through A-4.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-2</td>
+<td>Answers cite times and show the frames they relied on; clicking a
+time opens the timeline there.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-3</td>
+<td>Setup chat: the agent reads the live frame and settings and
+<strong>proposes</strong> changes (scene description, nouls, indexing
+settings) as cards the user applies with a click. It never changes
+settings by itself. Post-MVP; build it if pilot users struggle to write
+nouls.</td>
+<td>Post-MVP</td>
+</tr>
+<tr>
+<td>C-4</td>
+<td>Chat history is kept in the browser (local storage), per camera. The
+camera stores none.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-5</td>
+<td>Tool calls are bounded: page sizes, frame counts per answer, and a
+per-question cap on model calls, shown to the user.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>C-6</td>
+<td>The page shows how to connect Claude Desktop, Claude Code or Cursor
+to the camera’s <code>/mcp</code> endpoint with an API token, with
+copyable config.</td>
+<td>P1</td>
+</tr>
+</tbody>
+</table>
+<h3 id="indexing-and-cost-i">4.4 Indexing and cost (I)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I-1</td>
+<td>Settings: keyframe interval while active (default about 3 s) and
+while idle (default about 60 s), motion sensitivity, caption model, and
+the daily call cap. The cap already exists in firmware as the daily
+frame budget: ship it with a safe default and show it as one
+number.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>I-2</td>
+<td>Live cost estimate next to the settings: calls and dollars per day
+at the current settings, plus estimated spend so far today. Until then,
+the Costs docs page (D-6) gives a table.</td>
+<td>Post-MVP</td>
+</tr>
+<tr>
+<td>I-3</td>
+<td>Indexing schedule, for example weekdays 8:00 to 20:00 only.
+Recording continues outside it.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>I-4</td>
+<td>When the cap is reached, indexing pauses until midnight local time
+and Health says so. Recording never stops for indexing, budget, chat or
+network trouble (existing rule).</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="privacy-face-masking-f">4.5 Privacy: face masking (F)</h3>
+<p>Top priority before release. The prototype on
+<code>claude/face-blur-78da52</code> (component <code>privacy</code>,
+esp-dl face detector) is the starting point.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F-1</td>
+<td>Every frame that leaves the camera is face-masked: frames and clips
+served to the browser, frames sent to model providers for captions, JEV
+and chat, and anything relayed to the cloud.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-2</td>
+<td>Fail closed: if the detector is not ready or fails, the whole frame
+is masked; if masking times out, nothing is sent. (Prototype behavior;
+keep it.)</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-3</td>
+<td>Masking runs below the recorder’s priority. The recorder never waits
+on it.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-4</td>
+<td>Video on the SD card is not masked. The docs say so plainly: whoever
+holds the card sees faces.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-5</td>
+<td>Responses carry <code>X-Cambot-Privacy</code> (pass, clear, masked,
+whole), and the admin page shows a small badge on masked frames.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-6</td>
+<td>Measure and publish: detection time per frame, live-view frame rate
+with masking on, and miss rate on a small test set (profile faces,
+safety glasses, masks, small faces at bench distance). Document the
+known misses.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-7</td>
+<td>Masking is on by default. Turning it off is decision Q-2.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-8</td>
+<td>Partition layout fits the face model (the prototype needs a 4 MB
+app). See R-2.</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="security-x">4.6 Security (X)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>X-1</td>
+<td>Browser access uses the admin password and an HttpOnly session
+cookie. Agents and scripts use a separate API token, created and revoked
+on the admin page. The current bearer password is replaced.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>X-2</td>
+<td>Login rate limiting: 5 failures, then a growing delay.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>X-3</td>
+<td>Passwords stored as a salted hash (PBKDF2 or similar) in NVS;
+minimum 10 characters.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>X-4</td>
+<td>No secret appears in logs, the support bundle, the serial console,
+or any API response.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>X-5</td>
+<td>Plain HTTP on the LAN is a known limit. The docs say what that means
+(on a shared network, someone sniffing traffic could read the password)
+and recommend a lab-only network. HTTPS with a per-device certificate is
+P2.</td>
+<td>P0 (doc)</td>
+</tr>
+<tr>
+<td>X-6</td>
+<td>NVS encryption and flash encryption.</td>
+<td>P2</td>
+</tr>
+</tbody>
+</table>
+<h3 id="updates-and-reliability-r">4.7 Updates and reliability (R)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R-1</td>
+<td>Firmware update over Wi-Fi from the admin page. The flash holds two
+firmware slots; the camera writes the new image into the spare slot
+while it keeps recording, reboots into it, and switches back by itself
+if the new image does not come up. Settings, keys and recordings are
+kept. Start with uploading a <code>.bin</code> from GitHub Releases; add
+<strong>Check for update</strong> after that.</td>
+<td>Post-MVP, first</td>
+</tr>
+<tr>
+<td>R-2</td>
+<td><strong>Lay out the flash for over-the-air updates now</strong>,
+even though R-1 comes later. The partition table and the bootloader’s
+rollback setting can only be changed over USB, so every unit shipped
+with today’s single-slot layout could never update over Wi-Fi. Proposal
+for 16 MB: NVS 64 KB, OTA data, PHY, two 6 MB app slots, core dump 64
+KB, the rest reserved. Enable app rollback in the bootloader. Face
+masking needs the larger app slot anyway.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-3</td>
+<td>Release builds in CI from a tag: firmware binary, web flasher
+manifest, checksums.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>R-4</td>
+<td>Watchdog and a crash counter: after 3 crashes in 10 minutes, boot
+with indexing off and show it on Health.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>R-5</td>
+<td>Status LED: blinking for setup mode, solid for connected, fast blink
+for a fault. The FORIOT board’s LED and its GPIO are TBV.</td>
+<td>P1</td>
+</tr>
+</tbody>
+</table>
+<h3 id="documentation-d">4.8 Documentation (D)</h3>
+<p>User-facing docs are a separate site from the design documents,
+written for the grad student, not for contributors. Recommended: one
+GitHub Pages site that holds the docs, the setup page and the browser
+flasher.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Page</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D-1</td>
+<td><strong>Quick start</strong> for a pre-flashed camera (one page,
+mostly pictures)</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-2</td>
+<td><strong>Build your own</strong>: parts, printing, assembly, flashing
+in the browser, and the agent fallback with its prompt</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-3</td>
+<td><strong>Set up and aim</strong>: Wi-Fi, admin password, keys, the
+Scene page</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-4</td>
+<td><strong>Use it</strong>: live view, timeline, asking questions,
+writing good watch questions, clips</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-5</td>
+<td><strong>Privacy and data</strong>: what leaves the camera and where
+it goes, face masking and its limits, what stays on the card, how to
+wipe it, a printable “camera in use” sign</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-6</td>
+<td><strong>Costs</strong>: what indexing costs per day at typical
+settings for each provider</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-7</td>
+<td><strong>Network requirements and troubleshooting</strong>: use a 2.4
+GHz device or IoT network you are allowed to use; client isolation,
+mDNS, blocked NTP</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-8</td>
+<td><strong>For lab IT</strong>: one page to forward to IT. MAC address,
+hosts the camera calls (model APIs, NTP), ports, no inbound internet,
+what data leaves</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-9</td>
+<td><strong>Connect an AI agent</strong> (MCP)</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>D-10</td>
+<td><strong>Reset and recover</strong> (updates by reflashing until R-1
+ships)</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>D-11</td>
+<td>FAQ and how to give feedback</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="pilot-operations-us">4.9 Pilot operations (us)</h3>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>O-1</td>
+<td>Unit preparation script: flash the release, write the camera name,
+run a self-test (camera, SD, PSRAM, Bluetooth), print the sticker.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>O-2</td>
+<td>Pilot kit: camera, SD card, USB-C data cable, 5 V supply, magnet
+foot, one-page quick start.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>O-3</td>
+<td>Feedback: a short intake form, a check-in after 1 and 3 weeks, and a
+GitHub issue template that asks for the support bundle. No telemetry
+from the camera.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>O-4</td>
+<td>SLAS demo: two cameras on a running instrument, a pre-indexed
+history to ask about, and one unit set up live from the box at the
+booth. Rehearse on a booth-like network (phone hotspot), not the venue
+Wi-Fi.</td>
+<td>P0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="testing-t">4.10 Testing (T)</h3>
+<p><strong>Goal:</strong> anyone can change the firmware, the admin page
+or the setup page and know within minutes whether they broke something,
+without a camera on the desk. Runs on a dev board catch what the
+simulator cannot.</p>
+<p><strong>Today:</strong> 58 host tests pass (Python plus small C
+programs compiled on the host for motion, frame index and LLM request
+bodies). There is no CI, and the hardware checks in
+<code>test/hil/</code> are run by hand. Most firmware logic sits in
+files that need ESP-IDF to compile (<code>recorder_http.c</code>,
+<code>indexer.c</code>, <code>bringup.c</code>), so it has no tests.</p>
+<p><strong>Rule for contributors:</strong> every bug fix adds a test at
+the lowest layer that would have caught it. A change to the recorder,
+face masking or the flash layout needs a hardware run before merge.</p>
+<p>Five layers, fastest first:</p>
+<table>
+<colgroup>
+<col style="width: 21%" />
+<col style="width: 41%" />
+<col style="width: 36%" />
+</colgroup>
+<thead>
+<tr>
+<th>Layer</th>
+<th>What it tests</th>
+<th>Runs where, when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Host unit tests</td>
+<td>Firmware logic compiled for the laptop; Python host code; admin page
+logic</td>
+<td>CI on every push, under a minute</td>
+</tr>
+<tr>
+<td>2. Contract tests</td>
+<td>The camera’s REST and MCP API against a written spec</td>
+<td>CI against the simulator; on hardware before release</td>
+</tr>
+<tr>
+<td>3. Browser end-to-end</td>
+<td>Setup wizard, login, Scene page, Ask, against the simulator and a
+fake model server</td>
+<td>CI on every push</td>
+</tr>
+<tr>
+<td>4. Dev board</td>
+<td>Flashing, Wi-Fi setup, recording, memory and the API on a real
+board</td>
+<td>During development, before merge for risky changes, before
+release</td>
+</tr>
+<tr>
+<td>5. People</td>
+<td>Setup from the box on clean laptops by people outside the team</td>
+<td>Before release</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Layer 1: host unit tests.</strong> New firmware logic is
+written as plain C with no ESP-IDF calls, and the ESP-IDF files stay
+thin glue around it, as <code>motion.c</code> and <code>idx.c</code>
+already are. That makes it testable on a laptop with address and
+undefined-behavior sanitizers on. MVP candidates: config validation and
+NVS schema versions, password hashing, sessions and login rate limiting,
+the setup code, Improv message parsing, query and time-range parsing,
+the daily cap, and translating chat requests between OpenAI and
+Anthropic formats. The admin page’s agent loop and provider code get
+their own unit tests (Vitest).</p>
+<p><strong>Layer 2: contract tests.</strong> Write the camera API down
+once: an OpenAPI file for REST and the MCP tool schemas already in
+<code>host/cambot_mcp</code>. One pytest suite checks every route and
+tool against it: shapes, auth required or not, error codes, size limits.
+It runs against two targets: a <strong>LAN simulator</strong> in this
+repo (Python, serving recorded footage and index files, adapted from the
+<code>cambot_platform</code> simulator) in CI, and the dev board.
+Running the same suite on both is what keeps the simulator honest.</p>
+<p><strong>Layer 3: browser end-to-end.</strong> Playwright drives the
+admin page served by the simulator. A <strong>fake model server</strong>
+speaks the OpenAI and Anthropic APIs and replays scripted answers,
+including tool calls, so chat tests are fixed, fast and free. A separate
+nightly job makes a few real calls to each provider with keys held as CI
+secrets (the existing <code>live</code> tests).</p>
+<p><strong>Layer 4: dev board.</strong> A board stays plugged into the
+developer’s laptop by USB during development. One command
+(<code>pytest -m hil</code>, extending <code>test/hil/</code>) flashes
+the build, sets Wi-Fi over Improv serial, runs the contract suite
+against the camera, then checks:</p>
+<ul>
+<li><strong>Recording:</strong> frame rate and dropped frames while
+indexing, masking, chat and live view run at once.</li>
+<li><strong>Memory:</strong> lowest free heap and PSRAM over the run,
+against a floor.</li>
+<li><strong>Face masking, light:</strong> a forced-failure hook proves
+frames are masked whole or not sent when the detector fails, and a small
+set of test photos shown to the camera confirms that faces in
+<code>frame.jpg</code>, live view and model requests come out masked.
+Checked by eye for now.</li>
+</ul>
+<p>A dedicated bench rig (a second board running nightly, a stronger
+face detector scanning everything the camera sends out, overnight soak
+runs) is deferred until the dev board stops being enough.</p>
+<p><strong>Layer 5: people.</strong> The release checklist: the browser
+flasher and the agent path on clean macOS, Windows and Linux laptops;
+Bluetooth setup from a factory-reset camera; and the five hallway
+tests.</p>
+<p><strong>Formats that must not break.</strong> Golden files pin the SD
+card layout, the index JSONL records and the NVS config schema. Old
+fixtures must still load in new code, which matters most once
+over-the-air updates ship.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T-1</td>
+<td>CI on every push: Python tests, host C tests with sanitizers,
+firmware builds for every configuration (release, masking, cloud), and a
+size check that fails if the app image outgrows its slot.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-2</td>
+<td>New firmware logic lives in ESP-IDF-free C files with host unit
+tests.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-3</td>
+<td>API spec (OpenAPI plus MCP schemas) and a contract suite that runs
+against the simulator and a camera.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-4</td>
+<td>LAN simulator in this repo, serving recorded footage and index
+data.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-5</td>
+<td>Fake model server and Playwright tests for the wizard, login, Scene
+page and one Ask question.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-6</td>
+<td>Dev-board test command: flash, Improv setup, contract suite,
+recording rate, memory floor. Run during development and on every
+release candidate.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-7</td>
+<td>Light face-masking checks: forced-failure test for fail-closed
+behavior, and a small photo set (a few dozen, covering the cases in F-6)
+checked on every outgoing path.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>T-8</td>
+<td>Dedicated bench rig: nightly runs, a stronger detector scanning all
+outgoing frames, overnight soak.</td>
+<td>Post-MVP</td>
+</tr>
+<tr>
+<td>T-9</td>
+<td>Golden-file tests for the SD card layout, index records and NVS
+config schema.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>T-10</td>
+<td>Fuzz tests for the parsers that read network input (HTTP queries,
+Improv, JSON bodies).</td>
+<td>P2</td>
+</tr>
+</tbody>
+</table>
+<h2 id="case-requirements-for-the-astra-redesign">5. Case requirements
+for the Astra redesign</h2>
+<p>The case is redesigned separately in Astra. Setup adds these needs;
+dimensions remain in <code>astra-mechanical-spec.md</code>.</p>
+<ul>
+<li>BOOT and RST reachable from outside, for example through
+pinholes.</li>
+<li>The status LED visible from outside (light pipe or window).</li>
+<li>SD card removable without disassembly.</li>
+<li>The TTL USB-C port reachable for power and flashing.</li>
+<li>A flat area for the sticker (QR code and camera name).</li>
+<li>Nothing conductive over the module antenna.</li>
+</ul>
+<h2 id="what-happens-to-existing-pieces">6. What happens to existing
+pieces</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Piece</th>
+<th>MVP role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fixr/registrar/serve.py</code></td>
+<td>Its UI (live frame, nouls editor, score chart, ask) is ported to the
+admin page. The registrar stays in the repo for development, then
+becomes the optional <code>cambot</code> companion (P2).</td>
+</tr>
+<tr>
+<td>Camera registration (<code>POST /api/register</code>)</td>
+<td>Off by default. Discovery is through the setup page, the sticker and
+mDNS.</td>
+</tr>
+<tr>
+<td><code>secrets.h</code></td>
+<td>Optional development defaults only.</td>
+</tr>
+<tr>
+<td><code>fixr/SETUP.md</code></td>
+<td>Rewritten for the agent path: flash the release binary with esptool
+(L-3), then hand over to Bluetooth or USB Wi-Fi setup. Building from
+source becomes its own section. The agent contract (section 0)
+stays.</td>
+</tr>
+<tr>
+<td>Cambot Cloud firmware work (claim, relay)</td>
+<td>Kept behind a build option, off in the public release, unless Q-3
+says otherwise.</td>
+</tr>
+<tr>
+<td>Face-blur prototype branch</td>
+<td>Merged first, before other firmware work, because it touches
+<code>bringup.c</code> and <code>recorder_http.c</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="firmware-budget">7. Firmware budget</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>Resource</th>
+<th>Today</th>
+<th>MVP adds</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App image</td>
+<td>1.3 MB in a 1.5 MB slot</td>
+<td>Face model and esp-dl (prototype needed 4 MB), NimBLE, admin UI</td>
+<td>Needs R-2</td>
+</tr>
+<tr>
+<td>Flash</td>
+<td>16 MB</td>
+<td>Two 6 MB OTA slots</td>
+<td>Fits</td>
+</tr>
+<tr>
+<td>PSRAM</td>
+<td>8 MB</td>
+<td>Face detection buffers, LLM proxy buffers</td>
+<td>Measure with masking and chat running together (TBV)</td>
+</tr>
+<tr>
+<td>Internal RAM</td>
+<td>Tight with Wi-Fi and TLS</td>
+<td>BLE during setup only</td>
+<td>S-5 frees BLE after setup</td>
+</tr>
+<tr>
+<td>CPU</td>
+<td>Recorder on core 1, indexer on core 0</td>
+<td>Masking on every outbound frame</td>
+<td>F-6 measures it</td>
+</tr>
+</tbody>
+</table>
+<h2 id="plan-to-january">8. Plan to January</h2>
+<p>Assuming SLAS starts in the last week of January and a feature freeze
+one week before it. Holidays leave about five working weeks.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Weeks</th>
+<th>Work</th>
+<th>Exit check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>CI with host tests, firmware builds and the size check (T-1). Merge
+face masking. Set the OTA partition layout and bootloader rollback
+(R-2). Move config to NVS.</td>
+<td>A camera boots with no <code>secrets.h</code> and masks faces on
+<code>frame.jpg</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>LAN simulator and API spec (T-3, T-4). Bluetooth and serial Improv.
+Setup page and browser flasher on GitHub Pages. Release CI.
+Release-binary agent path in <code>fixr/SETUP.md</code>.</td>
+<td>A fresh board goes from USB to Wi-Fi from the web page only, and
+separately by an agent without ESP-IDF</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Admin page shell, login, setup code, keys, Health, Settings, Scene
+page.</td>
+<td>Wizard complete; key test reports real errors</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Chat in the browser, model proxy, timeline. Fake model server and
+end-to-end tests (T-5). Dev-board test command (T-6).</td>
+<td>A test question answered with cited frames</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Docs site. Masking checks (T-7). Dev-board run on the release
+candidate. Five hallway tests by people outside the team. Fix what they
+hit. Freeze.</td>
+<td>4 of 5 testers finish unaided in under 15 minutes</td>
+</tr>
+<tr>
+<td>Show</td>
+<td>SLAS demo; pilot units prepared and shipped after the show.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>If time runs short, cut in this order: I-3, A-8, C-6, S-7. Do not cut
+face masking, the setup code, the OTA partition layout, or the docs
+pages marked P0.</p>
+<p><strong>After the MVP, in order:</strong> firmware updates over Wi-Fi
+(R-1), then the setup chat (C-3) if pilots show people struggle to write
+nouls, then the cost estimate (I-2). Settle license terms (Q-1) before
+any unit ships. Revisit enterprise Wi-Fi (S-8) only if pilot feedback
+calls for it.</p>
+<h2 id="pilot-success-measures">9. Pilot success measures</h2>
+<ul>
+<li>Median time from unboxing to the first answered question.</li>
+<li>Share of setups finished without contacting us.</li>
+<li>Cameras still running and asked a question in week 3.</li>
+<li>Number of times a lab found something they did not know (a failed
+step, an unattended run, a missed event). This is the measure that
+matters.</li>
+<li>Top three setup failures, to fix before a wider release.</li>
+</ul>
+<h2 id="decisions-needed">10. Decisions needed</h2>
+<table>
+<colgroup>
+<col style="width: 6%" />
+<col style="width: 46%" />
+<col style="width: 46%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>Decision</th>
+<th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q-1</td>
+<td>License terms (section 11)</td>
+<td>Decide after the MVP build, before any unit ships or the release is
+announced</td>
+</tr>
+<tr>
+<td>Q-2</td>
+<td>Can a user turn face masking off?</td>
+<td>Not in the release build. A build flag only, so turning it off means
+building your own firmware</td>
+</tr>
+<tr>
+<td>Q-3</td>
+<td>Cambot Cloud at SLAS?</td>
+<td>Not in the public setup path. Show it at the booth as a preview only
+if it is solid by week 4</td>
+</tr>
+<tr>
+<td>Q-4</td>
+<td>Is iPhone-only setup a P0?</td>
+<td>P1 (SoftAP). Pilot users almost all have a laptop with Chrome</td>
+</tr>
+<tr>
+<td>Q-5</td>
+<td>Proxy model calls through the camera, or let the browser call
+providers?</td>
+<td>Proxy (keys never leave the camera), if the week-4 spike shows the
+recorder is unaffected</td>
+</tr>
+<tr>
+<td>Q-6</td>
+<td>Do pilot labs pay for their own model usage?</td>
+<td>Yes, with their own keys; we provide a cost table in the docs and a
+default daily cap</td>
+</tr>
+</tbody>
+</table>
+<h2 id="license-options">11. License options</h2>
+<p>Today: software Apache-2.0, hardware CERN-OHL-P-2.0, docs CC BY 4.0.
+All are permissive: anyone, including a company, may sell modified
+cameras or run the software as a closed service.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Maximum adoption by labs and institutions</td>
+<td>Keep as is. University legal offices approve Apache-2.0 easily.</td>
+</tr>
+<tr>
+<td>Protect the name, so only we sell “Gizmonic Cambot” units</td>
+<td>Keep the licenses and add a trademark policy. Licenses cover code,
+not the name.</td>
+</tr>
+<tr>
+<td>Require improvements to come back</td>
+<td>Software to GPL-3.0 (or AGPL-3.0 to cover hosted services), hardware
+to CERN-OHL-S-2.0. Harder for companies to adopt, and still open
+source.</td>
+</tr>
+<tr>
+<td>Forbid commercial use</td>
+<td>A non-commercial license (for example PolyForm Noncommercial). It is
+not open source by the usual definition, so the project could no longer
+be called that.</td>
+</tr>
+</tbody>
+</table>
+<p>Whatever the choice, before release: add a <code>NOTICE</code> file,
+check the licenses of the face model weights and esp-dl, ESP Web Tools
+and any web UI dependencies, and add a plain disclaimer that the camera
+is not a safety or security device. Relicensing is simple only while all
+contributors agree; do it before outside contributions arrive. A license
+change applies only to versions published after it: anyone who downloads
+the repo before then keeps today’s terms for that copy.</p>
+</body>
+</html>

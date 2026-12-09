@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import datetime, timedelta, timezone
 
 from host.cambot_index.budget import Budget
@@ -18,6 +17,8 @@ from host.cambot_models.jev import ScoredFrames
 from host.cambot_models.questions import NoulQuestion
 from host.cambot_store.api import Camera
 from host.cambot_store.format import Card, iso
+
+from cbuild import build_and_run
 
 QUESTION = NoulQuestion("tip_pickup", "Is a tip being picked up in `photo`?", "tip pickup", "yes")
 T0 = datetime(2026, 10, 29, 19, 7, 41, tzinfo=timezone.utc)
@@ -75,20 +76,12 @@ def test_motion_milli_and_keyframe_match_c(tmp_path):
     assert _motion_milli(None, same) == 0
     assert _motion_milli(same, same) == 0
     assert _motion_milli(same, moved) == 986
-    binary = tmp_path / "test_motion_bin"
-    subprocess.check_call(
-        [
-            "cc",
-            "-I",
-            "firmware/components/index/include",
-            "-o",
-            str(binary),
-            "test/host/c/test_motion.c",
-            "firmware/components/index/motion.c",
-            "firmware/components/index/keyframe.c",
-        ]
+    build_and_run(
+        tmp_path,
+        "test_motion_bin",
+        ["test/host/c/test_motion.c", "firmware/components/index/motion.c", "firmware/components/index/keyframe.c"],
+        ["firmware/components/index/include"],
     )
-    subprocess.check_call([str(binary)])
 
 
 def test_motion_is_quiet_on_identical_frames_and_high_when_the_shape_moves():

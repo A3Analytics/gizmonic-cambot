@@ -14,6 +14,7 @@ docs=(
   "$src/whitepaper.md:cambot-whitepaper"
   "$src/astra-mechanical-spec.md:cambot-astra-mechanical-spec"
   "$src/firmware-repo-plan.md:cambot-firmware-repo-plan"
+  "$src/mvp-requirements.md:cambot-mvp-requirements"
   "$here/../fixr/SETUP.md:cambot-setup-guide"
 )
 

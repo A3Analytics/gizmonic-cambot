@@ -15,3 +15,7 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
 test/host/c/*_bin
+
+# Local Claude Code settings and session worktrees
+.claude/settings.local.json
+.claude/worktrees/
