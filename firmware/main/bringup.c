@@ -590,6 +590,12 @@ void app_main(void) {
     }
     cambot_status_set_camera_ok(camera_ok);
 
+    /* Load the face model before Wi-Fi and the recorder start. The load
+     * briefly needs most of the internal RAM that SD DMA and Wi-Fi use; done
+     * later, it cost the recorder writes and could abort the firmware. */
+    cambot_privacy_start();
+    cambot_privacy_wait_ready(10000);
+
     wifi_events = xEventGroupCreate();
     start_wifi();
     start_http();
@@ -599,7 +605,6 @@ void app_main(void) {
     } else {
         printf("recording=off (no camera)\n");
     }
-    cambot_privacy_start();
     cambot_llm_drivers_ready();
     /* The web server and masking started, so this image is good. After an
      * update over Wi-Fi the bootloader returns to the previous image if a new

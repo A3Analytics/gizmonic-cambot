@@ -44,6 +44,11 @@ int cambot_privacy_status_json(char *dst, size_t cap) {
     return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
+bool cambot_privacy_wait_ready(uint32_t timeout_ms) {
+    (void)timeout_ms;
+    return true;
+}
+
 void cambot_privacy_configure(const char *model, bool enabled) {
     (void)model;
     (void)enabled;
@@ -250,6 +255,23 @@ static void worker(void *arg) {
         xSemaphoreGive(job->done);
         job_release(job);
     }
+}
+
+bool cambot_privacy_wait_ready(uint32_t timeout_ms) {
+    int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+#if CONFIG_CAMBOT_PRIVACY_USE_ESPDL
+    /* DET_OFF until the worker begins loading, DET_LOADING while it loads. */
+    while (started && (detector == DET_OFF || detector == DET_LOADING)) {
+#else
+    while (false) {
+#endif
+        if (esp_timer_get_time() >= end) {
+            printf("privacy=wait_timeout\n");
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return detector == DET_READY;
 }
 
 void cambot_privacy_configure(const char *model, bool on) {

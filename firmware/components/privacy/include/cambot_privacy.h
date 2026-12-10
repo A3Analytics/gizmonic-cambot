@@ -38,6 +38,11 @@ typedef struct {
  * than once; cambot_privacy_filter() also starts it on first use. */
 void cambot_privacy_start(void);
 
+/* Wait up to timeout_ms for the model to finish loading (or fail). Returns
+ * true when the detector is ready. Call at boot before Wi-Fi and the recorder
+ * start, so the load has internal RAM to itself. */
+bool cambot_privacy_wait_ready(uint32_t timeout_ms);
+
 /* ESP_OK: send out->len bytes at out->jpeg, then call cambot_privacy_done().
  * The input must stay valid until then, because out->jpeg may point into it.
  * Any other result: send nothing. Never call from the recorder task. */
