@@ -42,6 +42,9 @@ CONFIG_CAMBOT_PRIVACY_FACE_DETECT=y
 # Model weights in flash rodata (mmapped, no extra partition to flash).
 CONFIG_HUMAN_FACE_DETECT_MODEL_IN_FLASH_RODATA=y
 CONFIG_FLASH_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
-CONFIG_HUMAN_FACE_DETECT_MSRMNP_S8_V1=y
+# Both face models are built in; the setting face_model picks one at boot.
+# accurate (default): espdet_pico_416_416_face. fast: msr_s8_v1+mnp_s8_v1.
+CONFIG_FLASH_ESPDET_PICO_416_416_FACE=y
+CONFIG_ESPDET_PICO_416_416_FACE=y
 # Link only the esp-dl operators the face model uses.
 CONFIG_ESPDL_COMPILE_STRIP=y

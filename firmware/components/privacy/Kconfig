@@ -30,9 +30,11 @@ menu "Cambot privacy"
         int "Wait for the privacy worker, ms"
         depends on CAMBOT_PRIVACY
         range 200 10000
-        default 1500
+        default 4000
         help
             A caller that waits longer than this sends nothing (fail closed).
+            The accurate model takes about 1 to 1.5 s per frame on the S3, and
+            several callers may be queued, so allow a few frames' worth.
 
     config CAMBOT_PRIVACY_SCORE_PCT
         int "Face score threshold, percent"
@@ -42,6 +44,33 @@ menu "Cambot privacy"
         help
             Lower than the model default of 50: a false mask costs a few
             pixels, a missed face leaves the device.
+
+    config CAMBOT_PRIVACY_SKIP_UNCHANGED
+        bool "Skip the face search when the scene has not changed"
+        depends on CAMBOT_PRIVACY_USE_ESPDL
+        default y
+        help
+            Compare a 32x24 brightness grid of each frame with the last frame
+            the detector found clear. If no cell changed by more than
+            CAMBOT_PRIVACY_CELL_DIFF and the last check is recent, the frame
+            is clear without running the detector. A frame with faces always
+            gets the detector next time.
+
+    config CAMBOT_PRIVACY_CELL_DIFF
+        int "Largest cell change still counted as unchanged (0-255)"
+        depends on CAMBOT_PRIVACY_SKIP_UNCHANGED
+        range 1 64
+        default 12
+        help
+            Sensor noise moves a cell by 1 to 3. A person entering, even a
+            small face far away, moves at least one cell by far more. Lower
+            values search more often.
+
+    config CAMBOT_PRIVACY_RECHECK_MS
+        int "Run the detector at least this often, ms"
+        depends on CAMBOT_PRIVACY_SKIP_UNCHANGED
+        range 1000 60000
+        default 10000
 
     config CAMBOT_PRIVACY_PAD_PCT
         int "Grow each face box by this percent per side"

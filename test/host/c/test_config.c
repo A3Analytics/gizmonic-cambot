@@ -16,7 +16,7 @@ static int failures = 0;
 static void test_fields(void) {
     size_t count = 0;
     const cambot_config_field_t *fields = cambot_config_fields(&count);
-    CHECK(count == 8);
+    CHECK(count == 11);
     for (size_t i = 0; i < count; i++) {
         /* NVS keys are at most 15 characters. */
         CHECK(strlen(fields[i].key) <= 15);
@@ -38,6 +38,9 @@ static void test_defaults_are_valid_and_not_ready(void) {
     const char *bad = NULL;
     CHECK(cambot_config_validate(&cfg, &bad) == CAMBOT_CONFIG_OK);
     CHECK(strcmp(cfg.tz, "UTC") == 0);
+    CHECK(strcmp(cfg.orientation, "normal") == 0);
+    CHECK(strcmp(cfg.face_mask, "on") == 0);
+    CHECK(strcmp(cfg.face_model, "accurate") == 0);
     CHECK(cfg.api_token[0] == '\0');
     CHECK(!cambot_config_wifi_ready(&cfg));
 }
@@ -144,6 +147,43 @@ static void test_hash(void) {
     CHECK(cambot_config_hash(&a) != cambot_config_hash(&b));
 }
 
+static void test_orientation(void) {
+    bool v = true, m = true;
+    CHECK(cambot_orientation_parse("normal", &v, &m) && !v && !m);
+    CHECK(cambot_orientation_parse("flip", &v, &m) && v && !m);
+    CHECK(cambot_orientation_parse("mirror", &v, &m) && !v && m);
+    CHECK(cambot_orientation_parse("rotate180", &v, &m) && v && m);
+    v = false;
+    m = true;
+    CHECK(!cambot_orientation_parse("rotate90", &v, &m) && !v && m);
+    CHECK(!cambot_orientation_parse("", &v, &m));
+    CHECK(!cambot_orientation_parse(NULL, &v, &m));
+    CHECK(!cambot_config_field("orientation")->secret);
+    CHECK(cambot_config_check("orientation", "rotate180") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("orientation", "Rotate180") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("orientation", "") == CAMBOT_CONFIG_BAD_VALUE);
+
+    cambot_config_t cfg;
+    cambot_config_defaults(&cfg);
+    CHECK(cambot_config_set(&cfg, "orientation", "upside") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(strcmp(cfg.orientation, "normal") == 0);
+    CHECK(cambot_config_set(&cfg, "orientation", "flip") == CAMBOT_CONFIG_OK);
+    CHECK(strcmp(cambot_config_get(&cfg, "orientation"), "flip") == 0);
+}
+
+static void test_face_settings(void) {
+    CHECK(cambot_config_check("face_mask", "on") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("face_mask", "off") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("face_mask", "") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("face_mask", "yes") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("face_model", "fast") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("face_model", "accurate") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("face_model", "accurate22") == CAMBOT_CONFIG_TOO_LONG);
+    CHECK(cambot_config_check("face_model", "best") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(!cambot_config_field("face_mask")->secret);
+    CHECK(!cambot_config_field("face_model")->secret);
+}
+
 int main(void) {
     test_fields();
     test_defaults_are_valid_and_not_ready();
@@ -153,6 +193,8 @@ int main(void) {
     test_set_and_get();
     test_validate_names_first_bad_field();
     test_hash();
+    test_orientation();
+    test_face_settings();
     CHECK(strcmp(cambot_config_err_name(CAMBOT_CONFIG_TOO_LONG), "too_long") == 0);
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);

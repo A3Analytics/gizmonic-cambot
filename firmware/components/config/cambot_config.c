@@ -14,6 +14,9 @@ static const cambot_config_field_t FIELDS[] = {
     FIELD(api_token, true),
     FIELD(registrar_url, false),
     FIELD(tz, false),
+    FIELD(orientation, false),
+    FIELD(face_mask, false),
+    FIELD(face_model, false),
     FIELD(openai_key, true),
     FIELD(anthropic_key, true),
     FIELD(jev_key, true),
@@ -43,6 +46,9 @@ const cambot_config_field_t *cambot_config_field(const char *key) {
 void cambot_config_defaults(cambot_config_t *cfg) {
     memset(cfg, 0, sizeof *cfg);
     strcpy(cfg->tz, "UTC");
+    strcpy(cfg->orientation, "normal");
+    strcpy(cfg->face_mask, "on");
+    strcpy(cfg->face_model, "accurate");
 }
 
 /* Printable ASCII with no spaces: tokens, keys. */
@@ -131,6 +137,17 @@ cambot_config_err_t cambot_config_check(const char *key, const char *value) {
     if (strcmp(key, "tz") == 0) {
         return is_tz(value) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
     }
+    if (strcmp(key, "face_mask") == 0) {
+        return strcmp(value, "on") == 0 || strcmp(value, "off") == 0 ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "face_model") == 0) {
+        return strcmp(value, "fast") == 0 || strcmp(value, "accurate") == 0 ? CAMBOT_CONFIG_OK
+                                                                            : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "orientation") == 0) {
+        bool v, m;
+        return cambot_orientation_parse(value, &v, &m) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
     /* api_token and the model keys: empty, or printable without spaces. */
     return is_token(value) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
 }
@@ -206,4 +223,28 @@ const char *cambot_config_err_name(cambot_config_err_t err) {
         return "bad_value";
     }
     return "unknown";
+}
+
+bool cambot_orientation_parse(const char *name, bool *vflip, bool *hmirror) {
+    static const struct {
+        const char *name;
+        bool vflip;
+        bool hmirror;
+    } TABLE[] = {
+        {"normal", false, false},
+        {"flip", true, false},
+        {"mirror", false, true},
+        {"rotate180", true, true},
+    };
+    if (!name) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof TABLE / sizeof TABLE[0]; i++) {
+        if (strcmp(name, TABLE[i].name) == 0) {
+            *vflip = TABLE[i].vflip;
+            *hmirror = TABLE[i].hmirror;
+            return true;
+        }
+    }
+    return false;
 }

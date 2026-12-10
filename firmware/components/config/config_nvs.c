@@ -104,8 +104,9 @@ bool cambot_config_seed_hash(uint32_t *out) {
 
 void cambot_config_log(const cambot_config_t *cfg) {
     /* Field names and set/unset only; secrets never reach the log. */
-    printf("config ssid=%s tz=%s registrar=%s api_token=%s openai=%s anthropic=%s jev=%s\n",
-           cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(unset)", cfg->tz, cfg->registrar_url[0] ? "set" : "unset",
+    printf("config ssid=%s tz=%s orientation=%s face_mask=%s face_model=%s registrar=%s api_token=%s openai=%s anthropic=%s jev=%s\n",
+           cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(unset)", cfg->tz, cfg->orientation, cfg->face_mask, cfg->face_model,
+           cfg->registrar_url[0] ? "set" : "unset",
            cfg->api_token[0] ? "set" : "unset", cfg->openai_key[0] ? "set" : "unset",
            cfg->anthropic_key[0] ? "set" : "unset", cfg->jev_key[0] ? "set" : "unset");
 }

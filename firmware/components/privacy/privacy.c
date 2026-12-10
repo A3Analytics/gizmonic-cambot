@@ -44,6 +44,19 @@ int cambot_privacy_status_json(char *dst, size_t cap) {
     return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
+void cambot_privacy_configure(const char *model, bool enabled) {
+    (void)model;
+    (void)enabled;
+}
+
+void cambot_privacy_set_enabled(bool enabled) {
+    (void)enabled;
+}
+
+bool cambot_privacy_enabled(void) {
+    return false;
+}
+
 #else /* CONFIG_CAMBOT_PRIVACY */
 
 #include "esp_heap_caps.h"
@@ -53,6 +66,7 @@ int cambot_privacy_status_json(char *dst, size_t cap) {
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "scene.h"
 #include "privacy_internal.h"
 
 #define FACE_MAX 8
@@ -79,6 +93,7 @@ typedef struct {
     size_t out_len;
     cambot_privacy_outcome_t outcome;
     int faces;
+    bool skipped; /* clear by the unchanged-frame check; detector not run */
     esp_err_t err;
     SemaphoreHandle_t done;
     int refs;
@@ -88,9 +103,14 @@ static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static QueueHandle_t jobs;
 static volatile bool started;
 static volatile detector_state_t detector = DET_OFF;
+/* Masking on or off (setting face_mask). Off: frames leave unchanged. The
+ * detector stays loaded so it can be turned back on at once. */
+static volatile bool enabled = true;
 
 static struct {
     uint32_t frames, clear, masked, whole, dropped, timeouts, worked;
+    uint32_t skipped; /* clear because nothing changed since a checked clear frame */
+    uint32_t passed;  /* sent unchanged because masking is off */
     uint32_t last_ms, max_ms;
     uint64_t sum_ms;
     uint32_t last_faces;
@@ -127,7 +147,32 @@ static void process(job_t *job) {
     cambot_face_box_t boxes[FACE_MAX];
 #if CONFIG_CAMBOT_PRIVACY_USE_ESPDL
     if (detector == DET_READY) {
+#if CONFIG_CAMBOT_PRIVACY_SKIP_UNCHANGED
+        /* Worker only. The reference is the last frame the detector found
+         * clear; any frame with faces clears it, so faces are always rechecked. */
+        static cambot_scene_grid_t ref, now;
+        static bool have_ref;
+        static int64_t ref_us;
+        cambot_scene_grid(rgb, w, h, &now);
+        uint32_t since_ms = (uint32_t)((esp_timer_get_time() - ref_us) / 1000);
+        int diff = have_ref ? cambot_scene_max_diff(&ref, &now) : 255;
+        if (cambot_scene_can_skip(have_ref, since_ms, diff, CONFIG_CAMBOT_PRIVACY_CELL_DIFF,
+                                   CONFIG_CAMBOT_PRIVACY_RECHECK_MS)) {
+            job->outcome = CAMBOT_PRIVACY_CLEAR;
+            job->faces = 0;
+            job->skipped = true;
+            cambot_mask_free(rgb);
+            return;
+        }
         n = cambot_face_detect(rgb, w, h, boxes, FACE_MAX);
+        have_ref = n == 0;
+        if (have_ref) {
+            ref = now;
+            ref_us = esp_timer_get_time();
+        }
+#else
+        n = cambot_face_detect(rgb, w, h, boxes, FACE_MAX);
+#endif
     }
 #endif
     if (n == 0) {
@@ -207,6 +252,26 @@ static void worker(void *arg) {
     }
 }
 
+void cambot_privacy_configure(const char *model, bool on) {
+#if CONFIG_CAMBOT_PRIVACY_USE_ESPDL
+    if (!started) {
+        cambot_face_choose(model);
+    }
+#else
+    (void)model;
+#endif
+    enabled = on;
+}
+
+void cambot_privacy_set_enabled(bool on) {
+    enabled = on;
+    printf("privacy=%s\n", on ? "on" : "off");
+}
+
+bool cambot_privacy_enabled(void) {
+    return enabled;
+}
+
 void cambot_privacy_start(void) {
     portENTER_CRITICAL(&lock);
     bool first = !started;
@@ -260,6 +325,17 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
     if (!jpeg || len < 2 || jpeg[0] != 0xff || jpeg[1] != 0xd8) {
         count(CAMBOT_PRIVACY_WHOLE, 0, true, false);
         return ESP_ERR_INVALID_ARG;
+    }
+    if (!enabled) {
+        /* The owner turned masking off: send the frame as it is. */
+        out->jpeg = jpeg;
+        out->len = len;
+        out->outcome = CAMBOT_PRIVACY_PASS;
+        portENTER_CRITICAL(&lock);
+        stats.frames++;
+        stats.passed++;
+        portEXIT_CRITICAL(&lock);
+        return ESP_OK;
     }
     cambot_privacy_start();
     if (!jobs) {
@@ -323,6 +399,11 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
     }
     out->owned = job;
     count(out->outcome, job->faces, false, false);
+    if (job->skipped) {
+        portENTER_CRITICAL(&lock);
+        stats.skipped++;
+        portEXIT_CRITICAL(&lock);
+    }
     return ESP_OK;
 }
 
@@ -356,18 +437,18 @@ int cambot_privacy_status_json(char *dst, size_t cap) {
     portEXIT_CRITICAL(&lock);
     unsigned avg = s.worked ? (unsigned)(s.sum_ms / s.worked) : 0;
     int n = snprintf(dst, cap,
-                     "{\"enabled\":true,\"stage\":\"egress\",\"detector\":\"%s\",\"model\":\"%s\","
-                     "\"frames\":%u,\"clear\":%u,\"masked\":%u,\"whole\":%u,\"dropped\":%u,\"timeouts\":%u,"
+                     "{\"enabled\":%s,\"stage\":\"egress\",\"detector\":\"%s\",\"model\":\"%s\",\"score_pct\":%d,"
+                     "\"frames\":%u,\"clear\":%u,\"masked\":%u,\"whole\":%u,\"dropped\":%u,\"timeouts\":%u,\"skipped\":%u,\"passed\":%u,"
                      "\"last_faces\":%u,\"last_ms\":%u,\"avg_ms\":%u,\"max_ms\":%u,"
                      "\"load_ms\":%u,\"load_internal\":%d,\"load_psram\":%d}",
-                     detector_name(),
+                     enabled ? "true" : "false", detector_name(),
 #if CONFIG_CAMBOT_PRIVACY_USE_ESPDL
-                     cambot_face_model_name(),
+                     cambot_face_model_name(), CONFIG_CAMBOT_PRIVACY_SCORE_PCT,
 #else
-                     "none",
+                     "none", 0,
 #endif
                      (unsigned)s.frames, (unsigned)s.clear, (unsigned)s.masked, (unsigned)s.whole,
-                     (unsigned)s.dropped, (unsigned)s.timeouts, (unsigned)s.last_faces, (unsigned)s.last_ms, avg,
+                     (unsigned)s.dropped, (unsigned)s.timeouts, (unsigned)s.skipped, (unsigned)s.passed, (unsigned)s.last_faces, (unsigned)s.last_ms, avg,
                      (unsigned)s.max_ms, (unsigned)s.load_ms, (int)s.load_internal_bytes,
                      (int)s.load_psram_bytes);
     return n < 0 || (size_t)n >= cap ? -1 : n;

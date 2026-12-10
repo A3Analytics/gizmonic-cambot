@@ -20,7 +20,7 @@
 #include "esp_http_server.h"
 
 typedef enum {
-    CAMBOT_PRIVACY_PASS = 0, /* build flag off: bytes unchanged */
+    CAMBOT_PRIVACY_PASS = 0, /* masking off (build flag or setting): bytes unchanged */
     CAMBOT_PRIVACY_CLEAR,    /* detector ran and found no face: bytes unchanged */
     CAMBOT_PRIVACY_MASKED,   /* faces found and masked, re-encoded */
     CAMBOT_PRIVACY_WHOLE,    /* no usable detector result: whole frame masked */
@@ -50,6 +50,17 @@ const char *cambot_privacy_outcome_name(cambot_privacy_outcome_t outcome);
 /* Writes a JSON object such as {"enabled":true,"detector":"ready",...}.
  * Returns the length written, or -1 if it does not fit. */
 int cambot_privacy_status_json(char *dst, size_t cap);
+
+/* Before cambot_privacy_start(): model "fast" or "accurate" (setting
+ * face_model; a model not built in keeps the build default) and whether
+ * masking starts on (setting face_mask). */
+void cambot_privacy_configure(const char *model, bool enabled);
+
+/* Turn masking on or off while running. Off: frames leave unchanged, with
+ * X-Cambot-Privacy: off, and the detector does no work. The model stays
+ * loaded, so turning it back on takes effect with the next frame. */
+void cambot_privacy_set_enabled(bool enabled);
+bool cambot_privacy_enabled(void);
 
 /* LAN helpers: filter, set X-Cambot-Privacy, and send. On failure they send
  * 503 (whole response) or skip the frame (chunk) and never send it clear. */

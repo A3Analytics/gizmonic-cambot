@@ -748,7 +748,8 @@ running registrar.</li>
 <td>M6a</td>
 <td>Face masking on egress: every frame that leaves the device (section
 14)</td>
-<td><strong>In the default build</strong> (hardware checks open)</td>
+<td><strong>In the default build</strong>; checked on hardware,
+ESPDet-Pico 416 by default (section 14.7)</td>
 </tr>
 <tr>
 <td>M6b</td>
@@ -1263,37 +1264,46 @@ M6a.</li>
 <li>The 32 px whole-frame mosaic keeps the bench layout readable but not
 labels or screens.</li>
 </ul>
-<h3 id="hardware-checks-still-to-do">14.7 Hardware checks still to
-do</h3>
-<p>Nothing above has been checked on a board yet. The prototype was
-flashed once (December 2026), but that board’s camera sensor failed to
-start under every firmware, including the build that ran on it before;
-checks wait for a replacement sensor.</p>
-<ol type="1">
-<li>Erase the board once, then flash the default build with the two-slot
-partition table. Confirm <code>privacy=ready</code>,
-<code>load_ms</code>, <code>load_internal</code> and
-<code>load_psram</code> in the boot log and status.</li>
-<li>Measure <code>last_ms</code> and <code>avg_ms</code> for clear and
-masked frames with recording, indexing and TLS running; compare with
-section 14.1.</li>
-<li>Check the recorder under privacy load: <code>recording=ok</code>
-frame rate, <code>internal_free</code> and <code>internal_block</code>,
-SD write stalls, and whether any frame is dropped while a clip or live
-view is masked.</li>
-<li>Hit <code>frame.jpg</code>, <code>frame/{t}.jpg</code>,
-<code>clip.mjpg</code>, MCP <code>get_live_frame</code> and the noul
-example upload with a face in view; confirm
-<code>X-Cambot-Privacy</code> and that no response carries a clear
-face.</li>
-<li>Force the fail-closed paths: a corrupt JPEG, a very short
-<code>CAMBOT_PRIVACY_TIMEOUT_MS</code>, and the detector off. Expect
-<code>dropped</code>, <code>timeouts</code> and <code>whole</code>.</li>
-<li>Run recall on OT-2 bench footage: near faces, passers-by, profiles,
-goggles and masks. Compare MSR+MNP with ESPDet-Pico 224 if passers-by
-are missed.</li>
-<li>Check that a long <code>clip.mjpg</code> request does not starve the
-indexer or the live view.</li>
-</ol>
+<h3 id="measured-on-hardware-december-2026">14.7 Measured on hardware
+(December 2026)</h3>
+<p>Checked on the Oakland dev board (OV3660, 8 MB PSRAM, 640×480) with
+recording, Wi-Fi and the registrar live view running.</p>
+<ul>
+<li><strong>Default detector is now ESPDet-Pico 416</strong> (setting
+<code>face_model</code>, values <code>accurate</code> and
+<code>fast</code>; MSR+MNP stays built in). The fast model missed about
+a quarter of frames in an informal test, mostly profiles, glasses and
+faces far away; the 416 model masked those. Search time is about 0.9–1.0
+s per frame with no face and about 1.5 s with a face masked, against
+150–165 ms for MSR+MNP. <code>CAMBOT_PRIVACY_TIMEOUT_MS</code> is 4000
+so queued callers are not dropped.</li>
+<li><strong>esp-dl memory.</strong> esp-dl allocates parameters and
+tensors through <code>dl::tool::malloc_aligned()</code> and
+<code>calloc_aligned()</code> with <code>MALLOC_CAP_DEFAULT</code>,
+which the S3 allocator serves from internal RAM first. The 416 model
+then used up internal RAM, SD DMA and Wi-Fi failed, and the firmware
+aborted. The privacy component wraps both functions at link time
+(<code>espdl_alloc.c</code>, <code>-Wl,--wrap</code>) so requests that
+do not name internal or DMA memory go to PSRAM first. The managed
+component is not modified. Plain <code>malloc</code> calls during the
+load are also routed to PSRAM with
+<code>heap_caps_malloc_extmem_enable()</code>.</li>
+<li><strong>Load at boot only.</strong> Loading a model while the
+recorder and Wi-Fi are busy can still briefly use up internal RAM and
+abort the firmware, so <code>face_model</code> applies at the next
+restart; there is no live switch.</li>
+<li><strong>Unchanged frames skip the search</strong>
+(<code>scene.c</code>, Kconfig
+<code>CAMBOT_PRIVACY_SKIP_UNCHANGED</code>, <code>CELL_DIFF</code> 12,
+<code>RECHECK_MS</code> 10000).</li>
+<li><strong>Masking can be turned off</strong> at runtime
+(<code>face_mask</code>, <code>POST /api/v1/privacy</code>); frames then
+pass unchanged with <code>X-Cambot-Privacy: off</code>. The model stays
+loaded so turning it back on is immediate.</li>
+</ul>
+<p>Still to check: recall on OT-2 bench footage, the fail-closed paths
+(corrupt JPEG, short timeout), a long <code>clip.mjpg</code> under
+masking, and how often the unchanged-frame skip fires in an empty
+lab.</p>
 </body>
 </html>

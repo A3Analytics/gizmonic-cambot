@@ -27,6 +27,10 @@ esp_err_t cambot_face_load(void);
 /* Returns the number of faces written (0..max), or -1 on failure. */
 int cambot_face_detect(uint8_t *rgb, int w, int h, cambot_face_box_t *boxes, int max);
 const char *cambot_face_model_name(void);
+/* Before cambot_face_load(): "fast" (msr+mnp) or "accurate" (espdet 416).
+ * A model not built into this image keeps the build default. Returns the
+ * model name that will load. */
+const char *cambot_face_choose(const char *choice);
 
 #ifdef __cplusplus
 }

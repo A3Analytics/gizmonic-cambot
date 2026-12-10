@@ -226,8 +226,25 @@ Top priority before release. The prototype on `claude/face-blur-78da52`
 | F-4 | Video on the SD card is not masked. The docs say so plainly: whoever holds the card sees faces. | P0 |
 | F-5 | Responses carry `X-Cambot-Privacy` (pass, clear, masked, whole), and the admin page shows a small badge on masked frames. | P0 |
 | F-6 | Measure and publish: detection time per frame, live-view frame rate with masking on, and miss rate on a small test set (profile faces, safety glasses, masks, small faces at bench distance). Document the known misses. | P0 |
-| F-7 | Masking is on by default. Turning it off is decision Q-2. | P0 |
+| F-7 | Masking is on by default. The owner can turn it off (decision Q-2): setting `face_mask`, the **Face masking** switch on the camera card, and `POST /api/v1/privacy`. It applies at once and survives a restart. Turning it off asks for confirmation, because frames then leave unmasked, including frames sent to model providers. Status and every response show the state (`X-Cambot-Privacy: off`). | P0 |
 | F-8 | Partition layout fits the face model (the prototype needs a 4 MB app). See R-2. | P0 |
+| F-9 | Two detectors are built in, chosen by setting `face_model` and loaded once at boot: **accurate** (default, ESPDet-Pico 416) and **fast** (MSR+MNP). A change applies at the next restart; loading a model while the camera is busy can briefly use up internal RAM. | P0 |
+| F-10 | Skip the face search for a frame that has not changed since the last frame the detector found clear (32×24 brightness grid, any cell moving by more than 12 of 255 counts as a change), with a full search at least every 10 s and always after a frame with faces. Faces are rare in lab footage, so most frames cost milliseconds. | P0 |
+| F-11 | Masking status for the MVP, measured December 2026 on the dev board at 640×480 (table below). Publish it with the known misses: faces cut off at the frame edge, and small faces far away with the fast model. | P0 |
+| F-12 | Stronger masking for labs that need it, after the MVP: (a) keep a found face masked for about a second after the detector loses it; (b) mask the head area of a detected person when no face is found (profiles, goggles); (c) send frames to a masking helper on a computer on the same LAN, with the camera falling back to its own masking or a whole-frame mask when the helper is unreachable, so no frame leaves the site unmasked; (d) a cloud detector only as an explicit opt-in, since the unmasked frame leaves the site; (e) a faster chip (ESP32-P4) in a later board. | Post-MVP |
+
+Measured on the dev board (ESP32-S3, 8 MB PSRAM, OV3660, 640×480 JPEG):
+
+| | Fast (MSR+MNP) | Accurate (ESPDet-Pico 416, default) |
+|---|---|---|
+| Faces masked, owner's informal test | about 75%; misses profiles, glasses and distant faces | masked in every frame checked at the desk, including side-on with glasses |
+| Time to search one frame | about 150–165 ms | about 0.9–1.0 s with no face; about 1.5 s when a face is masked and re-encoded |
+| Unchanged frame (F-10) | a few ms after decode | a few ms after decode |
+| Masking off | frame sent as recorded | frame sent as recorded |
+| Model memory | about 0.4 MB PSRAM, 13 KB internal | about 1.6 MB PSRAM, under 25 KB internal |
+
+Live view with the accurate model refreshes every 2 s by default. Recording to the
+card never waits for masking.
 
 ### 4.6 Security (X)
 
@@ -436,7 +453,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | # | Decision | Recommendation |
 |----|------------------------------|------------------------------|
 | Q-1 | License terms (section 11) | Decide after the MVP build, before any unit ships or the release is announced |
-| Q-2 | Can a user turn face masking off? | Not in the release build. A build flag only, so turning it off means building your own firmware |
+| Q-2 | Can a user turn face masking off? | **Decided (December 2026):** yes, from the camera card, with a confirmation; on by default (F-7) |
 | Q-3 | Cambot Cloud at SLAS? | Not in the public setup path. Show it at the booth as a preview only if it is solid by week 4 |
 | Q-4 | Is iPhone-only setup a P0? | P1 (SoftAP). Pilot users almost all have a laptop with Chrome |
 | Q-5 | Proxy model calls through the camera, or let the browser call providers? | Proxy (keys never leave the camera), if the week-4 spike shows the recorder is unaffected |
