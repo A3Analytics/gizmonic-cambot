@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cambot</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Cambot</div>
+    <div class="topbar-meta" id="app-version"></div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" aria-label="Cameras">
+      <div class="sidebar-head">
+        <h2>Cameras</h2>
+        <button class="btn btn-small" id="add-camera" type="button">Add</button>
+      </div>
+      <ul class="camera-list" id="camera-list"></ul>
+    </nav>
+
+    <main class="main" id="main">
+      <section class="empty" id="empty" hidden>
+        <h1>Add your first camera</h1>
+        <p>Your camera needs to be on the same network as this computer. Use the
+          address the setup page showed you, or pick it from the list if it was found.</p>
+        <button class="btn btn-primary" id="add-camera-empty" type="button">Add camera</button>
+      </section>
+
+      <section class="live" id="live" hidden>
+        <div class="live-head">
+          <div>
+            <h1 id="live-name"></h1>
+            <div class="live-sub" id="live-host"></div>
+          </div>
+          <div class="live-tools">
+            <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
+            <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
+          </div>
+        </div>
+
+        <div class="frame-wrap" id="frame-wrap">
+          <img id="frame" alt="Live view from the camera">
+          <div class="grid-overlay" id="grid-overlay" hidden></div>
+          <div class="frame-state" id="frame-state" hidden></div>
+        </div>
+
+        <div class="live-status">
+          <span class="pill" id="privacy-pill" hidden></span>
+          <span class="muted" id="updated"></span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="dialog" id="add-dialog">
+    <form id="add-form" method="dialog">
+      <h2>Add a camera</h2>
+
+      <div class="found" id="found">
+        <div class="found-head">
+          <span>On this network</span>
+          <button class="btn btn-quiet btn-small" id="rescan" type="button">Search again</button>
+        </div>
+        <ul class="found-list" id="found-list"></ul>
+      </div>
+
+      <label class="field">
+        <span>Address</span>
+        <input id="add-host" name="host" placeholder="192.168.1.42 or cambot-ab12.local"
+               autocomplete="off" spellcheck="false" required>
+      </label>
+      <label class="field">
+        <span>Camera password</span>
+        <input id="add-password" name="password" type="password" autocomplete="off" required>
+      </label>
+      <p class="form-error" id="add-error" role="alert" hidden></p>
+
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="add-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="add-submit" type="submit">Add camera</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
