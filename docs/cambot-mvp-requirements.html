@@ -866,7 +866,13 @@ known misses.</td>
 </tr>
 <tr>
 <td>F-7</td>
-<td>Masking is on by default. Turning it off is decision Q-2.</td>
+<td>Masking is on by default. The owner can turn it off (decision Q-2):
+setting <code>face_mask</code>, the <strong>Face masking</strong> switch
+on the camera card, and <code>POST /api/v1/privacy</code>. It applies at
+once and survives a restart. Turning it off asks for confirmation,
+because frames then leave unmasked, including frames sent to model
+providers. Status and every response show the state
+(<code>X-Cambot-Privacy: off</code>).</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -875,8 +881,95 @@ known misses.</td>
 app). See R-2.</td>
 <td>P0</td>
 </tr>
+<tr>
+<td>F-9</td>
+<td>Two detectors are built in, chosen by setting
+<code>face_model</code> and loaded once at boot:
+<strong>accurate</strong> (default, ESPDet-Pico 416) and
+<strong>fast</strong> (MSR+MNP). A change applies at the next restart;
+loading a model while the camera is busy can briefly use up internal
+RAM.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-10</td>
+<td>Skip the face search for a frame that has not changed since the last
+frame the detector found clear (32×24 brightness grid, any cell moving
+by more than 12 of 255 counts as a change), with a full search at least
+every 10 s and always after a frame with faces. Faces are rare in lab
+footage, so most frames cost milliseconds.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-11</td>
+<td>Masking status for the MVP, measured December 2026 on the dev board
+at 640×480 (table below). Publish it with the known misses: faces cut
+off at the frame edge, and small faces far away with the fast
+model.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>F-12</td>
+<td>Stronger masking for labs that need it, after the MVP: (a) keep a
+found face masked for about a second after the detector loses it; (b)
+mask the head area of a detected person when no face is found (profiles,
+goggles); (c) send frames to a masking helper on a computer on the same
+LAN, with the camera falling back to its own masking or a whole-frame
+mask when the helper is unreachable, so no frame leaves the site
+unmasked; (d) a cloud detector only as an explicit opt-in, since the
+unmasked frame leaves the site; (e) a faster chip (ESP32-P4) in a later
+board.</td>
+<td>Post-MVP</td>
+</tr>
 </tbody>
 </table>
+<p>Measured on the dev board (ESP32-S3, 8 MB PSRAM, OV3660, 640×480
+JPEG):</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th></th>
+<th>Fast (MSR+MNP)</th>
+<th>Accurate (ESPDet-Pico 416, default)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Faces masked, owner’s informal test</td>
+<td>about 75%; misses profiles, glasses and distant faces</td>
+<td>masked in every frame checked at the desk, including side-on with
+glasses</td>
+</tr>
+<tr>
+<td>Time to search one frame</td>
+<td>about 150–165 ms</td>
+<td>about 0.9–1.0 s with no face; about 1.5 s when a face is masked and
+re-encoded</td>
+</tr>
+<tr>
+<td>Unchanged frame (F-10)</td>
+<td>a few ms after decode</td>
+<td>a few ms after decode</td>
+</tr>
+<tr>
+<td>Masking off</td>
+<td>frame sent as recorded</td>
+<td>frame sent as recorded</td>
+</tr>
+<tr>
+<td>Model memory</td>
+<td>about 0.4 MB PSRAM, 13 KB internal</td>
+<td>about 1.6 MB PSRAM, under 25 KB internal</td>
+</tr>
+</tbody>
+</table>
+<p>Live view with the accurate model refreshes every 2 s by default.
+Recording to the card never waits for masking.</p>
 <h3 id="security-x">4.6 Security (X)</h3>
 <table style="width:100%;">
 <colgroup>
@@ -1520,8 +1613,8 @@ announced</td>
 <tr>
 <td>Q-2</td>
 <td>Can a user turn face masking off?</td>
-<td>Not in the release build. A build flag only, so turning it off means
-building your own firmware</td>
+<td><strong>Decided (December 2026):</strong> yes, from the camera card,
+with a confirmation; on by default (F-7)</td>
 </tr>
 <tr>
 <td>Q-3</td>

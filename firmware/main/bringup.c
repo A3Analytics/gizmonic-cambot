@@ -1,12 +1,14 @@
 /* Setup test. Joins Wi-Fi, serves the live frame, and registers with the
- * computer running fixr/registrar/serve.py. Credentials are in secrets.h,
- * which is not committed. Freeze this file once that path works.
+ * computer running fixr/registrar/serve.py. Settings live in NVS
+ * (components/config). A build may include an optional secrets.h, which is
+ * not committed; its values seed NVS on first boot and whenever they change.
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "esp_camera.h"
 #include "esp_chip_info.h"
 #include "esp_err.h"
@@ -23,11 +25,17 @@
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
-#include "secrets.h"
+#include "cambot_config.h"
+#include "cambot_config_nvs.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
 #include "cambot_recorder.h"
 #include "cambot_time.h"
+
+#if __has_include("secrets.h")
+#include "secrets.h"
+#define CAMBOT_HAVE_SECRETS 1
+#endif
 
 #define WIFI_CONNECTED_BIT BIT0
 
@@ -65,6 +73,11 @@ static const camera_config_t camera_cfg = {
 static EventGroupHandle_t wifi_events;
 static SemaphoreHandle_t camera_lock;
 static char camera_id[20];
+/* Read by the recorder, indexer and HTTP handlers for the life of the
+ * firmware. Written during boot, and afterwards only by the orientation and
+ * privacy handlers, which run on the HTTP server task and change only their
+ * own fields. */
+static cambot_config_t config;
 
 static void make_id(void) {
     uint8_t mac[6];
@@ -87,15 +100,104 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
     }
 }
 
-static void start_wifi(void) {
+static void start_nvs(void) {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+}
+
+#ifdef CAMBOT_HAVE_SECRETS
+#ifndef CAMBOT_REGISTRAR_URL
+#define CAMBOT_REGISTRAR_URL ""
+#endif
+#ifndef CAMBOT_TZ
+#define CAMBOT_TZ "UTC"
+#endif
+#ifndef CAMBOT_MODEL_KEY
+#define CAMBOT_MODEL_KEY ""
+#endif
+#ifndef CAMBOT_ANTHROPIC_KEY
+#define CAMBOT_ANTHROPIC_KEY ""
+#endif
+#ifndef CAMBOT_JEV_KEY
+#define CAMBOT_JEV_KEY ""
+#endif
+#ifndef CAMBOT_ORIENTATION
+#define CAMBOT_ORIENTATION "normal"
+#endif
+#ifndef CAMBOT_FACE_MASK
+#define CAMBOT_FACE_MASK "on"
+#endif
+#ifndef CAMBOT_FACE_MODEL
+#define CAMBOT_FACE_MODEL "accurate"
+#endif
+
+static void seed_set(cambot_config_t *seed, const char *key, const char *value) {
+    cambot_config_err_t err = cambot_config_set(seed, key, value);
+    if (err != CAMBOT_CONFIG_OK) {
+        printf("config=seed_skip field=%s err=%s\n", key, cambot_config_err_name(err));
+    }
+}
+
+/* Copy secrets.h into NVS when NVS is empty or secrets.h changed since the
+ * last seed. Settings changed on the camera since then are kept until
+ * secrets.h changes again. */
+static void seed_from_secrets(bool found) {
+    static cambot_config_t seed;
+    cambot_config_defaults(&seed);
+    seed_set(&seed, "wifi_ssid", CAMBOT_WIFI_SSID);
+    seed_set(&seed, "wifi_password", CAMBOT_WIFI_PASSWORD);
+    seed_set(&seed, "api_token", CAMBOT_CAMERA_PASSWORD);
+    seed_set(&seed, "registrar_url", CAMBOT_REGISTRAR_URL);
+    seed_set(&seed, "tz", CAMBOT_TZ);
+    seed_set(&seed, "orientation", CAMBOT_ORIENTATION);
+    seed_set(&seed, "face_mask", CAMBOT_FACE_MASK);
+    seed_set(&seed, "face_model", CAMBOT_FACE_MODEL);
+    seed_set(&seed, "openai_key", CAMBOT_MODEL_KEY);
+    seed_set(&seed, "anthropic_key", CAMBOT_ANTHROPIC_KEY);
+    seed_set(&seed, "jev_key", CAMBOT_JEV_KEY);
+    uint32_t hash = cambot_config_hash(&seed);
+    uint32_t stored = 0;
+    if (found && cambot_config_seed_hash(&stored) && stored == hash) {
+        return;
+    }
+    esp_err_t err = cambot_config_save_seeded(&seed, hash);
+    if (err == ESP_OK) {
+        config = seed;
+        printf("config=seeded source=secrets.h\n");
+    } else {
+        printf("config=seed_fail err=%s\n", esp_err_to_name(err));
+    }
+}
+#endif
+
+static void load_config(void) {
+    bool found = false;
+    esp_err_t err = cambot_config_load(&config, &found);
+    if (err != ESP_OK) {
+        printf("config=load_fail err=%s\n", esp_err_to_name(err));
+    }
+#ifdef CAMBOT_HAVE_SECRETS
+    seed_from_secrets(found);
+#else
+    if (!found) {
+        printf("config=empty (no settings saved yet)\n");
+    }
+#endif
+    cambot_config_log(&config);
+}
+
+static void start_wifi(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+    if (!cambot_config_wifi_ready(&config)) {
+        /* Setup over Bluetooth or serial will provide Wi-Fi (S-1, S-2). */
+        printf("wifi=unset (no SSID saved)\n");
+        return;
+    }
     esp_netif_create_default_wifi_sta();
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
@@ -103,14 +205,21 @@ static void start_wifi(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
 
     wifi_config_t wifi = {0};
-    strncpy((char *)wifi.sta.ssid, CAMBOT_WIFI_SSID, sizeof wifi.sta.ssid - 1);
-    strncpy((char *)wifi.sta.password, CAMBOT_WIFI_PASSWORD, sizeof wifi.sta.password - 1);
-    wifi.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    /* Validated lengths: SSID at most 32 bytes, password at most 64. Both
+     * fields may be full with no terminator. */
+    memcpy(wifi.sta.ssid, config.wifi_ssid, strlen(config.wifi_ssid));
+    memcpy(wifi.sta.password, config.wifi_password, strlen(config.wifi_password));
+    wifi.sta.threshold.authmode = config.wifi_password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    /* Offices often run several access points under one name. The default
+     * joins the first one heard, which can be a distant one with a weak
+     * signal; scan every channel and join the strongest instead. */
+    wifi.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wifi.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi.sta.pmf_cfg.capable = true;
     wifi.sta.pmf_cfg.required = false;
 
-    printf("wifi=connecting ssid=%s\n", CAMBOT_WIFI_SSID);
+    printf("wifi=connecting ssid=%s\n", config.wifi_ssid);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -121,7 +230,7 @@ static void register_once(void) {
     snprintf(body, sizeof body, "{\"id\":\"%s\",\"fw\":\"setup\",\"board\":\"foriot_s3cam\"}", camera_id);
 
     esp_http_client_config_t cfg = {
-        .url = CAMBOT_REGISTRAR_URL,
+        .url = config.registrar_url,
         .method = HTTP_METHOD_POST,
         .timeout_ms = 4000,
     };
@@ -143,10 +252,12 @@ static void register_once(void) {
 }
 
 static void register_task(void *arg) {
-#ifndef CAMBOT_TZ
-#define CAMBOT_TZ "UTC"
-#endif
-    cambot_time_start(CAMBOT_TZ);
+    cambot_time_start(config.tz);
+    if (!config.registrar_url[0]) {
+        printf("register=off (no registrar URL)\n");
+        vTaskDelete(NULL);
+        return;
+    }
     while (1) {
         xEventGroupWaitBits(wifi_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
         register_once();
@@ -155,8 +266,11 @@ static void register_task(void *arg) {
 }
 
 static bool authorized(httpd_req_t *req) {
+    if (!config.api_token[0]) {
+        return false; /* no token saved: deny everything */
+    }
     char expected[96];
-    int n = snprintf(expected, sizeof expected, "Bearer %s", CAMBOT_CAMERA_PASSWORD);
+    int n = snprintf(expected, sizeof expected, "Bearer %s", config.api_token);
     if (n < 0 || n >= (int)sizeof expected) {
         return false;
     }
@@ -238,6 +352,165 @@ static esp_err_t frame_get(httpd_req_t *req) {
     return err;
 }
 
+/* Apply an orientation name to the sensor. The sensor flips and mirrors as it
+ * reads out, so this costs nothing per frame and every consumer (recorder,
+ * masking, preview) sees the corrected image. */
+static bool apply_orientation(const char *name) {
+    bool vflip = false, hmirror = false;
+    if (!cambot_orientation_parse(name, &vflip, &hmirror)) {
+        return false;
+    }
+    xSemaphoreTake(camera_lock, portMAX_DELAY);
+    sensor_t *sensor = esp_camera_sensor_get();
+    bool ok = sensor && sensor->set_vflip && sensor->set_hmirror && sensor->set_vflip(sensor, vflip) == 0 &&
+              sensor->set_hmirror(sensor, hmirror) == 0;
+    xSemaphoreGive(camera_lock);
+    printf("orientation=%s %s\n", name, ok ? "applied" : "fail");
+    return ok;
+}
+
+static esp_err_t orientation_reply(httpd_req_t *req) {
+    char body[64];
+    snprintf(body, sizeof body, "{\"orientation\":\"%s\"}", config.orientation);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+static esp_err_t orientation_get(httpd_req_t *req) {
+    if (!authorized(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    return orientation_reply(req);
+}
+
+/* POST {"orientation":"rotate180"}: applies at once and is kept across
+ * reboots, until secrets.h changes and seeds the camera again. */
+static esp_err_t orientation_post(httpd_req_t *req) {
+    if (!authorized(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    char raw[128];
+    if (req->content_len <= 0 || req->content_len >= sizeof raw) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body must be a small JSON object");
+        return ESP_OK;
+    }
+    int got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, raw + got, (size_t)(req->content_len - got));
+        if (n <= 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "could not read body");
+            return ESP_OK;
+        }
+        got += n;
+    }
+    raw[got] = '\0';
+    cJSON *body = cJSON_Parse(raw);
+    cJSON *name = body ? cJSON_GetObjectItem(body, "orientation") : NULL;
+    const char *value = cJSON_IsString(name) ? name->valuestring : NULL;
+    if (!value || cambot_config_check("orientation", value) != CAMBOT_CONFIG_OK) {
+        cJSON_Delete(body);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "orientation must be normal, flip, mirror or rotate180");
+        return ESP_OK;
+    }
+    cambot_config_t next = config;
+    cambot_config_set(&next, "orientation", value);
+    cJSON_Delete(body);
+    if (!apply_orientation(next.orientation)) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_sendstr(req, "camera=fail err=no_sensor\n");
+    }
+    esp_err_t err = cambot_config_save(&next);
+    if (err != ESP_OK) {
+        apply_orientation(config.orientation);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not store orientation");
+        return ESP_OK;
+    }
+    memcpy(config.orientation, next.orientation, sizeof config.orientation);
+    return orientation_reply(req);
+}
+
+/* Face masking settings. GET: {"face_mask":"on","face_model":"accurate",
+ * "model_active":"...","restart_needed":false,"privacy":{status}}.
+ * POST {"face_mask":"off"} applies at once; POST {"face_model":"fast"} is
+ * saved and loads at the next restart (a model loaded while the camera is
+ * busy can briefly use up internal RAM). Both are kept across reboots, until
+ * secrets.h changes and seeds the camera again. */
+static char face_model_active[10];
+
+static esp_err_t privacy_reply(httpd_req_t *req) {
+    char status[640], body[900];
+    if (cambot_privacy_status_json(status, sizeof status) < 0) {
+        httpd_resp_send_500(req);
+        return ESP_OK;
+    }
+    snprintf(body, sizeof body,
+             "{\"face_mask\":\"%s\",\"face_model\":\"%s\",\"model_active\":\"%s\",\"restart_needed\":%s,"
+             "\"privacy\":%s}",
+             config.face_mask, config.face_model, face_model_active,
+             strcmp(config.face_model, face_model_active) != 0 ? "true" : "false", status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+static esp_err_t privacy_get(httpd_req_t *req) {
+    if (!authorized(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    return privacy_reply(req);
+}
+
+static esp_err_t privacy_post(httpd_req_t *req) {
+    if (!authorized(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    char raw[160];
+    if (req->content_len <= 0 || req->content_len >= sizeof raw) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body must be a small JSON object");
+        return ESP_OK;
+    }
+    int got = 0;
+    while (got < req->content_len) {
+        int n = httpd_req_recv(req, raw + got, (size_t)(req->content_len - got));
+        if (n <= 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "could not read body");
+            return ESP_OK;
+        }
+        got += n;
+    }
+    raw[got] = '\0';
+    cJSON *body = cJSON_Parse(raw);
+    cJSON *mask = body ? cJSON_GetObjectItem(body, "face_mask") : NULL;
+    cJSON *model = body ? cJSON_GetObjectItem(body, "face_model") : NULL;
+    cambot_config_t next = config;
+    bool ok = body && (mask || model);
+    if (ok && mask) {
+        ok = cJSON_IsString(mask) && cambot_config_set(&next, "face_mask", mask->valuestring) == CAMBOT_CONFIG_OK;
+    }
+    if (ok && model) {
+        ok = cJSON_IsString(model) && cambot_config_set(&next, "face_model", model->valuestring) == CAMBOT_CONFIG_OK;
+    }
+    cJSON_Delete(body);
+    if (!ok) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "send face_mask (on or off) and/or face_model (fast or accurate)");
+        return ESP_OK;
+    }
+    if (cambot_config_save(&next) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not store the setting");
+        return ESP_OK;
+    }
+    memcpy(config.face_mask, next.face_mask, sizeof config.face_mask);
+    memcpy(config.face_model, next.face_model, sizeof config.face_model);
+    cambot_privacy_set_enabled(strcmp(config.face_mask, "on") == 0);
+    return privacy_reply(req);
+}
+
 static void start_http(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
@@ -251,7 +524,15 @@ static void start_http(void) {
     httpd_uri_t frame = {.uri = "/api/v1/frame.jpg", .method = HTTP_GET, .handler = frame_get};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ping));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &frame));
-    cambot_http_register(server, CAMBOT_CAMERA_PASSWORD);
+    httpd_uri_t orient_get = {.uri = "/api/v1/orientation", .method = HTTP_GET, .handler = orientation_get};
+    httpd_uri_t orient_post = {.uri = "/api/v1/orientation", .method = HTTP_POST, .handler = orientation_post};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &orient_get));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &orient_post));
+    httpd_uri_t priv_get = {.uri = "/api/v1/privacy", .method = HTTP_GET, .handler = privacy_get};
+    httpd_uri_t priv_post = {.uri = "/api/v1/privacy", .method = HTTP_POST, .handler = privacy_post};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_get));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_post));
+    cambot_http_register(server, config.api_token);
     printf("httpd=ok port=80\n");
 }
 
@@ -287,37 +568,53 @@ void app_main(void) {
     printf("chip=esp32s3 cores=%d rev=%d flash_mb=%u psram_mb=%u\n", chip.cores, chip.revision,
            (unsigned)(flash_bytes / (1024 * 1024)), (unsigned)(psram_bytes / (1024 * 1024)));
 
-    esp_err_t err = esp_camera_init(&camera_cfg);
-    if (err != ESP_OK) {
-        printf("camera=fail err=%d\n", (int)err);
-        return;
-    }
+    start_nvs();
+    load_config();
+    /* Before anything can send a frame. The model loads once, when masking
+     * starts; face_model changes apply at the next restart. */
+    snprintf(face_model_active, sizeof face_model_active, "%s", config.face_model);
+    cambot_privacy_configure(config.face_model, strcmp(config.face_mask, "on") == 0);
+
+    /* A sensor that fails to start (loose ribbon, damaged module) must not take
+     * the network down with it: the camera still joins Wi-Fi, serves its API
+     * and reports "camera":"fail" in status, so it can be diagnosed and
+     * updated without a USB cable. Frame requests answer 503. */
     camera_lock = xSemaphoreCreateMutex();
-    log_camera();
+    esp_err_t err = esp_camera_init(&camera_cfg);
+    bool camera_ok = err == ESP_OK;
+    if (camera_ok) {
+        apply_orientation(config.orientation);
+        log_camera();
+    } else {
+        printf("camera=fail err=%d (continuing without the sensor)\n", (int)err);
+    }
+    cambot_status_set_camera_ok(camera_ok);
+
+    /* Load the face model before Wi-Fi and the recorder start. The load
+     * briefly needs most of the internal RAM that SD DMA and Wi-Fi use; done
+     * later, it cost the recorder writes and could abort the firmware. */
+    cambot_privacy_start();
+    cambot_privacy_wait_ready(10000);
 
     wifi_events = xEventGroupCreate();
     start_wifi();
     start_http();
-#ifndef CAMBOT_MODEL_KEY
-#define CAMBOT_MODEL_KEY ""
-#endif
-#ifndef CAMBOT_ANTHROPIC_KEY
-#define CAMBOT_ANTHROPIC_KEY ""
-#endif
-#ifndef CAMBOT_JEV_KEY
-#define CAMBOT_JEV_KEY ""
-#endif
-    cambot_indexer_set_keys(CAMBOT_MODEL_KEY, CAMBOT_JEV_KEY);
-    cambot_recorder_start(camera_lock);
-    cambot_privacy_start();
+    cambot_indexer_set_keys(config.openai_key, config.jev_key);
+    if (camera_ok) {
+        cambot_recorder_start(camera_lock);
+    } else {
+        printf("recording=off (no camera)\n");
+    }
     cambot_llm_drivers_ready();
-    /* The camera, web server, recorder and masking all started, so this image
-     * is good. After an update over Wi-Fi the bootloader returns to the
-     * previous image if a new one reboots before reaching this point. */
+    /* The web server and masking started, so this image is good. After an
+     * update over Wi-Fi the bootloader returns to the previous image if a new
+     * one reboots before reaching this point. A sensor fault does not block
+     * this: the previous image would not fix the hardware, and a reachable
+     * image can still be updated. */
     esp_err_t valid = esp_ota_mark_app_valid_cancel_rollback();
     printf("ota slot=%s valid=%s\n", esp_ota_get_running_partition()->label,
            valid == ESP_OK ? "yes" : esp_err_to_name(valid));
-    printf("llm openai=%s anthropic=%s jev=%s\n", CAMBOT_MODEL_KEY[0] ? "set" : "missing",
-           CAMBOT_ANTHROPIC_KEY[0] ? "set" : "missing", CAMBOT_JEV_KEY[0] ? "set" : "missing");
+    printf("llm openai=%s anthropic=%s jev=%s\n", config.openai_key[0] ? "set" : "missing",
+           config.anthropic_key[0] ? "set" : "missing", config.jev_key[0] ? "set" : "missing");
     xTaskCreate(register_task, "register", 8192, NULL, 5, NULL);
 }

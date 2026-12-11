@@ -40,6 +40,8 @@ class FakeCamera(BaseHTTPRequestHandler):
     indexing = False
     jev = False
     perf = False
+    orientation = "normal"
+    face_mask = "on"
     frame_delay_s = 0.0
     frame_hits = 0
     latest_seq = 0
@@ -67,6 +69,13 @@ class FakeCamera(BaseHTTPRequestHandler):
             return
         if self.path == "/api/v1/jev":
             self._json(200, {"enabled": self.jev})
+            return
+        if self.path == "/api/v1/orientation":
+            self._json(200, {"orientation": self.orientation})
+            return
+        if self.path == "/api/v1/privacy":
+            self._json(200, {"face_mask": self.face_mask, "face_model": "accurate", "model_active": "accurate",
+                             "restart_needed": False, "privacy": {"avg_ms": 1000}})
             return
         if self.path == "/api/v1/perf":
             self._json(
@@ -120,6 +129,15 @@ class FakeCamera(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = json.loads(self.rfile.read(length) or b"{}")
         enabled = bool(body.get("enabled"))
+        if self.path == "/api/v1/privacy":
+            type(self).face_mask = body["face_mask"]
+            self._json(200, {"face_mask": self.face_mask, "face_model": "accurate", "model_active": "accurate",
+                             "restart_needed": False, "privacy": {}})
+            return
+        if self.path == "/api/v1/orientation":
+            type(self).orientation = body["orientation"]
+            self._json(200, {"orientation": self.orientation})
+            return
         if self.path == "/api/v1/indexing":
             type(self).indexing = enabled
             self._json(200, {"enabled": self.indexing})
@@ -148,6 +166,8 @@ def stack(tmp_path: Path):
     FakeCamera.indexing = False
     FakeCamera.jev = False
     FakeCamera.perf = False
+    FakeCamera.orientation = "normal"
+    FakeCamera.face_mask = "on"
     FakeCamera.frame_delay_s = 0.0
     FakeCamera.frame_hits = 0
     FakeCamera.latest_seq = 0
@@ -390,6 +410,50 @@ def test_high_perf_api_and_camera_push(stack):
     assert status == 200 and body["enabled"] is False
     assert body["poll_ms"] == POLL_MS_DEFAULT
     assert stack["camera"].perf is False
+
+
+def test_orientation_round_trip(stack):
+    base = stack["base"]
+    url = f"{base}/api/cameras/cambot-live/orientation"
+    status, body = _json(url)
+    assert status == 200 and body == {"orientation": "normal"}
+
+    status, body = _json(url, method="POST", payload={"orientation": "rotate180"})
+    assert status == 200 and body == {"orientation": "rotate180"}
+    assert stack["camera"].orientation == "rotate180"
+
+    with pytest.raises(urllib.error.HTTPError) as bad:
+        _json(url, method="POST", payload={"orientation": "rotate90"})
+    assert bad.value.code == 400
+    assert stack["camera"].orientation == "rotate180"
+
+    with pytest.raises(urllib.error.HTTPError) as unknown:
+        _json(f"{base}/api/cameras/nope/orientation")
+    assert unknown.value.code == 404
+
+
+def test_face_mask_round_trip(stack):
+    url = f"{stack['base']}/api/cameras/cambot-live/privacy"
+    status, body = _json(url)
+    assert status == 200 and body["face_mask"] == "on"
+
+    status, body = _json(url, method="POST", payload={"face_mask": "off"})
+    assert status == 200 and body["face_mask"] == "off"
+    assert stack["camera"].face_mask == "off"
+
+    for bad in ({"face_mask": "maybe"}, {"face_model": "best"}, {}):
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _json(url, method="POST", payload=bad)
+        assert err.value.code == 400
+    assert stack["camera"].face_mask == "off"
+
+
+def test_page_has_face_mask_control():
+    assert "setFaceMask(" in PAGE and "/privacy" in PAGE and "Turn off face masking?" in PAGE
+
+
+def test_page_has_orientation_control():
+    assert "setOrientation(" in PAGE and "/orientation" in PAGE
 
 
 def test_high_perf_persist_helper(tmp_path: Path):

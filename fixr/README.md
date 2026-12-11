@@ -79,9 +79,10 @@ override variables already set in the environment. Put
 `CAMBOT_CAMERA_PASSWORD=...` in that file. Do not commit it, and do not paste
 the value into chat.
 
-Firmware credentials are compiled from `firmware/main/secrets.h`. Copy
-`secrets.h.example` to `secrets.h` and fill every required field before
-building.
+The camera keeps its settings in NVS. Until setup over Bluetooth ships, seed
+them from `firmware/main/secrets.h`: copy `secrets.h.example` to `secrets.h`
+and fill every required field before building. The camera copies those values
+into NVS on first boot and whenever they change.
 
 The programming environment is ESP-IDF 5.x in C. `firmware/` is the Cambot
 bring-up image: it records to the SD card, indexes with GPT/JEV when enabled,

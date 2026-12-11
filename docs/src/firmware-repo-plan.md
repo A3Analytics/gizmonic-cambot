@@ -40,7 +40,7 @@ gizmonic-cambot/
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, secrets.h
+│   ├── main/              bring-up: Wi-Fi, HTTP, register, optional secrets.h seed
 │   └── components/
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
@@ -153,8 +153,9 @@ HTTPS webhooks that fire on edge into yes or no. Managed via
 | Anthropic | Firmware + host | Messages API path exists |
 | JEV / TypeSafe | Firmware + host | Noul scoring on camera |
 
-Bring-up keys are compile-time: `CAMBOT_MODEL_KEY`, `CAMBOT_JEV_KEY` in
-`secrets.h` (gitignored; see `secrets.h.example`). Registrar ask uses
+Model keys are stored settings (`openai_key`, `anthropic_key`, `jev_key` in
+NVS, section 9), seeded from `CAMBOT_MODEL_KEY`, `CAMBOT_ANTHROPIC_KEY` and
+`CAMBOT_JEV_KEY` in the optional `secrets.h`. Registrar ask uses
 `CAMBOT_MODEL_KEY` from the environment or `fixr/run/secrets.env`.
 
 ## 7. MCP tools (on camera)
@@ -204,10 +205,18 @@ poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
 
 ## 9. Provisioning and configuration (today)
 
-- **Compile-time secrets.** Copy `firmware/main/secrets.h.example` to
-  `secrets.h`. Fill every required field in that template (SSID, Wi-Fi
-  password, camera password, registrar URL, `CAMBOT_TZ`, optional model keys).
-  Never commit the copy.
+- **Settings in NVS.** `components/config` keeps Wi-Fi, the API token,
+  registrar URL, time zone and model keys in NVS namespace `cambot`, one
+  string per field, with a schema version. The field table and validation are
+  plain C with host tests (`test/host/c/test_config.c`). Boot logs which
+  fields are set, never their values. With no SSID the camera skips Wi-Fi;
+  with no API token it refuses every API request.
+- **Optional `secrets.h` seed.** Copy `firmware/main/secrets.h.example` to
+  `secrets.h` and fill it (SSID, Wi-Fi password, camera password, registrar
+  URL, `CAMBOT_TZ`, optional model keys). On boot the camera copies it into
+  NVS when NVS is empty or when `secrets.h` changed since the last seed (a
+  hash is stored). Without `secrets.h` the build still succeeds and the camera
+  boots unconfigured. Never commit the copy.
 - **Flash.** ESP-IDF 5.x on the TTL UART (CH340) at 115200. Physical BOOT/RST
   steps are in `fixr/SETUP.md`.
 - **Join and register.** Firmware joins the 2.4 GHz network, serves HTTP, and
@@ -251,7 +260,7 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 | M4a | MCP on camera; registrar ask + SQLite history | **Done** |
 | M4b | On-board `/ask`, marks, richer index/events HTTP | Planned |
 | M5 | OTA updates, encrypted builds, second BSP | Partition layout and rollback done; rest planned |
-| M6a | Face masking on egress: every frame that leaves the device (section 14) | **In the default build** (hardware checks open) |
+| M6a | Face masking on egress: every frame that leaves the device (section 14) | **In the default build**; checked on hardware, ESPDet-Pico 416 by default (section 14.7) |
 | M6b | Face masking at rest: deferred rewrite of card segments (section 14.5) | Planned |
 | Later | Embeddings, multi-camera hub | Planned |
 
@@ -461,28 +470,36 @@ open segment.
 - The 32 px whole-frame mosaic keeps the bench layout readable but not labels
   or screens.
 
-### 14.7 Hardware checks still to do
+### 14.7 Measured on hardware (December 2026)
 
-Nothing above has been checked on a board yet. The prototype was flashed once
-(December 2026), but that board's camera sensor failed to start under every
-firmware, including the build that ran on it before; checks wait for a
-replacement sensor.
+Checked on the Oakland dev board (OV3660, 8 MB PSRAM, 640×480) with
+recording, Wi-Fi and the registrar live view running.
 
-1. Erase the board once, then flash the default build with the two-slot
-   partition table. Confirm `privacy=ready`, `load_ms`,
-   `load_internal` and `load_psram` in the boot log and status.
-2. Measure `last_ms` and `avg_ms` for clear and masked frames with recording,
-   indexing and TLS running; compare with section 14.1.
-3. Check the recorder under privacy load: `recording=ok` frame rate,
-   `internal_free` and `internal_block`, SD write stalls, and whether any frame
-   is dropped while a clip or live view is masked.
-4. Hit `frame.jpg`, `frame/{t}.jpg`, `clip.mjpg`, MCP `get_live_frame` and the
-   noul example upload with a face in view; confirm `X-Cambot-Privacy` and
-   that no response carries a clear face.
-5. Force the fail-closed paths: a corrupt JPEG, a very short
-   `CAMBOT_PRIVACY_TIMEOUT_MS`, and the detector off. Expect `dropped`,
-   `timeouts` and `whole`.
-6. Run recall on OT-2 bench footage: near faces, passers-by, profiles, goggles
-   and masks. Compare MSR+MNP with ESPDet-Pico 224 if passers-by are missed.
-7. Check that a long `clip.mjpg` request does not starve the indexer or the
-   live view.
+- **Default detector is now ESPDet-Pico 416** (setting `face_model`, values
+  `accurate` and `fast`; MSR+MNP stays built in). The fast model missed about
+  a quarter of frames in an informal test, mostly profiles, glasses and faces
+  far away; the 416 model masked those. Search time is about 0.9–1.0 s per
+  frame with no face and about 1.5 s with a face masked, against 150–165 ms for
+  MSR+MNP. `CAMBOT_PRIVACY_TIMEOUT_MS` is 4000 so queued callers are not
+  dropped.
+- **esp-dl memory.** esp-dl allocates parameters and tensors through
+  `dl::tool::malloc_aligned()` and `calloc_aligned()` with
+  `MALLOC_CAP_DEFAULT`, which the S3 allocator serves from internal RAM first.
+  The 416 model then used up internal RAM, SD DMA and Wi-Fi failed, and the
+  firmware aborted. The privacy component wraps both functions at link time
+  (`espdl_alloc.c`, `-Wl,--wrap`) so requests that do not name internal or DMA
+  memory go to PSRAM first. The managed component is not modified. Plain
+  `malloc` calls during the load are also routed to PSRAM with
+  `heap_caps_malloc_extmem_enable()`.
+- **Load at boot only.** Loading a model while the recorder and Wi-Fi are busy
+  can still briefly use up internal RAM and abort the firmware, so
+  `face_model` applies at the next restart; there is no live switch.
+- **Unchanged frames skip the search** (`scene.c`, Kconfig
+  `CAMBOT_PRIVACY_SKIP_UNCHANGED`, `CELL_DIFF` 12, `RECHECK_MS` 10000).
+- **Masking can be turned off** at runtime (`face_mask`, `POST
+  /api/v1/privacy`); frames then pass unchanged with `X-Cambot-Privacy: off`.
+  The model stays loaded so turning it back on is immediate.
+
+Still to check: recall on OT-2 bench footage, the fail-closed paths
+(corrupt JPEG, short timeout), a long `clip.mjpg` under masking, and how often
+the unchanged-frame skip fires in an empty lab.

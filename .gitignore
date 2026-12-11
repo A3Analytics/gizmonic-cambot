@@ -20,3 +20,6 @@ test/host/c/*_bin
 # Local Claude Code settings and session worktrees
 .claude/settings.local.json
 .claude/worktrees/
+
+# Per-site settings seeds (copy one over secrets.h before building)
+**/secrets.*.h

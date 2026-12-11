@@ -106,6 +106,10 @@ DEV_MODE_PATH = RUN / "dev_mode.json"
 HIGH_PERF_PATH = RUN / "high_perf.json"
 POLL_MS_DEFAULT = 2000
 POLL_MS_HIGH_PERF = 500
+# Sensor readout orientations the camera accepts at /api/v1/orientation.
+ORIENTATIONS = ("normal", "flip", "mirror", "rotate180")
+# Face masking models the camera accepts at /api/v1/privacy (loaded at boot).
+FACE_MODELS = ("fast", "accurate")
 SWITCH_SYNC_MS = 30_000
 
 
@@ -1068,7 +1072,27 @@ function ensureCard(cam) {
   removeBtn.className = "small";
   removeBtn.textContent = "Remove";
   removeBtn.addEventListener("click", () => removeCamera(cam.id));
-  controls.append(pauseBtn, downloadBtn, removeBtn);
+  const orient = document.createElement("select");
+  orient.className = "small";
+  orient.title = "Image orientation, applied on the camera";
+  for (const [value, label] of [["normal", "Upright"], ["rotate180", "Rotate 180°"], ["flip", "Flip vertical"], ["mirror", "Mirror"]]) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    orient.append(opt);
+  }
+  orient.disabled = true;
+  orient.addEventListener("change", () => setOrientation(cam.id, orient));
+  const maskLabel = document.createElement("label");
+  maskLabel.className = "meta";
+  maskLabel.title = "Blur faces in every frame that leaves the camera. Off is faster; frames then leave unmasked.";
+  const maskBox = document.createElement("input");
+  maskBox.type = "checkbox";
+  maskBox.disabled = true;
+  maskBox.addEventListener("change", () => setFaceMask(cam.id, maskBox, maskInfo));
+  const maskInfo = document.createElement("span");
+  maskLabel.append(maskBox, " Face masking ", maskInfo);
+  controls.append(pauseBtn, downloadBtn, orient, maskLabel, removeBtn);
   const watches = document.createElement("div");
   watches.className = "watches";
   const caption = document.createElement("p");
@@ -1085,7 +1109,86 @@ function ensureCard(cam) {
   };
   liveCards.set(cam.id, card);
   loadWatchHistory(card, cam.id);
+  loadOrientation(cam.id, orient);
+  loadFaceMask(cam.id, maskBox, maskInfo);
   return card;
+}
+
+function describeMask(data, info) {
+  const p = data.privacy || {};
+  const model = data.model_active === "accurate" ? "accurate model" : "fast model";
+  const ms = p.avg_ms ? ", ~" + (p.avg_ms >= 1000 ? (p.avg_ms / 1000).toFixed(1) + " s" : p.avg_ms + " ms") + " per searched frame" : "";
+  info.textContent = data.face_mask === "on" ? "(" + model + ms + ")" : "(off: frames leave unmasked)";
+}
+
+async function loadFaceMask(camera, box, info) {
+  try {
+    const res = await fetch("/api/cameras/" + encodeURIComponent(camera) + "/privacy");
+    if (!res.ok) return; /* older firmware: leave the control disabled */
+    const data = await res.json();
+    box.checked = data.face_mask === "on";
+    box.disabled = false;
+    describeMask(data, info);
+  } catch (e) {
+    /* camera offline; the control stays disabled */
+  }
+}
+
+async function setFaceMask(camera, box, info) {
+  const wanted = box.checked ? "on" : "off";
+  if (wanted === "off" && !confirm("Turn off face masking? Frames will leave the camera with faces visible, including frames sent to model providers.")) {
+    box.checked = true;
+    return;
+  }
+  box.disabled = true;
+  try {
+    const res = await fetch("/api/cameras/" + encodeURIComponent(camera) + "/privacy", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({face_mask: wanted}),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    box.checked = data.face_mask === "on";
+    describeMask(data, info);
+  } catch (e) {
+    box.checked = !box.checked;
+  } finally {
+    box.disabled = false;
+  }
+}
+
+async function loadOrientation(camera, select) {
+  try {
+    const res = await fetch("/api/cameras/" + encodeURIComponent(camera) + "/orientation");
+    if (!res.ok) return; /* older firmware: leave the control disabled */
+    const data = await res.json();
+    select.value = data.orientation;
+    select.dataset.current = data.orientation;
+    select.disabled = false;
+  } catch (e) {
+    /* camera offline; the control stays disabled */
+  }
+}
+
+async function setOrientation(camera, select) {
+  const wanted = select.value;
+  select.disabled = true;
+  try {
+    const res = await fetch("/api/cameras/" + encodeURIComponent(camera) + "/orientation", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({orientation: wanted}),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    select.dataset.current = data.orientation;
+    select.value = data.orientation;
+  } catch (e) {
+    select.value = select.dataset.current || "normal";
+  } finally {
+    select.disabled = false;
+  }
 }
 
 function parseStamp(text) {
@@ -2013,6 +2116,12 @@ def make_handler(
             if path.startswith(prefix) and path.endswith("/perf"):
                 self._perf_get(path[len(prefix) : -len("/perf")])
                 return
+            if path.startswith(prefix) and path.endswith("/orientation"):
+                self._orientation_get(path[len(prefix) : -len("/orientation")])
+                return
+            if path.startswith(prefix) and path.endswith("/privacy"):
+                self._privacy_get(path[len(prefix) : -len("/privacy")])
+                return
             if path.startswith(prefix) and path.endswith("/jev"):
                 self._jev_get(path[len(prefix) : -len("/jev")])
                 return
@@ -2054,6 +2163,14 @@ def make_handler(
             if path.startswith(prefix) and path.endswith("/perf"):
                 state.touch()
                 self._perf_post(path[len(prefix) : -len("/perf")])
+                return
+            if path.startswith(prefix) and path.endswith("/orientation"):
+                state.touch()
+                self._orientation_post(path[len(prefix) : -len("/orientation")])
+                return
+            if path.startswith(prefix) and path.endswith("/privacy"):
+                state.touch()
+                self._privacy_post(path[len(prefix) : -len("/privacy")])
                 return
             if path.startswith(prefix) and path.endswith("/jev"):
                 state.touch()
@@ -2193,6 +2310,77 @@ def make_handler(
                 self._json(400, {"error": "enabled must be a boolean"})
                 return
             status, raw, ctype = post_authed(camera["ip"], "/api/v1/perf", {"enabled": enabled})
+            self._send(status, raw, ctype if status == 200 else "text/plain")
+
+        def _orientation_get(self, camera_id: str) -> None:
+            camera = registry.get(camera_id)
+            if camera is None:
+                self._json(404, {"error": "unknown camera"})
+                return
+            status, body, ctype = fetch_authed(camera["ip"], "/api/v1/orientation", 1024)
+            self._send(status, body, ctype if status == 200 else "text/plain")
+
+        def _orientation_post(self, camera_id: str) -> None:
+            camera = registry.get(camera_id)
+            if camera is None:
+                self._json(404, {"error": "unknown camera"})
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 256:
+                self._json(400, {"error": "body must be 1 to 256 bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length))
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid json"})
+                return
+            value = body.get("orientation") if isinstance(body, dict) else None
+            if value not in ORIENTATIONS:
+                self._json(400, {"error": "orientation must be one of " + ", ".join(ORIENTATIONS)})
+                return
+            status, raw, ctype = post_authed(camera["ip"], "/api/v1/orientation", {"orientation": value})
+            self._send(status, raw, ctype if status == 200 else "text/plain")
+
+        def _privacy_get(self, camera_id: str) -> None:
+            camera = registry.get(camera_id)
+            if camera is None:
+                self._json(404, {"error": "unknown camera"})
+                return
+            status, body, ctype = fetch_authed(camera["ip"], "/api/v1/privacy", 4096)
+            self._send(status, body, ctype if status == 200 else "text/plain")
+
+        def _privacy_post(self, camera_id: str) -> None:
+            camera = registry.get(camera_id)
+            if camera is None:
+                self._json(404, {"error": "unknown camera"})
+                return
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 256:
+                self._json(400, {"error": "body must be 1 to 256 bytes"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length))
+            except json.JSONDecodeError:
+                self._json(400, {"error": "invalid json"})
+                return
+            if not isinstance(body, dict):
+                self._json(400, {"error": "body must be an object"})
+                return
+            payload = {}
+            if "face_mask" in body:
+                if body["face_mask"] not in ("on", "off"):
+                    self._json(400, {"error": "face_mask must be on or off"})
+                    return
+                payload["face_mask"] = body["face_mask"]
+            if "face_model" in body:
+                if body["face_model"] not in FACE_MODELS:
+                    self._json(400, {"error": "face_model must be one of " + ", ".join(FACE_MODELS)})
+                    return
+                payload["face_model"] = body["face_model"]
+            if not payload:
+                self._json(400, {"error": "send face_mask and/or face_model"})
+                return
+            status, raw, ctype = post_authed(camera["ip"], "/api/v1/privacy", payload)
             self._send(status, raw, ctype if status == 200 else "text/plain")
 
         def _jev_get(self, camera_id: str) -> None:
