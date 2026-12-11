@@ -32,6 +32,9 @@ SemaphoreHandle_t cambot_recorder_lock(void);
 
 /* Copy the newest recorded JPEG for preview. False until the first frame. */
 bool cambot_recorder_peek_jpeg(uint8_t *dst, size_t cap, size_t *out_len);
+/* The same, with the frame's sequence number, which goes up by one for each
+ * frame the recorder captures. Keys the shared live frame (P-5). */
+bool cambot_recorder_peek_jpeg_seq(uint8_t *dst, size_t cap, size_t *out_len, uint32_t *seq);
 
 /* High-performance capture mode. Boots disabled when the SD flag is absent. */
 bool cambot_perf_enabled(void);

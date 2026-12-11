@@ -384,7 +384,7 @@ result means send nothing.
 
 | Egress point | Where | Hook |
 |---|---|---|
-| `GET /api/v1/frame.jpg` (cached and live) | `main/bringup.c` | `cambot_privacy_httpd_send_jpeg()`. The live path now copies the frame and releases `camera_lock` before masking; it used to send while holding the lock. |
+| `GET /api/v1/frame.jpg` (cached and live) | `main/bringup.c` | Recorder frame: `cambot_privacy_httpd_send_live()`, one masked copy per recorder frame shared by every viewer (P-5, section 14.7). Sensor fallback when the recorder is off: `cambot_privacy_httpd_send_jpeg()`, which copies the frame and releases `camera_lock` before masking. |
 | `GET /api/v1/frame/{t}.jpg` | `recorder_http.c` | `cambot_privacy_httpd_send_jpeg()` |
 | `GET /api/v1/clip.mjpg` | `recorder_http.c` | `cambot_privacy_httpd_send_chunk()` per frame. A frame that cannot be checked is skipped. |
 | MCP `get_live_frame`, `inspect_window` | `recorder_http.c` | `cambot_privacy_filter()` before base64. The live fallback copies out of the frame buffer first. |
@@ -523,6 +523,61 @@ recording, Wi-Fi and the registrar live view running.
   /api/v1/privacy`); frames then pass unchanged with `X-Cambot-Privacy: off`.
   The model stays loaded so turning it back on is immediate.
 
+- **Shared masked live frame (P-5).** `frame.jpg` no longer masks once per
+  request. `privacy/live_frame.c` (ESP-IDF-free, host test
+  `test/host/c/test_live_frame.c`) keeps one masked copy keyed by the
+  recorder's frame sequence. A request for the cached frame is a *hit*; a
+  request that arrives while a search runs *joins* it and gets the same bytes
+  and `X-Cambot-Privacy`; otherwise it *fills* (starts the one search). The
+  HTTP server runs every handler on one task, so a search would block every
+  other request and each queued request would search a newer frame.
+  `privacy_live.c` therefore hands fills and joins to a "live" task with
+  `httpd_req_async_handler_begin()`; hits and `face_mask` off are answered on
+  the HTTP task. Fail closed: a failed or timed-out search clears the cache,
+  and its joiners get 503 `X-Cambot-Privacy: dropped`. A frame sent unchanged
+  because masking was off is never cached. Responses carry `X-Cambot-Live`
+  (`hit`, `join`, `fill`, `off`) and `X-Cambot-Frame` (sequence);
+  `GET /api/v1/privacy` reports `live` counters, and the log prints
+  `live=stats` every 50 requests.
+- **P-5 measured** on cambot-c7e8 (OV3660, accurate model, empty desk, SD
+  recording, a registrar polling about 3 frames a minute in the background).
+  Two-minute phases; "searches" are filter calls from live view, "detector"
+  the searches that ran the model rather than the unchanged-frame skip.
+
+  | Load | Requests/min | Searches/min | Detector/min | Recorded frames/min |
+  |---|---|---|---|---|
+  | Idle | 3 | 1.5 | 1.0 | 198–200 |
+  | 1 loop, back to back | 108 | 104 | 7.0 | 193–197 |
+  | 3 loops, back to back | 143 | 48 | 5.3 | 192–194 |
+  | 1 loop, 2 s between requests | 18 | 16.5 | 5.0 | 197–199 |
+  | 3 loops, 2 s between requests | 46 | 30 | 6.9 | 197 |
+
+  Back to back, three loops cost fewer searches than one: each search served
+  about three requests (94 joins a minute), at 1.26 s per request against
+  0.57 s for one loop. The recorder lost 1–3% of its frames under either
+  back-to-back load and none measurable at a 2 s poll; no request failed,
+  timed out or was dropped. At a 2 s poll the viewers' requests overlap less,
+  so three viewers cost 1.8 times the searches of one: the cache merges only
+  requests that arrive during a search or for the same recorder frame, and
+  the recorder makes a new frame every 0.3 s. If that matters, a short reuse
+  window (serve the cached frame while it is less than about 1 s older than
+  the newest) would cap the cost at one search per window for any number of
+  viewers. Not done: it trades the "new frame, new search" rule for a
+  slightly older picture. The recorder ran at about 3.3 frames a second, not
+  5, with or without viewers. Internal RAM free during the runs: 75–77 KB
+  (lowest 66.6 KB), largest block 31.7 KB.
+- **mDNS (S-9).** `main/mdns_service.c` with the `espressif/mdns` component
+  (1.15.1) answers at `cambot-XXXX.local` and advertises `_cambot._tcp` on
+  port 80 with TXT `id`, `fw` and `configured` (`1` when an API token is
+  set). `dns-sd -B _cambot._tcp` lists the camera and `dns-sd -L` shows the
+  three keys. The station also gets an IPv6 link-local address: without one
+  the camera cannot answer AAAA queries, and curl on macOS waited 5.3 s for
+  that answer before each new connection to the `.local` name (0.08–0.3 s
+  with it). Cost: image 2,806,577 to 2,852,937 bytes (45% of the 6 MB slot),
+  static internal RAM 175,731 to 178,243 bytes, plus the mDNS task's 4 KB
+  stack in internal RAM.
+
 Still to check: recall on OT-2 bench footage, the fail-closed paths
-(corrupt JPEG, short timeout), a long `clip.mjpg` under masking, and how often
-the unchanged-frame skip fires in an empty lab.
+(corrupt JPEG, short timeout), a long `clip.mjpg` under masking, how often
+the unchanged-frame skip fires in an empty lab, and live view with a face in
+the scene, where every search runs the detector (about 1.5 s).
