@@ -608,6 +608,21 @@ supported.</td>
 </tr>
 </tbody>
 </table>
+<p><strong>Until <code>cambot provision</code> ships</strong> (milestone
+M2), use the Improv client in this repository. It talks to the camera
+over the same USB cable:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> firmware/tools/improv_wifi.py <span class="at">--ssid</span> <span class="st">&quot;&lt;SSID from user&gt;&quot;</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co"># prompts for the password, or reads CAMBOT_WIFI_PASSWORD if it is set</span></span></code></pre></div>
+<p>It prints <code>Joined. The camera saved the network.</code> and a
+one-time link, <code>http://&lt;ip&gt;/setup#code=...</code>. Give the
+link to the user to open in a browser on the same network, where they
+choose the camera password (12 or more characters). Do not log the link
+anywhere else: it works once, for 30 minutes. If the network does not
+join within 30 seconds, the script prints
+<code>could not join that network</code>, nothing is saved, and the
+camera keeps its old network. <code>--info</code> shows the camera’s
+state and prints a fresh link. Without <code>--ssid</code> it lists the
+networks the camera can see and asks which one.</p>
 <p><em>Fallback without a computer:</em> hold <strong>BOOT</strong> for
 5 seconds after power-on. The camera opens a Wi-Fi network
 <code>Cambot-Setup-XXXX</code>. Join it from a phone and use the page at
@@ -615,8 +630,8 @@ supported.</td>
 <h2 id="s6.-verify-the-camera-sd-format-if-needed">S6. Verify the camera
 ⚠ (SD format if needed)</h2>
 <p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> status cambot-ab12 <span class="at">--json</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> snap cambot-ab12 <span class="at">-o</span> cambot-test.jpg</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> status cambot-ab12 <span class="at">--json</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> snap cambot-ab12 <span class="at">-o</span> cambot-test.jpg</span></code></pre></div>
 <p><strong>Expect</strong> in <code>status</code>:
 <code>&quot;wifi.rssi&quot;</code> better than −75,
 <code>&quot;time.synced&quot;: true</code>, <code>&quot;sd.state&quot;: &quot;ok&quot;</code>,
@@ -674,10 +689,10 @@ index and <code>ask</code> need one. Any OpenAI-compatible endpoint
 works, including a model server on your own network.</p>
 <p><strong>Run</strong> (the key is read from stdin, never from an
 argument):</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 model.base_url <span class="st">&quot;&lt;base URL&gt;&quot;</span> model.name <span class="st">&quot;&lt;vision model&gt;&quot;</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;%s&#39;</span> <span class="st">&quot;</span><span class="va">$CAMBOT_MODEL_KEY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">cambot</span> config set cambot-ab12 model.api_key <span class="at">-</span></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 budget.frames_per_day 2000</span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> ask cambot-ab12 <span class="st">&quot;What do you see right now?&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 model.base_url <span class="st">&quot;&lt;base URL&gt;&quot;</span> model.name <span class="st">&quot;&lt;vision model&gt;&quot;</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;%s&#39;</span> <span class="st">&quot;</span><span class="va">$CAMBOT_MODEL_KEY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">cambot</span> config set cambot-ab12 model.api_key <span class="at">-</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 budget.frames_per_day 2000</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> ask cambot-ab12 <span class="st">&quot;What do you see right now?&quot;</span></span></code></pre></div>
 <p><strong>Expect:</strong> a one-paragraph description of the scene,
 and <code>model=ok</code> in <code>cambot status</code>.</p>
 <table>
@@ -712,30 +727,30 @@ and <code>model=ok</code> in <code>cambot status</code>.</p>
 scene and what to watch for</h2>
 <p>The scene profile and watch list are what make search accurate. Write
 them with the user.</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> profile set cambot-ab12 <span class="at">--file</span> scene.yaml</span></code></pre></div>
-<div class="sourceCode" id="cb9"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co"># scene.yaml</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">profile</span><span class="kw">: </span><span class="ch">&gt;</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  Overhead view of an Opentrons OT-2 liquid handler. Tip racks are in slots</span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  1-3 on the left, a 96-well plate is in slot 5, and the trash is top right.</span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="fu">watch</span><span class="kw">:</span></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip pickup</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip eject</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> liquid dispense into plate</span></span>
-<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> person or hand in frame</span></span>
-<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> error light on</span></span>
-<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="fu">index</span><span class="kw">:</span></span>
-<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">active_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">3</span></span>
-<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">idle_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">60</span></span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> profile set cambot-ab12 <span class="at">--file</span> scene.yaml</span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># scene.yaml</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">profile</span><span class="kw">: </span><span class="ch">&gt;</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  Overhead view of an Opentrons OT-2 liquid handler. Tip racks are in slots</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>  1-3 on the left, a 96-well plate is in slot 5, and the trash is top right.</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="fu">watch</span><span class="kw">:</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip pickup</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip eject</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> liquid dispense into plate</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> person or hand in frame</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> error light on</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="fu">index</span><span class="kw">:</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">active_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">3</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">idle_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">60</span></span></code></pre></div>
 <p><strong>Expect:</strong> <code>profile=ok</code>. After a few minutes
 of activity, <code>cambot events cambot-ab12 --since -10m</code> lists
 events.</p>
 <p><strong>Robot marks (recommended):</strong> have the robot’s
 controller call the camera whenever it starts a step. This gives exact,
 searchable labels:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="at">-X</span> POST http://cambot-ab12.local/api/v1/marks <span class="dt">\</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Authorization: Bearer </span><span class="va">$CAMBOT_TOKEN</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Content-Type: application/json&quot;</span> <span class="dt">\</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-d</span> <span class="st">&#39;{&quot;label&quot;:&quot;step 12: pick tip&quot;}&#39;</span></span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="at">-X</span> POST http://cambot-ab12.local/api/v1/marks <span class="dt">\</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Authorization: Bearer </span><span class="va">$CAMBOT_TOKEN</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Content-Type: application/json&quot;</span> <span class="dt">\</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-d</span> <span class="st">&#39;{&quot;label&quot;:&quot;step 12: pick tip&quot;}&#39;</span></span></code></pre></div>
 <h2 id="s9.-mount-and-aim">S9. Mount and aim</h2>
 <ol type="1">
 <li>Choose a foot: the <strong>screw clamp</strong> for edges up to 35
@@ -763,17 +778,17 @@ the watched objects are visible and in focus.</p>
 <h2 id="s10.-add-the-camera-to-your-editor-mcp">S10. Add the camera to
 your editor (MCP)</h2>
 <p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> mcp-config cambot-ab12</span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> mcp-config cambot-ab12</span></code></pre></div>
 <p>It prints an entry for <code>.cursor/mcp.json</code> (project) or
 <code>~/.cursor/mcp.json</code> (global):</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mcpServers&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cambot-ab12&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;url&quot;</span><span class="fu">:</span> <span class="st">&quot;http://cambot-ab12.local/mcp&quot;</span><span class="fu">,</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;headers&quot;</span><span class="fu">:</span> <span class="fu">{</span> <span class="dt">&quot;Authorization&quot;</span><span class="fu">:</span> <span class="st">&quot;Bearer ${env:CAMBOT_TOKEN}&quot;</span> <span class="fu">}</span></span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mcpServers&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cambot-ab12&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;url&quot;</span><span class="fu">:</span> <span class="st">&quot;http://cambot-ab12.local/mcp&quot;</span><span class="fu">,</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;headers&quot;</span><span class="fu">:</span> <span class="fu">{</span> <span class="dt">&quot;Authorization&quot;</span><span class="fu">:</span> <span class="st">&quot;Bearer ${env:CAMBOT_TOKEN}&quot;</span> <span class="fu">}</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>The token is referenced through an environment variable, so it is
 never written into the file. Export <code>CAMBOT_TOKEN</code> from the
 keychain with <code>cambot token export cambot-ab12</code> in the shell
@@ -841,6 +856,10 @@ USB</td>
 <p>The TTL log at 115200 uses one <code>key=value</code> record per
 line, so it can be grepped:</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr>
 <th>Key</th>
@@ -864,7 +883,17 @@ line, so it can be grepped:</p>
 <tr>
 <td><code>wifi</code></td>
 <td><code>connecting</code>, <code>ip=...</code>,
-<code>disconnected reason=N</code></td>
+<code>disconnected reason=N</code>, <code>unset</code> (no network
+saved; waiting for setup)</td>
+</tr>
+<tr>
+<td><code>improv</code></td>
+<td><code>serial</code> (Improv setup is listening on the USB port)</td>
+</tr>
+<tr>
+<td><code>setup</code></td>
+<td><code>link_ready</code> (a new one-time setup link was made; the
+code is never logged)</td>
 </tr>
 <tr>
 <td><code>mdns</code></td>

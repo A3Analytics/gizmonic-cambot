@@ -20,6 +20,7 @@
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -27,10 +28,13 @@
 #include "nvs_flash.h"
 #include "cambot_config.h"
 #include "cambot_config_nvs.h"
+#include "cambot_improv_serial.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
 #include "cambot_recorder.h"
 #include "cambot_time.h"
+#include "esp_app_desc.h"
+#include "setup_page.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -85,17 +89,31 @@ static void make_id(void) {
     snprintf(camera_id, sizeof camera_id, "cambot-%02x%02x", mac[4], mac[5]);
 }
 
+/* Whether a network is configured. Without one the radio is started (so
+ * Improv can scan) but does not try to join anything. */
+static volatile bool wifi_have_ssid;
+/* Disconnects since the last join attempt began; Improv uses it to give up
+ * early on a wrong password instead of waiting out the timeout. */
+static volatile int wifi_failures;
+static char wifi_ip[16];
+
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (wifi_have_ssid) {
+            esp_wifi_connect();
+        }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *event = data;
         xEventGroupClearBits(wifi_events, WIFI_CONNECTED_BIT);
+        wifi_failures++;
         printf("wifi=disconnected reason=%d\n", event->reason);
-        esp_wifi_connect();
+        if (wifi_have_ssid) {
+            esp_wifi_connect();
+        }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = data;
-        printf("wifi=ip=" IPSTR "\n", IP2STR(&event->ip_info.ip));
+        snprintf(wifi_ip, sizeof wifi_ip, IPSTR, IP2STR(&event->ip_info.ip));
+        printf("wifi=ip=%s\n", wifi_ip);
         xEventGroupSetBits(wifi_events, WIFI_CONNECTED_BIT);
     }
 }
@@ -190,26 +208,13 @@ static void load_config(void) {
     cambot_config_log(&config);
 }
 
-static void start_wifi(void) {
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    if (!cambot_config_wifi_ready(&config)) {
-        /* Setup over Bluetooth or serial will provide Wi-Fi (S-1, S-2). */
-        printf("wifi=unset (no SSID saved)\n");
-        return;
-    }
-    esp_netif_create_default_wifi_sta();
-    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &on_wifi, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
-
+/* Validated lengths: SSID at most 32 bytes, password at most 64. Both
+ * fields may be full with no terminator. */
+static esp_err_t wifi_apply(const char *ssid, const char *password) {
     wifi_config_t wifi = {0};
-    /* Validated lengths: SSID at most 32 bytes, password at most 64. Both
-     * fields may be full with no terminator. */
-    memcpy(wifi.sta.ssid, config.wifi_ssid, strlen(config.wifi_ssid));
-    memcpy(wifi.sta.password, config.wifi_password, strlen(config.wifi_password));
-    wifi.sta.threshold.authmode = config.wifi_password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    memcpy(wifi.sta.ssid, ssid, strlen(ssid));
+    memcpy(wifi.sta.password, password, strlen(password));
+    wifi.sta.threshold.authmode = password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     /* Offices often run several access points under one name. The default
      * joins the first one heard, which can be a distant one with a weak
@@ -218,12 +223,154 @@ static void start_wifi(void) {
     wifi.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi.sta.pmf_cfg.capable = true;
     wifi.sta.pmf_cfg.required = false;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi);
+    memset(&wifi, 0, sizeof wifi);
+    return err;
+}
 
-    printf("wifi=connecting ssid=%s\n", config.wifi_ssid);
+static void start_wifi(void) {
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &on_wifi, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi));
+    wifi_have_ssid = cambot_config_wifi_ready(&config);
+    if (wifi_have_ssid) {
+        ESP_ERROR_CHECK(wifi_apply(config.wifi_ssid, config.wifi_password));
+        printf("wifi=connecting ssid=%s\n", config.wifi_ssid);
+    } else {
+        /* The radio still starts so Improv can scan and join (S-1, S-3). */
+        printf("wifi=unset (no SSID saved; waiting for setup)\n");
+    }
     ESP_ERROR_CHECK(esp_wifi_start());
 }
+
+/* ---- Improv: Wi-Fi setup over the USB serial port (S-3, S-4) ---- */
+
+#define IMPROV_JOIN_TIMEOUT_MS 30000
+#define IMPROV_MAX_FAILURES 4
+
+static improv_state_t improv_state(void) {
+    return (xEventGroupGetBits(wifi_events) & WIFI_CONNECTED_BIT) ? IMPROV_STATE_PROVISIONED : IMPROV_STATE_READY;
+}
+
+static void wifi_join(const char *ssid, const char *password) {
+    /* Stop the event handler from rejoining the old network first: the
+     * driver refuses new settings while it is in the middle of a join. */
+    wifi_have_ssid = false;
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(300)); /* let the old link's disconnect event pass */
+    xEventGroupClearBits(wifi_events, WIFI_CONNECTED_BIT);
+    wifi_failures = 0;
+    if (!ssid[0]) {
+        return;
+    }
+    esp_err_t err = ESP_FAIL;
+    for (int i = 0; i < 10 && err != ESP_OK; i++) {
+        err = wifi_apply(ssid, password);
+        if (err != ESP_OK) {
+            esp_wifi_disconnect();
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+    }
+    if (err != ESP_OK) {
+        printf("wifi=config_fail err=%s\n", esp_err_to_name(err));
+        wifi_failures = IMPROV_MAX_FAILURES; /* report a failed join */
+        return;
+    }
+    wifi_failures = 0;
+    wifi_have_ssid = true;
+    esp_wifi_connect();
+}
+
+/* Try the new network. The saved settings change only if it joins, so a
+ * typo never strands a camera that was already online. */
+static bool improv_connect(const char *ssid, const char *password, char *url, size_t cap) {
+    cambot_config_t trial = config;
+    if (cambot_config_set(&trial, "wifi_ssid", ssid) != CAMBOT_CONFIG_OK ||
+        cambot_config_set(&trial, "wifi_password", password) != CAMBOT_CONFIG_OK) {
+        printf("improv=rejected (SSID or password not valid)\n");
+        memset(&trial, 0, sizeof trial);
+        return false;
+    }
+    printf("improv=trying ssid=%s\n", ssid);
+    wifi_join(ssid, password);
+    int64_t end = esp_timer_get_time() + (int64_t)IMPROV_JOIN_TIMEOUT_MS * 1000;
+    bool joined = false;
+    while (esp_timer_get_time() < end && wifi_failures < IMPROV_MAX_FAILURES) {
+        if (xEventGroupWaitBits(wifi_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, pdMS_TO_TICKS(200)) &
+            WIFI_CONNECTED_BIT) {
+            joined = true;
+            break;
+        }
+    }
+    if (!joined) {
+        printf("improv=join_failed ssid=%s\n", ssid);
+        memset(&trial, 0, sizeof trial);
+        wifi_join(config.wifi_ssid, config.wifi_password); /* back to what worked, if anything */
+        return false;
+    }
+    memcpy(config.wifi_ssid, trial.wifi_ssid, sizeof config.wifi_ssid);
+    memcpy(config.wifi_password, trial.wifi_password, sizeof config.wifi_password);
+    memset(&trial, 0, sizeof trial);
+    esp_err_t err = cambot_config_save(&config);
+    printf("improv=joined ssid=%s saved=%s\n", ssid, err == ESP_OK ? "yes" : esp_err_to_name(err));
+    return cambot_setup_new_url(wifi_ip, url, cap);
+}
+
+static bool improv_url(char *url, size_t cap) {
+    return wifi_ip[0] && cambot_setup_new_url(wifi_ip, url, cap);
+}
+
+static void improv_info(const char *out[4]) {
+    out[0] = "Cambot";
+    out[1] = esp_app_get_description()->version;
+    out[2] = "ESP32-S3";
+    out[3] = camera_id;
+}
+
+static void improv_scan(void (*emit)(const char *ssid, int rssi, bool secured)) {
+    wifi_scan_config_t scan = {.show_hidden = false};
+    esp_err_t err = esp_wifi_scan_start(&scan, true);
+    if (err != ESP_OK) {
+        /* A join in progress blocks scanning; give it a moment once. */
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        err = esp_wifi_scan_start(&scan, true);
+    }
+    if (err != ESP_OK) {
+        printf("improv=scan_fail err=%s\n", esp_err_to_name(err));
+        return;
+    }
+    uint16_t n = 20;
+    wifi_ap_record_t *aps = calloc(n, sizeof *aps);
+    if (!aps) {
+        esp_wifi_clear_ap_list();
+        return;
+    }
+    esp_wifi_scan_get_ap_records(&n, aps); /* strongest first */
+    for (uint16_t i = 0; i < n; i++) {
+        const char *ssid = (const char *)aps[i].ssid;
+        bool seen = ssid[0] == '\0';
+        for (uint16_t j = 0; j < i && !seen; j++) {
+            seen = strcmp(ssid, (const char *)aps[j].ssid) == 0; /* one row per name */
+        }
+        if (!seen) {
+            emit(ssid, aps[i].rssi, aps[i].authmode != WIFI_AUTH_OPEN);
+        }
+    }
+    free(aps);
+}
+
+static const cambot_improv_ops_t improv_ops = {
+    .state = improv_state,
+    .connect = improv_connect,
+    .url = improv_url,
+    .info = improv_info,
+    .scan = improv_scan,
+};
 
 static void register_once(void) {
     char body[128];
@@ -286,8 +433,9 @@ static bool authorized(httpd_req_t *req) {
 }
 
 static esp_err_t ping_get(httpd_req_t *req) {
-    char body[96];
-    snprintf(body, sizeof body, "{\"ok\":true,\"id\":\"%s\",\"fw\":\"setup\"}", camera_id);
+    char body[128];
+    snprintf(body, sizeof body, "{\"ok\":true,\"id\":\"%s\",\"fw\":\"%s\"}", camera_id,
+             esp_app_get_description()->version);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, body);
 }
@@ -515,7 +663,7 @@ static void start_http(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
     cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 32;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
     httpd_handle_t server = NULL;
@@ -523,6 +671,7 @@ static void start_http(void) {
     httpd_uri_t ping = {.uri = "/api/v1/ping", .method = HTTP_GET, .handler = ping_get};
     httpd_uri_t frame = {.uri = "/api/v1/frame.jpg", .method = HTTP_GET, .handler = frame_get};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ping));
+    cambot_setup_register(server);
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &frame));
     httpd_uri_t orient_get = {.uri = "/api/v1/orientation", .method = HTTP_GET, .handler = orientation_get};
     httpd_uri_t orient_post = {.uri = "/api/v1/orientation", .method = HTTP_POST, .handler = orientation_post};
@@ -597,8 +746,10 @@ void app_main(void) {
     cambot_privacy_wait_ready(10000);
 
     wifi_events = xEventGroupCreate();
+    cambot_setup_init(&config, camera_id);
     start_wifi();
     start_http();
+    cambot_improv_serial_start(&improv_ops);
     cambot_indexer_set_keys(config.openai_key, config.jev_key);
     if (camera_ok) {
         cambot_recorder_start(camera_lock);

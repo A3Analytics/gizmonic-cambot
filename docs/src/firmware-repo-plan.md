@@ -40,8 +40,11 @@ gizmonic-cambot/
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, optional secrets.h seed
+│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, optional secrets.h seed
+│   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py
 │   └── components/
+│       ├── config/        settings in NVS, field table and validation
+│       ├── improv/        Improv serial codec and UART task
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
@@ -179,11 +182,14 @@ agent loop and `POST /api/v1/ask` are still planned; today **ask** runs in
 ## 8. HTTP API (v1, as implemented)
 
 Auth: `Authorization: Bearer <CAMBOT_CAMERA_PASSWORD>` on protected routes.
-`GET /api/v1/ping` and registration remain the discovery/setup surface.
+`GET /api/v1/ping`, `GET /setup` and `POST /api/v1/setup` need no token;
+the setup routes take a one-time setup code instead.
 
 | Method and path | Returns |
 |---|---|
-| `GET /api/v1/ping` | Liveness / id |
+| `GET /api/v1/ping` | Liveness, id and firmware version (`{"ok":true,"id":"cambot-ab12","fw":"..."}`) |
+| `GET /setup` | Setup page: reads the code from `#code=...`, asks for the camera password twice |
+| `POST /api/v1/setup` | `{code, password}` sets the camera password (12 or more characters). 200 `{"ok":true,"id":...}`, 403 `{"error":"code"}`, 400 `{"error":"password"}` or `{"error":"body"}` |
 | `GET /api/v1/frame.jpg` | Live JPEG |
 | `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags, `privacy` counters |
 | `GET /api/v1/recordings?from&to` | Segment list |
@@ -201,7 +207,7 @@ Auth: `Authorization: Bearer <CAMBOT_CAMERA_PASSWORD>` on protected routes.
 **Not implemented yet** (still in the October wishlist): live MJPEG stream
 URL, `clip.avi`, `POST /api/v1/ask`, `POST /api/v1/marks`, `GET /api/v1/events`
 poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
-`_cambot._tcp`, SoftAP / Improv provisioning.
+`_cambot._tcp`, SoftAP and Bluetooth Improv provisioning.
 
 ## 9. Provisioning and configuration (today)
 
@@ -209,8 +215,24 @@ poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
   registrar URL, time zone and model keys in NVS namespace `cambot`, one
   string per field, with a schema version. The field table and validation are
   plain C with host tests (`test/host/c/test_config.c`). Boot logs which
-  fields are set, never their values. With no SSID the camera skips Wi-Fi;
-  with no API token it refuses every API request.
+  fields are set, never their values. With no SSID the camera starts Wi-Fi
+  without joining (`wifi=unset`) and waits for setup; with no API token it
+  refuses every API request except ping and setup.
+- **Improv serial.** `components/improv` speaks Improv Wi-Fi serial v1 on
+  UART0 alongside the log, at 115200 (`improv=serial` at boot). It answers
+  device info (Cambot, firmware version, ESP32-S3, camera id), current state,
+  a network scan (strongest first, hidden networks skipped) and Wi-Fi
+  settings. A new network is tried for up to 30 seconds and saved to NVS only
+  if it joins; otherwise the camera reports `unable to connect` and rejoins
+  the network it had. On success, and on every current-state request once on
+  Wi-Fi, it returns `http://<ip>/setup#code=<code>`. The codec is plain C with
+  host tests (`test/host/c/test_improv.c`). `firmware/tools/improv_wifi.py`
+  is a command-line client: it lists networks, reads the Wi-Fi password at a
+  hidden prompt or from `CAMBOT_WIFI_PASSWORD`, and prints the setup link.
+- **Setup code.** 12 characters from a 32-symbol alphabet (no 0, O, 1 or I),
+  valid for 30 minutes, used once, and cancelled after 5 wrong tries. Each new
+  link replaces the last. It is sent only over USB, never on the network, and
+  the setup page clears it from the address bar and history.
 - **Optional `secrets.h` seed.** Copy `firmware/main/secrets.h.example` to
   `secrets.h` and fill it (SSID, Wi-Fi password, camera password, registrar
   URL, `CAMBOT_TZ`, optional model keys). On boot the camera copies it into
@@ -224,8 +246,8 @@ poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
 - **Host secrets.** `CAMBOT_CAMERA_PASSWORD`, `CAMBOT_WIFI_PASSWORD`,
   `CAMBOT_MODEL_KEY` via environment or `fixr/run/secrets.env`.
 
-Planned replacements: Improv serial, SoftAP portal, NVS-backed config, token
-rotation via a `cambot` CLI, browser flasher.
+Planned: Bluetooth Improv in setup mode, SoftAP portal, mDNS, factory reset,
+token rotation via a `cambot` CLI, browser flasher.
 
 ## 10. Registrar (LAN host)
 
@@ -245,7 +267,8 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 
 - **Host tests:** `pytest` over `host/cambot_*` and registrar UX
   (`test/test_registrar_ux.py`, model adapters, store/index/mcp).
-- **C helpers:** motion, idx and LLM body builders under `test/host/c/`.
+- **C helpers:** motion, idx, LLM body builders, config and the Improv codec
+  under `test/host/c/`.
 - **HIL:** manual scripts against a flashed board and a running registrar.
 - **CI / eval / web flasher:** not wired yet.
 
@@ -255,7 +278,7 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 |---|---|---|
 | M0 | IDF project, FORIOT pins, camera, SD | **Done** |
 | M1 | Recorder, eviction, REST frame/status/recordings/clips | **Done** |
-| M2 | Improv, SoftAP, `cambot` CLI, web flasher | **Not started** |
+| M2 | Improv, SoftAP, `cambot` CLI, web flasher | Improv serial, setup code and setup page done and checked on hardware; Bluetooth, SoftAP, mDNS, CLI and web flasher planned |
 | M3 | Motion, on-device GPT + JEV, nouls, registrar live UI | **Done** |
 | M4a | MCP on camera; registrar ask + SQLite history | **Done** |
 | M4b | On-board `/ask`, marks, richer index/events HTTP | Planned |

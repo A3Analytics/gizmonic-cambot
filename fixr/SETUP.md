@@ -185,6 +185,23 @@ it up by camera name.
 | `203` | Association refused | MAC filtering or a full access point; the user checks the router |
 | `provision=timeout` with no reason | Weak signal or captive portal | Move closer for setup. Guest networks with sign-in pages are not supported. |
 
+**Until `cambot provision` ships** (milestone M2), use the Improv client in
+this repository. It talks to the camera over the same USB cable:
+
+```bash
+python firmware/tools/improv_wifi.py --ssid "<SSID from user>"
+# prompts for the password, or reads CAMBOT_WIFI_PASSWORD if it is set
+```
+
+It prints `Joined. The camera saved the network.` and a one-time link,
+`http://<ip>/setup#code=...`. Give the link to the user to open in a browser
+on the same network, where they choose the camera password (12 or more
+characters). Do not log the link anywhere else: it works once, for 30
+minutes. If the network does not join within 30 seconds, the script prints
+`could not join that network`, nothing is saved, and the camera keeps its old
+network. `--info` shows the camera's state and prints a fresh link. Without
+`--ssid` it lists the networks the camera can see and asks which one.
+
 *Fallback without a computer:* hold **BOOT** for 5 seconds after power-on.
 The camera opens a Wi-Fi network `Cambot-Setup-XXXX`. Join it from a phone and
 use the page at `http://192.168.4.1`.
@@ -346,7 +363,9 @@ grepped:
 | `boot` | `HELLO cambot`, firmware version, board |
 | `camera` | `ok pid=0x3660`, `fail err=...` |
 | `sd` | `ok size_gb=29.7`, `none`, `unformatted` |
-| `wifi` | `connecting`, `ip=...`, `disconnected reason=N` |
+| `wifi` | `connecting`, `ip=...`, `disconnected reason=N`, `unset` (no network saved; waiting for setup) |
+| `improv` | `serial` (Improv setup is listening on the USB port) |
+| `setup` | `link_ready` (a new one-time setup link was made; the code is never logged) |
 | `mdns` | `cambot-XXXX.local` |
 | `time` | `synced`, `unsynced` |
 | `rec` | `segment=... frames=300 dropped=0` |

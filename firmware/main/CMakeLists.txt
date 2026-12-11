@@ -3,7 +3,7 @@
 # setup. Do not commit secrets.h.
 
 idf_component_register(
-    SRCS "bringup.c"
+    SRCS "bringup.c" "setup_page.c"
     INCLUDE_DIRS "."
-    REQUIRES esp_wifi esp_event esp_netif nvs_flash esp_http_server esp_http_client spi_flash timebase recorder llm privacy app_update config json
+    REQUIRES esp_wifi esp_event esp_netif nvs_flash esp_http_server esp_http_client spi_flash timebase recorder llm privacy app_update config json improv esp_timer
 )
