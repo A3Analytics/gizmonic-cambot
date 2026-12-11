@@ -7,6 +7,14 @@ buffer to its microSD card, indexes what happened with a vision model on the
 device, and answers questions from a LAN registrar — for example "show me
 between 12:00 and 12:30 where the machine picks up a pipette tip."
 
+Today the live view and the ask box run in the registrar, a development tool
+on a nearby computer. For the first public release the registrar is replaced by
+`cambot`, a companion app installed with pip: it finds cameras on the network
+(or takes an IP address) and holds live view, setup, settings and chat. The
+camera keeps recording, indexing and masking faces without it. The companion is
+in progress under [`companion/`](companion/); see
+[`docs/src/mvp-requirements.md`](docs/src/mvp-requirements.md) (draft).
+
 Watch the build and walkthrough: [Cambot on YouTube](https://www.youtube.com/watch?v=MEkpdgEEsck).
 
 ## How to use this repository
@@ -75,7 +83,7 @@ Reference magnet: [Radial Magnet 22 mm rubber-coated assembly (SKU 9763)](https:
 | Path | Role |
 |---|---|
 | [`fixr/SETUP.md`](fixr/SETUP.md) | Install a camera (person or coding agent) |
-| [`fixr/`](fixr/README.md) | Host profiles, secrets env names, LAN registrar |
+| [`fixr/`](fixr/README.md) | Host profiles, secrets env names, LAN registrar (being replaced by the companion) |
 | [`firmware/`](firmware/) | ESP-IDF bring-up image |
 | [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/README.md) | PETG case, arms, magnet foot |
 | [`docs/`](docs/) | White paper, mechanical spec, software plan |

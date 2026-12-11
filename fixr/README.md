@@ -34,6 +34,13 @@ guess a time zone, a scene description, or a model endpoint.
 
 ## Registrar
 
+The registrar is a development tool and is not part of the first public
+release. It is being replaced by `cambot`, a companion app installed with pip
+(`companion/` in this repo), which finds cameras by mDNS or IP address instead
+of having them register (see `docs/src/mvp-requirements.md`, still a draft).
+Until the companion covers live view, nouls and asking questions, use the
+registrar.
+
 `registrar/serve.py` is a small web app on this computer. When a camera boots
 and can reach the LAN, it POSTs its identity to `/api/register`. The page
 lists the camera and reloads `GET /api/v1/frame.jpg` from the camera every two
