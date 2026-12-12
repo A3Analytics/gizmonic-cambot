@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# Package name is decision Q-7 in docs/src/mvp-requirements.md.
+name = "cambot"
+version = "0.1.0"
+description = "Companion app for Gizmonic Cambot cameras: find, set up, watch and ask"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# mDNS discovery. Without it the app still works with Add by IP address.
+discovery = ["zeroconf>=0.132"]
+
+[project.scripts]
+cambot = "cambot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cambot = ["static/*"]

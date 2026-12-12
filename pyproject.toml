@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["pillow"]
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "companion/src"]
 testpaths = ["test"]
 markers = [
     "live: calls OpenAI, Anthropic, or JEV when the matching key is set",

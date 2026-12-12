@@ -201,7 +201,7 @@ break-before: page;
 <p class="subtitle">A camera a grad student can set up alone, for SLAS
 2027 and the lab pilots</p>
 <p class="author">Gizmonic Cambot project · CC BY 4.0</p>
-<p class="date">Draft 1 · December 2026</p>
+<p class="date">Draft 2 · December 2026</p>
 </header>
 <nav id="TOC" role="doc-toc">
 <ul>
@@ -229,11 +229,21 @@ options</a></li>
 <div class="note">
 <p><strong>Status.</strong> Draft for review. This document sets the
 scope for the first public release. It changes the architecture in
-<code>firmware-repo-plan.md</code>: the camera becomes self-sufficient,
-and the LAN registrar becomes optional. That plan,
+<code>firmware-repo-plan.md</code>: the camera records, indexes and
+masks on its own, and people use it through <code>cambot</code>, a
+companion app installed with pip that replaces the LAN registrar. The
+camera no longer registers itself; the app finds it. That plan,
 <code>fixr/SETUP.md</code> and <code>AGENTS.md</code> are revised once
 the decisions in section 10 are made. Items marked <strong>TBV</strong>
 are not verified on hardware yet.</p>
+</div>
+<div class="note">
+<p><strong>Changed in draft 2.</strong> Draft 1 put the admin page, live
+view and chat on the camera. Live view is an absolute requirement for
+SLAS, and building all of that into the firmware put it at the end of a
+long chain. Draft 2 moves the UI into the companion app, so it is built
+in parallel with the setup work and needs no flash or RAM on the camera.
+Serving the same UI from the camera stays a stretch goal (A-14).</p>
 </div>
 <h2 id="goal">1. Goal</h2>
 <p>Put working cameras in front of real lab users and learn whether they
@@ -250,21 +260,24 @@ repo.</li>
 laptop, no embedded experience and no help from us gets from “box on the
 bench” to “the camera answered my first question” in <strong>under 15
 minutes</strong> for a pre-flashed unit, and in <strong>under 1 hour
-plus print time</strong> for a self-built one.</p>
+plus print time</strong> for a self-built one. Both times include
+installing the companion app.</p>
+<p>We assume pilot users can install a Python package from a terminal.
+The install must still be one command that works on a clean laptop
+(A-1).</p>
 <p><strong>Not goals for the MVP:</strong> a hosted service, multi-user
 accounts, remote access from outside the LAN, enterprise Wi-Fi such as
 eduroam (labs use a device or IoT network; see 4.1), audio, cloud video
 storage, face recognition, the setup chat, the cost estimate, firmware
-updates over Wi-Fi (all planned right after the MVP), and the
-<code>cambot</code> CLI described in <code>fixr/SETUP.md</code>.</p>
+updates over Wi-Fi (all planned right after the MVP), and an admin page
+served by the camera (stretch goal A-14).</p>
 <h2 id="recommended-architecture">2. Recommended architecture</h2>
-<p><strong>The camera is the product. No server is
-required.</strong></p>
-<p>The camera already records, indexes with a vision model, and serves
-REST and MCP. What a separate computer does today is three things: hold
-the admin UI, keep index history and run the ask loop. All three can
-move to the camera and the browser without making the ESP32 do more work
-than it does now.</p>
+<p><strong>The camera works alone. People use it through
+<code>cambot</code>, a companion app on their laptop.</strong></p>
+<p>The camera records, indexes with a vision model, masks faces on
+everything it sends out, and serves REST and MCP. It needs no computer
+to keep doing that. The companion is how a person sees and changes it:
+live view, setup, nouls, history and chat.</p>
 <table>
 <colgroup>
 <col style="width: 33%" />
@@ -282,31 +295,36 @@ than it does now.</p>
 <tr>
 <td>Firmware</td>
 <td>Camera</td>
-<td>Record, index, face-mask outbound frames, serve the API, the MCP
-endpoint and the admin page</td>
-</tr>
-<tr>
-<td>Admin page</td>
-<td>Camera serves it, the <strong>browser runs it</strong></td>
-<td>Setup wizard, live view, timeline, nouls, settings, and the chat
-agent</td>
-</tr>
-<tr>
-<td>Chat agent loop</td>
-<td><strong>Browser</strong></td>
-<td>Holds the conversation, calls the camera’s own MCP tools, calls the
-model through the camera</td>
-</tr>
-<tr>
-<td>Setup page</td>
-<td>GitHub Pages (HTTPS)</td>
-<td>Browser flasher and Bluetooth Wi-Fi setup. Static; holds no
-data</td>
+<td>Record, index, face-mask outbound frames, serve the REST API and the
+MCP endpoint, advertise itself over mDNS</td>
 </tr>
 <tr>
 <td><code>cambot</code> companion</td>
-<td>User’s computer, optional</td>
-<td>Multi-camera view, longer history, MCP bridge. Post-MVP</td>
+<td>User’s laptop (Python, <code>pipx install</code> or
+<code>uvx</code>)</td>
+<td>Find cameras, first-run setup, live view, Scene page and nouls,
+settings, health, index history, chat</td>
+</tr>
+<tr>
+<td>Companion UI</td>
+<td>Static HTML and JS, served by the companion on
+<code>localhost</code> and run in the browser</td>
+<td>Every screen. It calls only the camera API, through the companion,
+so the camera can serve the same files later (A-14)</td>
+</tr>
+<tr>
+<td>Chat agent loop</td>
+<td>Companion</td>
+<td>Holds the conversation, calls the camera’s MCP tools, calls the
+model provider directly</td>
+</tr>
+<tr>
+<td>Setup page</td>
+<td>Project website over HTTPS (a3analytics.ai in production, GitHub
+Pages while testing), <strong>and</strong> the companion on
+<code>localhost</code></td>
+<td>Browser flasher and Bluetooth Wi-Fi setup. One static page, deployed
+to both (S-11). Holds no data</td>
 </tr>
 <tr>
 <td>Cambot Cloud</td>
@@ -318,36 +336,41 @@ path</td>
 </table>
 <p>Why this split:</p>
 <ul>
-<li><strong>Nothing to install.</strong> The only software a user
-touches is a web page.</li>
-<li><strong>The ESP32 serves static files and JSON.</strong> The agent
-loop, the chat state and the rendering run in the browser tab. The
-earlier lesson (the camera became unreachable while it ran long asks)
-stays respected, because the camera only answers bounded tool
-calls.</li>
+<li><strong>Live view does not wait for the firmware.</strong> The UI is
+built against the LAN simulator (T-4) while the firmware track does
+setup, the API and masking.</li>
+<li><strong>No flash, RAM or CPU on the camera for the UI or
+chat.</strong> The camera’s job stays bounded: serve masked frames and
+answer short API and MCP calls. The earlier lesson (the camera became
+unreachable while it ran long asks) stays respected. The model proxy on
+the camera (draft 1, A-4) is not needed.</li>
 <li><strong>One tool surface.</strong> The built-in chat uses the same
 <code>/mcp</code> tools that Claude Desktop, Claude Code or Cursor use.
 Improving a tool improves both.</li>
-<li><strong>Keys stay on the camera.</strong> The browser sends model
-requests to a camera endpoint that adds the key and forwards them (see
-A-4). The browser never sees a key.</li>
+<li><strong>Several cameras in one window</strong>, and history longer
+than the SD card, which draft 1 left to a later companion.</li>
+<li><strong>The camera API becomes the contract</strong> (T-3).
+Everything the UI does is a camera endpoint, so moving the UI onto the
+camera later changes where the files are served from, not what they
+do.</li>
 </ul>
-<p>The cost is that each camera is its own island: one tab per camera
-and history only as deep as its SD card. That is acceptable for 1 to 3
-cameras per lab, and the optional companion addresses it later.</p>
-<pre class="text"><code> Setup page (GitHub Pages)        Cambot (ESP32-S3) on the lab LAN
+<p>The cost: the user installs a Python package, and live view and chat
+need the laptop to be on. Recording, indexing and masking never do.</p>
+<pre class="text"><code> Setup page (web or companion)    Cambot (ESP32-S3) on the lab LAN
  ┌─────────────────────────┐      ┌──────────────────────────────────┐
  │ Browser flasher (USB)   │─USB─►│ recorder → SD card (raw video)   │
  │ Wi-Fi setup (BLE / USB) │─BLE─►│ indexer  → model APIs ───────────┼─┐
  └─────────────────────────┘      │ privacy: face mask on all egress │ │
-                                  │ admin page, REST, /mcp           │ │
- Browser tab on the LAN           │ model proxy (adds the key) ──────┼─┤
- ┌─────────────────────────┐ HTTP │                                  │ │
- │ Admin page + chat loop  │◄────►│                                  │ │
- └─────────────────────────┘      └──────────────────────────────────┘ │
- Claude Desktop / Code / Cursor ─► /mcp      OpenAI · Anthropic · JEV ◄┘</code></pre>
+                                  │ REST, /mcp, mDNS _cambot._tcp    │ │
+ Laptop on the LAN                └──────────────────────────────────┘ │
+ ┌─────────────────────────┐ HTTP            ▲                         │
+ │ cambot companion        │─────────────────┘                         │
+ │  UI on localhost        │                                           │
+ │  chat loop, history ────┼──────────────────► OpenAI · Anthropic · JEV◄┘
+ └─────────────────────────┘
+ Claude Desktop / Code / Cursor ─► camera /mcp</code></pre>
 <h2 id="setup-paths">3. Setup paths</h2>
-<p>Both paths end at the same first-run wizard on the camera.</p>
+<p>Both paths end at the same first-run setup in the companion.</p>
 <h3 id="pre-flashed-unit-from-us">3.1 Pre-flashed unit (from us)</h3>
 <ol type="1">
 <li>Unbox. The SD card is in, the case is assembled, and a sticker has a
@@ -358,11 +381,14 @@ Wi-Fi.</li>
 <li>On a laptop or Android phone, open the setup page in Chrome or Edge
 and click <strong>Connect by Bluetooth</strong>. Pick the camera, pick
 the network, type the password.</li>
-<li>The page shows <strong>Open your camera</strong> with a one-time
-link (<code>http://192.168.1.42/setup#code=…</code>) and the camera’s
-MAC address.</li>
-<li>On the camera’s page: set an admin password, paste an API key,
-confirm the time zone (filled in from the browser).</li>
+<li>The page shows the camera’s IP address, a one-time setup code and
+its MAC address, and the one command that installs and opens the
+companion (<code>pipx install cambot</code>, then <code>cambot</code>;
+the exact command depends on Q-7).</li>
+<li>The companion lists the cameras it finds on the network, or takes
+the IP address. The user enters the setup code, sets an admin password,
+pastes an API key and confirms the time zone (filled in from the
+laptop).</li>
 <li>The <strong>Scene</strong> page: aim the camera with the live view,
 describe what it watches (a pre-filled example shows the form), and pick
 or edit watch questions (nouls) from starter examples.
@@ -491,9 +517,9 @@ flashing.</td>
 </tr>
 <tr>
 <td>S-4</td>
-<td>After Wi-Fi joins, the camera returns its setup URL through Improv:
-IP address plus a one-time setup code. The page shows it as a link, with
-the MAC address and the mDNS name.</td>
+<td>After Wi-Fi joins, the camera returns its IP address and a one-time
+setup code through Improv. The page shows them with the MAC address, the
+mDNS name and the command that installs the companion.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -507,8 +533,8 @@ S3 costs RAM, TBV how much).</td>
 <tr>
 <td>S-6</td>
 <td>Factory reset: hold BOOT for 10 seconds. It erases the NVS
-configuration, not the SD card. The admin page also has it, behind the
-password.</td>
+configuration, not the SD card. The companion also has it, behind the
+admin password.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -530,8 +556,25 @@ pilots show a common need we can meet.</td>
 </tr>
 <tr>
 <td>S-9</td>
-<td>The camera stays reachable at <code>http://cambot-XXXX.local</code>
-(mDNS) in addition to its IP.</td>
+<td>The camera answers at <code>http://cambot-XXXX.local</code> and
+advertises an mDNS service <code>_cambot._tcp</code> with its name,
+firmware version and whether it is set up, so the companion can list it.
+The camera no longer POSTs to a registrar (<code>/api/register</code> is
+removed from the release build).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>S-11</td>
+<td>The setup page is one static bundle deployed in two places: the
+project website over HTTPS, and the companion at
+<code>http://127.0.0.1</code> (browsers treat <code>localhost</code> as
+secure, so Web Serial and Web Bluetooth work there too). It loads the
+firmware manifest and binary from its own site by a relative path,
+because GitHub release downloads cannot be fetched from another site’s
+page; each host serves a copy. In the companion, a finished Wi-Fi setup
+adds the camera directly with its IP address and setup code; on the
+website it shows the install command for the companion. Both need Chrome
+or Edge.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -596,7 +639,7 @@ before the freeze.</td>
 </tr>
 </tbody>
 </table>
-<h3 id="admin-page-and-access-a">4.2 Admin page and access (A)</h3>
+<h3 id="companion-app-a">4.2 Companion app (A)</h3>
 <table style="width:100%;">
 <colgroup>
 <col style="width: 7%" />
@@ -613,40 +656,67 @@ before the freeze.</td>
 <tbody>
 <tr>
 <td>A-1</td>
-<td>The camera serves a single-page admin app, gzipped and embedded in
-the firmware image, so a firmware update updates the UI. Target size
-under 400 KB.</td>
+<td><code>cambot</code> is a Python package (3.10 or newer) installed
+with one command, <code>pipx install cambot</code> or run with
+<code>uvx cambot</code>, and also runnable from a repo checkout. Few
+dependencies, all pure Python or with wheels for macOS, Windows and
+Linux. Tested on clean laptops (L-5).</td>
 <td>P0</td>
 </tr>
 <tr>
 <td>A-2</td>
-<td>First-run wizard: admin password, model keys, time zone, camera
-name. It opens only with the one-time setup code from S-4, or after a
-BOOT press within 2 minutes (physical presence). Anyone else on the
-network sees “This camera is being set up.”</td>
+<td>Running <code>cambot</code> starts a local web server on
+<code>127.0.0.1</code> and opens the browser. It does not listen on the
+LAN by default, because it holds the camera tokens and model keys.</td>
 <td>P0</td>
 </tr>
 <tr>
 <td>A-3</td>
-<td>Model keys for OpenAI, Anthropic and JEV. Any subset may be set.
-Keys are write-only: the API shows only the last four characters. Each
-key has a <strong>Test</strong> button that makes one small live call
-and reports the exact error (bad key, no credit, model not found,
-network blocked).</td>
+<td>The UI is a static bundle (HTML, JS, CSS) shipped in the package. It
+talks only to the companion’s <code>/api</code> routes, which forward to
+the camera API unchanged, plus a few companion routes (discovery,
+history, chat). No framework that needs a build step on the user’s
+machine.</td>
 <td>P0</td>
 </tr>
 <tr>
 <td>A-4</td>
-<td>Model proxy: <code>POST /api/v1/llm</code> takes a provider-neutral
-chat request from the browser, adds the key and streams the provider’s
-answer back. Bounded request size and one request at a time. Verify with
-a spike that this does not starve the recorder (TBV); if it does, fall
-back to the browser calling the provider directly with a short-lived key
-reveal.</td>
+<td>Finding cameras: list cameras that advertise
+<code>_cambot._tcp</code> (S-9), and always offer <strong>Add by IP
+address</strong>. Remember added cameras, show each as online or
+offline, and say what to check when none is found (client isolation, a
+different network, mDNS blocked).</td>
 <td>P0</td>
 </tr>
 <tr>
 <td>A-5</td>
+<td>First-run setup for a new camera: the setup code from S-4 (or a BOOT
+press on the camera within 2 minutes), then admin password, model keys,
+time zone and camera name. The companion receives an API token for that
+camera and keeps it in the OS keychain, or in a file readable only by
+the user when no keychain is available.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-6</td>
+<td><strong>Live</strong> view: polls the camera’s masked frame about
+every 2 s, shows when the frame was taken, the masking badge (F-5) and a
+clear state when the camera stops answering. An aim grid can be turned
+on. Live view is never cut (section 8).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-7</td>
+<td>Model keys for OpenAI, Anthropic and JEV, any subset. The key the
+camera needs for indexing is written to the camera (write-only; the API
+shows the last four characters). The chat key stays in the companion’s
+keychain. Each key has a <strong>Test</strong> button that makes one
+small live call and reports the exact error (bad key, no credit, model
+not found, network blocked).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-8</td>
 <td>Provider choice: captions and chat use OpenAI or Anthropic,
 whichever has a key; if both, the user picks. JEV powers nouls only. An
 OpenAI-compatible base URL setting lets labs use a local model server
@@ -654,42 +724,16 @@ OpenAI-compatible base URL setting lets labs use a local model server
 <td>P0</td>
 </tr>
 <tr>
-<td>A-6</td>
-<td>Pages: <strong>Live</strong> (with an aim grid),
-<strong>Timeline</strong> (keyframes, motion, captions, noul scores;
-scrub; clip download), <strong>Ask</strong> (chat),
-<strong>Scene</strong> (description and nouls, see A-11),
-<strong>Settings</strong>, <strong>Health</strong>.</td>
-<td>P0</td>
-</tr>
-<tr>
-<td>A-7</td>
-<td>Health: SD card present and free space, hours of video kept, Wi-Fi
-signal, time sync, indexing on or off, calls today against the budget,
-last model error, firmware version, uptime. Every red item links to its
-fix in the docs.</td>
-<td>P0</td>
-</tr>
-<tr>
-<td>A-8</td>
-<td>Download a support bundle: status, recent log lines, config with
-secrets removed. Users attach it to a GitHub issue.</td>
-<td>P1</td>
-</tr>
-<tr>
 <td>A-9</td>
-<td>Format the SD card from the admin page, behind a typed
-confirmation.</td>
-<td>P1</td>
+<td>Pages: <strong>Cameras</strong> (the list from A-4),
+<strong>Live</strong>, <strong>Timeline</strong> (keyframes, motion,
+captions, noul scores; scrub; clip download), <strong>Ask</strong>
+(chat), <strong>Scene</strong> (A-10), <strong>Settings</strong>,
+<strong>Health</strong>.</td>
+<td>P0</td>
 </tr>
 <tr>
 <td>A-10</td>
-<td>Set the camera clock from the browser when SNTP is blocked (common
-on lab networks), and show a warning while time is unsynced.</td>
-<td>P0</td>
-</tr>
-<tr>
-<td>A-11</td>
 <td>Scene page: live view with an aim grid; a scene description field
 pre-filled with an example (“An Opentrons OT-2 liquid handler on a lab
 bench, seen from the front”); a noul editor ported from the registrar
@@ -697,6 +741,97 @@ with starter nouls to copy (“Is a pipette tip attached?”, “Is the deck
 door open?”, “Is a person at the bench?”); and a <strong>Test</strong>
 button that scores the nouls on the live frame.</td>
 <td>P0</td>
+</tr>
+<tr>
+<td>A-11</td>
+<td>Health: SD card present and free space, hours of video kept, Wi-Fi
+signal, time sync, indexing on or off, calls today against the budget,
+last model error, firmware version, uptime. Every red item links to its
+fix in the docs. Set the camera clock from the laptop when SNTP is
+blocked (common on lab networks), and warn while time is unsynced.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-12</td>
+<td>Index history: the companion syncs index records from each camera
+into a local SQLite file (as the registrar does today), so the timeline
+and chat reach further back than the camera’s RAM.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>A-13</td>
+<td>Download a support bundle (camera status, recent log lines, config
+with secrets removed, companion version). Format the SD card behind a
+typed confirmation.</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>A-14</td>
+<td><strong>Stretch:</strong> the camera serves the same UI bundle,
+gzipped in the firmware image, for labs that cannot install the
+companion. Needs cookie login on the camera (X-1), a size budget (under
+400 KB) and a way to run chat without the companion. Not before
+SLAS.</td>
+<td>Stretch</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a-camera-api-for-the-companion-p">4.2a Camera API for the
+companion (P)</h3>
+<p>Everything the companion does goes through these. They are part of
+the API spec (T-3) and are built first, so both tracks work against the
+same contract.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 7%" />
+<col style="width: 85%" />
+<col style="width: 7%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>P</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P-1</td>
+<td>Settings: read and write name, time zone, scene description,
+indexing settings, <code>face_mask</code>, <code>face_model</code>;
+nouls: list, add, edit, delete, test on the live frame.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>P-2</td>
+<td>Keys: set and clear each model key; reads show only the last four
+characters.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>P-3</td>
+<td>Setup: exchange the one-time setup code (or a recent BOOT press) for
+an admin password and an API token; create and revoke tokens.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>P-4</td>
+<td>Health and time: one status call with every A-11 item; set the
+clock.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>P-5</td>
+<td>Live frame: one masked JPEG per new recorder frame, cached and
+shared by every caller, so three open viewers cost one face search, not
+three. Today <code>frame.jpg</code> masks again for each request.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>P-6</td>
+<td>Factory reset and SD card format, each behind the admin password and
+a confirmation field in the request.</td>
+<td>P1</td>
 </tr>
 </tbody>
 </table>
@@ -717,11 +852,12 @@ button that scores the nouls on the live frame.</td>
 <tbody>
 <tr>
 <td>C-1</td>
-<td>The chat runs in the browser, uses the camera’s MCP tools
+<td>The chat runs in the companion, uses the camera’s MCP tools
 (<code>get_status</code>, <code>search_index</code>,
 <code>read_index_page</code>, <code>inspect_window</code>,
-<code>make_clip</code>, <code>get_live_frame</code>) and calls the model
-through A-4.</td>
+<code>make_clip</code>, <code>get_live_frame</code>) and the companion’s
+index history, and calls the model provider directly with the key from
+A-7.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -741,8 +877,8 @@ nouls.</td>
 </tr>
 <tr>
 <td>C-4</td>
-<td>Chat history is kept in the browser (local storage), per camera. The
-camera stores none.</td>
+<td>Chat history is kept by the companion, per camera. The camera stores
+none.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -753,9 +889,9 @@ per-question cap on model calls, shown to the user.</td>
 </tr>
 <tr>
 <td>C-6</td>
-<td>The page shows how to connect Claude Desktop, Claude Code or Cursor
-to the camera’s <code>/mcp</code> endpoint with an API token, with
-copyable config.</td>
+<td>The companion shows how to connect Claude Desktop, Claude Code or
+Cursor to the camera’s <code>/mcp</code> endpoint with an API token,
+with copyable config.</td>
 <td>P1</td>
 </tr>
 </tbody>
@@ -853,7 +989,7 @@ holds the card sees faces.</td>
 <tr>
 <td>F-5</td>
 <td>Responses carry <code>X-Cambot-Privacy</code> (pass, clear, masked,
-whole), and the admin page shows a small badge on masked frames.</td>
+whole), and the companion shows a small badge on masked frames.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -987,9 +1123,10 @@ Recording to the card never waits for masking.</p>
 <tbody>
 <tr>
 <td>X-1</td>
-<td>Browser access uses the admin password and an HttpOnly session
-cookie. Agents and scripts use a separate API token, created and revoked
-on the admin page. The current bearer password is replaced.</td>
+<td>The companion, agents and scripts use per-client API tokens sent as
+<code>Authorization: Bearer</code>, created with the admin password and
+revoked from the companion. The current shared bearer password is
+replaced. Browser cookie login on the camera comes with A-14.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -1011,10 +1148,10 @@ or any API response.</td>
 </tr>
 <tr>
 <td>X-5</td>
-<td>Plain HTTP on the LAN is a known limit. The docs say what that means
-(on a shared network, someone sniffing traffic could read the password)
-and recommend a lab-only network. HTTPS with a per-device certificate is
-P2.</td>
+<td>Plain HTTP between the companion and the camera is a known limit.
+The docs say what that means (on a shared network, someone sniffing
+traffic could read the password) and recommend a lab-only network. HTTPS
+with a per-device certificate is P2.</td>
 <td>P0 (doc)</td>
 </tr>
 <tr>
@@ -1041,7 +1178,7 @@ P2.</td>
 <tbody>
 <tr>
 <td>R-1</td>
-<td>Firmware update over Wi-Fi from the admin page. The flash holds two
+<td>Firmware update over Wi-Fi from the companion. The flash holds two
 firmware slots; the camera writes the new image into the spare slot
 while it keeps recording, reboots into it, and switches back by itself
 if the new image does not come up. Settings, keys and recordings are
@@ -1083,8 +1220,8 @@ for a fault. The FORIOT board’s LED and its GPIO are TBV.</td>
 <h3 id="documentation-d">4.8 Documentation (D)</h3>
 <p>User-facing docs are a separate site from the design documents,
 written for the grad student, not for contributors. Recommended: one
-GitHub Pages site that holds the docs, the setup page and the browser
-flasher.</p>
+site on a3analytics.ai (GitHub Pages while testing) that holds the docs,
+the setup page and the browser flasher.</p>
 <table style="width:100%;">
 <colgroup>
 <col style="width: 7%" />
@@ -1113,8 +1250,8 @@ in the browser, and the agent fallback with its prompt</td>
 </tr>
 <tr>
 <td>D-3</td>
-<td><strong>Set up and aim</strong>: Wi-Fi, admin password, keys, the
-Scene page</td>
+<td><strong>Set up and aim</strong>: Wi-Fi, installing the companion,
+admin password, keys, the Scene page</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -1139,8 +1276,9 @@ settings for each provider</td>
 <tr>
 <td>D-7</td>
 <td><strong>Network requirements and troubleshooting</strong>: use a 2.4
-GHz device or IoT network you are allowed to use; client isolation,
-mDNS, blocked NTP</td>
+GHz device or IoT network you are allowed to use; the laptop must be on
+a network that can reach the camera; client isolation, mDNS, blocked
+NTP; Python install problems</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -1213,7 +1351,7 @@ Wi-Fi.</td>
 </tbody>
 </table>
 <h3 id="testing-t">4.10 Testing (T)</h3>
-<p><strong>Goal:</strong> anyone can change the firmware, the admin page
+<p><strong>Goal:</strong> anyone can change the firmware, the companion
 or the setup page and know within minutes whether they broke something,
 without a camera on the desk. Runs on a dev board catch what the
 simulator cannot.</p>
@@ -1243,8 +1381,8 @@ face masking or the flash layout needs a hardware run before merge.</p>
 <tbody>
 <tr>
 <td>1. Host unit tests</td>
-<td>Firmware logic compiled for the laptop; Python host code; admin page
-logic</td>
+<td>Firmware logic compiled for the laptop; Python host code and the
+companion; UI logic</td>
 <td>CI on every push, under a minute</td>
 </tr>
 <tr>
@@ -1254,8 +1392,8 @@ logic</td>
 </tr>
 <tr>
 <td>3. Browser end-to-end</td>
-<td>Setup wizard, login, Scene page, Ask, against the simulator and a
-fake model server</td>
+<td>Companion: find a camera, first-run setup, live view, Scene page,
+Ask, against the simulator and a fake model server</td>
 <td>CI on every push</td>
 </tr>
 <tr>
@@ -1267,7 +1405,8 @@ release</td>
 </tr>
 <tr>
 <td>5. People</td>
-<td>Setup from the box on clean laptops by people outside the team</td>
+<td>Setup from the box, including installing the companion, on clean
+laptops by people outside the team</td>
 <td>Before release</td>
 </tr>
 </tbody>
@@ -1280,8 +1419,8 @@ undefined-behavior sanitizers on. MVP candidates: config validation and
 NVS schema versions, password hashing, sessions and login rate limiting,
 the setup code, Improv message parsing, query and time-range parsing,
 the daily cap, and translating chat requests between OpenAI and
-Anthropic formats. The admin page’s agent loop and provider code get
-their own unit tests (Vitest).</p>
+Anthropic formats. The companion’s agent loop and provider code are
+tested with pytest; any UI logic worth testing alone gets Vitest.</p>
 <p><strong>Layer 2: contract tests.</strong> Write the camera API down
 once: an OpenAPI file for REST and the MCP tool schemas already in
 <code>host/cambot_mcp</code>. One pytest suite checks every route and
@@ -1291,11 +1430,11 @@ repo (Python, serving recorded footage and index files, adapted from the
 <code>cambot_platform</code> simulator) in CI, and the dev board.
 Running the same suite on both is what keeps the simulator honest.</p>
 <p><strong>Layer 3: browser end-to-end.</strong> Playwright drives the
-admin page served by the simulator. A <strong>fake model server</strong>
-speaks the OpenAI and Anthropic APIs and replays scripted answers,
-including tool calls, so chat tests are fixed, fast and free. A separate
-nightly job makes a few real calls to each provider with keys held as CI
-secrets (the existing <code>live</code> tests).</p>
+companion UI pointed at the simulator. A <strong>fake model
+server</strong> speaks the OpenAI and Anthropic APIs and replays
+scripted answers, including tool calls, so chat tests are fixed, fast
+and free. A separate nightly job makes a few real calls to each provider
+with keys held as CI secrets (the existing <code>live</code> tests).</p>
 <p><strong>Layer 4: dev board.</strong> A board stays plugged into the
 developer’s laptop by USB during development. One command
 (<code>pytest -m hil</code>, extending <code>test/hil/</code>) flashes
@@ -1303,7 +1442,8 @@ the build, sets Wi-Fi over Improv serial, runs the contract suite
 against the camera, then checks:</p>
 <ul>
 <li><strong>Recording:</strong> frame rate and dropped frames while
-indexing, masking, chat and live view run at once.</li>
+indexing, masking, chat tool calls and three live viewers run at
+once.</li>
 <li><strong>Memory:</strong> lowest free heap and PSRAM over the run,
 against a floor.</li>
 <li><strong>Face masking, light:</strong> a forced-failure hook proves
@@ -1317,8 +1457,8 @@ face detector scanning everything the camera sends out, overnight soak
 runs) is deferred until the dev board stops being enough.</p>
 <p><strong>Layer 5: people.</strong> The release checklist: the browser
 flasher and the agent path on clean macOS, Windows and Linux laptops;
-Bluetooth setup from a factory-reset camera; and the five hallway
-tests.</p>
+installing and opening the companion on the same laptops; Bluetooth
+setup from a factory-reset camera; and the five hallway tests.</p>
 <p><strong>Formats that must not break.</strong> Golden files pin the SD
 card layout, the index JSONL records and the NVS config schema. Old
 fixtures must still load in new code, which matters most once
@@ -1364,8 +1504,8 @@ data.</td>
 </tr>
 <tr>
 <td>T-5</td>
-<td>Fake model server and Playwright tests for the wizard, login, Scene
-page and one Ask question.</td>
+<td>Fake model server and Playwright tests for finding a camera,
+first-run setup, live view, Scene page and one Ask question.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -1431,14 +1571,17 @@ pieces</h2>
 <tbody>
 <tr>
 <td><code>fixr/registrar/serve.py</code></td>
-<td>Its UI (live frame, nouls editor, score chart, ask) is ported to the
-admin page. The registrar stays in the repo for development, then
-becomes the optional <code>cambot</code> companion (P2).</td>
+<td>Becomes the <code>cambot</code> companion. Its working logic (index
+sync into SQLite, ask, noul scoring, model adapters) moves into the
+package; its inline UI is replaced by the static bundle (A-3). The old
+registrar stays runnable until the companion covers it, then is
+removed.</td>
 </tr>
 <tr>
 <td>Camera registration (<code>POST /api/register</code>)</td>
-<td>Off by default. Discovery is through the setup page, the sticker and
-mDNS.</td>
+<td>Removed from the release build. The companion finds cameras by mDNS
+or IP address (A-4); <code>CAMBOT_REGISTRAR_URL</code> leaves the
+camera’s settings.</td>
 </tr>
 <tr>
 <td><code>secrets.h</code></td>
@@ -1482,9 +1625,9 @@ says otherwise.</td>
 <tbody>
 <tr>
 <td>App image</td>
-<td>1.3 MB in a 1.5 MB slot</td>
-<td>Face model and esp-dl (prototype needed 4 MB), NimBLE, admin UI</td>
-<td>Needs R-2</td>
+<td>2.2 MB in a 6 MB slot</td>
+<td>NimBLE, mDNS; the admin UI only if A-14 is built</td>
+<td>R-2 done</td>
 </tr>
 <tr>
 <td>Flash</td>
@@ -1495,8 +1638,9 @@ says otherwise.</td>
 <tr>
 <td>PSRAM</td>
 <td>8 MB</td>
-<td>Face detection buffers, LLM proxy buffers</td>
-<td>Measure with masking and chat running together (TBV)</td>
+<td>Face detection buffers, one shared masked frame (P-5)</td>
+<td>Measure with masking, chat tool calls and live viewers together
+(TBV)</td>
 </tr>
 <tr>
 <td>Internal RAM</td>
@@ -1515,16 +1659,20 @@ says otherwise.</td>
 <h2 id="plan-to-january">8. Plan to January</h2>
 <p>Assuming SLAS starts in the last week of January and a feature freeze
 one week before it. Holidays leave about five working weeks.</p>
+<p>Two tracks run in parallel from week 2. They meet at the camera API
+spec, written first.</p>
 <table>
 <colgroup>
-<col style="width: 33%" />
-<col style="width: 33%" />
-<col style="width: 33%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
 </colgroup>
 <thead>
 <tr>
 <th>Weeks</th>
-<th>Work</th>
+<th>Firmware track</th>
+<th>Companion track</th>
 <th>Exit check</th>
 </tr>
 </thead>
@@ -1532,48 +1680,55 @@ one week before it. Holidays leave about five working weeks.</p>
 <tr>
 <td>1</td>
 <td>CI with host tests, firmware builds and the size check (T-1). Merge
-face masking. Set the OTA partition layout and bootloader rollback
-(R-2). Move config to NVS.</td>
+face masking. OTA partition layout and rollback (R-2). Config in
+NVS.</td>
+<td></td>
 <td>A camera boots with no <code>secrets.h</code> and masks faces on
-<code>frame.jpg</code></td>
+<code>frame.jpg</code> (done)</td>
 </tr>
 <tr>
 <td>2</td>
-<td>LAN simulator and API spec (T-3, T-4). Bluetooth and serial Improv.
-Setup page and browser flasher on GitHub Pages. Release CI.
-Release-binary agent path in <code>fixr/SETUP.md</code>.</td>
-<td>A fresh board goes from USB to Wi-Fi from the web page only, and
-separately by an agent without ESP-IDF</td>
+<td>API spec (T-3). Bluetooth and serial Improv. mDNS service (S-9).
+Shared masked frame (P-5). Setup page and browser flasher. Release
+CI.</td>
+<td>Package skeleton, LAN simulator (T-4), camera list and Add by IP,
+<strong>Live</strong> view.</td>
+<td>A fresh board goes from USB to Wi-Fi from the web page; the
+companion shows its live view</td>
 </tr>
 <tr>
 <td>3</td>
-<td>Admin page shell, login, setup code, keys, Health, Settings, Scene
-page.</td>
-<td>Wizard complete; key test reports real errors</td>
+<td>Setup code, tokens, settings, keys and health endpoints (P-1 to
+P-4). Release-binary agent path in <code>fixr/SETUP.md</code>.</td>
+<td>First-run setup, Scene page and nouls, Settings, Health, key
+tests.</td>
+<td>Setup from the box to the Scene page with the companion only</td>
 </tr>
 <tr>
 <td>4</td>
-<td>Chat in the browser, model proxy, timeline. Fake model server and
-end-to-end tests (T-5). Dev-board test command (T-6).</td>
+<td>Dev-board test command (T-6). Fixes from the companion.</td>
+<td>Index history, Timeline, Ask. Fake model server and end-to-end tests
+(T-5).</td>
 <td>A test question answered with cited frames</td>
 </tr>
 <tr>
 <td>5</td>
-<td>Docs site. Masking checks (T-7). Dev-board run on the release
-candidate. Five hallway tests by people outside the team. Fix what they
-hit. Freeze.</td>
+<td>Masking checks (T-7). Release candidate on the dev board.</td>
+<td>Docs site. Install tests on clean laptops (L-5). Five hallway tests.
+Fix what they hit. Freeze.</td>
 <td>4 of 5 testers finish unaided in under 15 minutes</td>
 </tr>
 <tr>
 <td>Show</td>
 <td>SLAS demo; pilot units prepared and shipped after the show.</td>
 <td></td>
+<td></td>
 </tr>
 </tbody>
 </table>
-<p>If time runs short, cut in this order: I-3, A-8, C-6, S-7. Do not cut
-face masking, the setup code, the OTA partition layout, or the docs
-pages marked P0.</p>
+<p>If time runs short, cut in this order: I-3, A-13, C-6, S-7, then the
+Timeline (keep Ask). Do not cut live view, face masking, the setup code,
+the OTA partition layout, or the docs pages marked P0.</p>
 <p><strong>After the MVP, in order:</strong> firmware updates over Wi-Fi
 (R-1), then the setup chat (C-3) if pilots show people struggle to write
 nouls, then the cost estimate (I-2). Settle license terms (Q-1) before
@@ -1631,14 +1786,29 @@ if it is solid by week 4</td>
 <td>Q-5</td>
 <td>Proxy model calls through the camera, or let the browser call
 providers?</td>
-<td>Proxy (keys never leave the camera), if the week-4 spike shows the
-recorder is unaffected</td>
+<td><strong>Settled by draft 2:</strong> the companion calls providers
+directly; no proxy on the camera</td>
 </tr>
 <tr>
 <td>Q-6</td>
 <td>Do pilot labs pay for their own model usage?</td>
 <td>Yes, with their own keys; we provide a cost table in the docs and a
 default daily cap</td>
+</tr>
+<tr>
+<td>Q-7</td>
+<td>Package name and install command</td>
+<td><code>cambot</code> if free on PyPI (unchecked), else
+<code>gizmonic-cambot</code> with a <code>cambot</code> command.
+Document <code>pipx install</code> first, <code>uvx</code> second</td>
+</tr>
+<tr>
+<td>Q-8</td>
+<td>Should the companion also flash and set up Wi-Fi?</td>
+<td><strong>Decided (December 2026):</strong> yes. The same setup page
+runs on the website and in the companion (S-11). A command-line
+<code>cambot flash</code> / <code>cambot wifi</code> with esptool and
+Improv serial, for agents and browsers without Web Serial, stays P1</td>
 </tr>
 </tbody>
 </table>
@@ -1682,11 +1852,12 @@ be called that.</td>
 </tbody>
 </table>
 <p>Whatever the choice, before release: add a <code>NOTICE</code> file,
-check the licenses of the face model weights and esp-dl, ESP Web Tools
-and any web UI dependencies, and add a plain disclaimer that the camera
-is not a safety or security device. Relicensing is simple only while all
-contributors agree; do it before outside contributions arrive. A license
-change applies only to versions published after it: anyone who downloads
-the repo before then keeps today’s terms for that copy.</p>
+check the licenses of the face model weights and esp-dl, ESP Web Tools,
+and the companion’s Python and UI dependencies, and add a plain
+disclaimer that the camera is not a safety or security device.
+Relicensing is simple only while all contributors agree; do it before
+outside contributions arrive. A license change applies only to versions
+published after it: anyone who downloads the repo before then keeps
+today’s terms for that copy.</p>
 </body>
 </html>
