@@ -146,7 +146,36 @@ static void edge_cases(void) {
     c.release(c.jpeg);
 }
 
+/* reuse_ms: a young cached frame serves requests for newer frames too. */
+static void reuse_window(void) {
+    cambot_live_cache_t c;
+    cambot_live_init(&c, NULL, NULL);
+    c.reuse_ms = 1000;
+    static const uint8_t masked_a[] = {1, 2, 3};
+    cambot_live_set_time(&c, 5000);
+    CHECK(cambot_live_begin(&c, 10, true, NULL) == CAMBOT_LIVE_FILL);
+    CHECK(cambot_live_finish(&c, 10, true, true, masked_a, sizeof masked_a, "masked"));
+    cambot_live_set_time(&c, 5999);
+    CHECK(cambot_live_begin(&c, 13, true, NULL) == CAMBOT_LIVE_HIT);
+    cambot_live_set_time(&c, 6000);
+    CHECK(cambot_live_begin(&c, 13, true, NULL) == CAMBOT_LIVE_FILL);
+    /* A failed search empties the cache: nothing is reused. */
+    CHECK(!cambot_live_finish(&c, 13, false, false, NULL, 0, NULL));
+    CHECK(cambot_live_begin(&c, 13, true, NULL) == CAMBOT_LIVE_FILL);
+    CHECK(cambot_live_finish(&c, 13, true, true, masked_a, sizeof masked_a, "clear"));
+    /* Masking off never serves the cache, young or not. */
+    CHECK(cambot_live_begin(&c, 14, false, NULL) == CAMBOT_LIVE_BYPASS);
+    /* Clock wraps. */
+    cambot_live_set_time(&c, 0xfffffff0u);
+    CHECK(cambot_live_begin(&c, 14, true, NULL) == CAMBOT_LIVE_FILL);
+    CHECK(cambot_live_finish(&c, 14, true, true, masked_a, sizeof masked_a, "clear"));
+    cambot_live_set_time(&c, 100);
+    CHECK(cambot_live_begin(&c, 15, true, NULL) == CAMBOT_LIVE_HIT);
+    c.release(c.jpeg);
+}
+
 int main(void) {
+    reuse_window();
     three_viewers_one_search();
     failure_clears_and_joiners_get_nothing();
     masking_off_never_cached();

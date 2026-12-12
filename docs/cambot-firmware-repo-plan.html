@@ -1044,7 +1044,7 @@ means send nothing.</p>
 <td><code>GET /api/v1/frame.jpg</code> (cached and live)</td>
 <td><code>main/bringup.c</code></td>
 <td>Recorder frame: <code>cambot_privacy_httpd_send_live()</code>, one
-masked copy per recorder frame shared by every viewer (P-5, section
+masked copy shared by every viewer, reused for up to 1 s (P-5, section
 14.7). Sensor fallback when the recorder is off:
 <code>cambot_privacy_httpd_send_jpeg()</code>, which copies the frame
 and releases <code>camera_lock</code> before masking.</td>
@@ -1428,14 +1428,16 @@ either back-to-back load and none measurable at a 2 s poll; no request
 failed, timed out or was dropped. At a 2 s poll the viewers’ requests
 overlap less, so three viewers cost 1.8 times the searches of one: the
 cache merges only requests that arrive during a search or for the same
-recorder frame, and the recorder makes a new frame every 0.3 s. If that
-matters, a short reuse window (serve the cached frame while it is less
-than about 1 s older than the newest) would cap the cost at one search
-per window for any number of viewers. Not done: it trades the “new
-frame, new search” rule for a slightly older picture. The recorder ran
-at about 3.3 frames a second, not 5, with or without viewers. Internal
-RAM free during the runs: 75–77 KB (lowest 66.6 KB), largest block 31.7
-KB.</p></li>
+recorder frame, and the recorder makes a new frame every 0.3 s. So the
+cache now also has a reuse window: a masked frame stored less than 1 s
+ago (<code>LIVE_REUSE_MS</code> in <code>privacy_live.c</code>) is a
+<em>hit</em> even when the recorder has a newer frame. That caps live
+view at one search a second for any number of viewers, at the price of a
+picture up to 1 s older, which a 2 s poll does not show. Every frame
+served is still masked, and a failed search still empties the cache. The
+recorder ran at about 3.3 frames a second, not 5, with or without
+viewers. Internal RAM free during the runs: 75–77 KB (lowest 66.6 KB),
+largest block 31.7 KB.</p></li>
 <li><p><strong>mDNS (S-9).</strong> <code>main/mdns_service.c</code>
 with the <code>espressif/mdns</code> component (1.15.1) answers at
 <code>cambot-XXXX.local</code> and advertises <code>_cambot._tcp</code>

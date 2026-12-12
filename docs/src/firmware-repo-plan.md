@@ -384,7 +384,7 @@ result means send nothing.
 
 | Egress point | Where | Hook |
 |---|---|---|
-| `GET /api/v1/frame.jpg` (cached and live) | `main/bringup.c` | Recorder frame: `cambot_privacy_httpd_send_live()`, one masked copy per recorder frame shared by every viewer (P-5, section 14.7). Sensor fallback when the recorder is off: `cambot_privacy_httpd_send_jpeg()`, which copies the frame and releases `camera_lock` before masking. |
+| `GET /api/v1/frame.jpg` (cached and live) | `main/bringup.c` | Recorder frame: `cambot_privacy_httpd_send_live()`, one masked copy shared by every viewer, reused for up to 1 s (P-5, section 14.7). Sensor fallback when the recorder is off: `cambot_privacy_httpd_send_jpeg()`, which copies the frame and releases `camera_lock` before masking. |
 | `GET /api/v1/frame/{t}.jpg` | `recorder_http.c` | `cambot_privacy_httpd_send_jpeg()` |
 | `GET /api/v1/clip.mjpg` | `recorder_http.c` | `cambot_privacy_httpd_send_chunk()` per frame. A frame that cannot be checked is skipped. |
 | MCP `get_live_frame`, `inspect_window` | `recorder_http.c` | `cambot_privacy_filter()` before base64. The live fallback copies out of the frame buffer first. |
@@ -559,11 +559,13 @@ recording, Wi-Fi and the registrar live view running.
   timed out or was dropped. At a 2 s poll the viewers' requests overlap less,
   so three viewers cost 1.8 times the searches of one: the cache merges only
   requests that arrive during a search or for the same recorder frame, and
-  the recorder makes a new frame every 0.3 s. If that matters, a short reuse
-  window (serve the cached frame while it is less than about 1 s older than
-  the newest) would cap the cost at one search per window for any number of
-  viewers. Not done: it trades the "new frame, new search" rule for a
-  slightly older picture. The recorder ran at about 3.3 frames a second, not
+  the recorder makes a new frame every 0.3 s. So the cache now also has a
+  reuse window: a masked frame stored less than 1 s ago (`LIVE_REUSE_MS` in
+  `privacy_live.c`) is a *hit* even when the recorder has a newer frame.
+  That caps live view at one search a second for any number of viewers, at
+  the price of a picture up to 1 s older, which a 2 s poll does not show.
+  Every frame served is still masked, and a failed search still empties the
+  cache. The recorder ran at about 3.3 frames a second, not
   5, with or without viewers. Internal RAM free during the runs: 75–77 KB
   (lowest 66.6 KB), largest block 31.7 KB.
 - **mDNS (S-9).** `main/mdns_service.c` with the `espressif/mdns` component

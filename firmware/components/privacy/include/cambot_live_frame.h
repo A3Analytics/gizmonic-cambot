@@ -12,6 +12,13 @@
  *   - otherwise the request starts the one search for its frame (FILL).
  *
  * So N viewers cost one face search per recorder frame they see, not N.
+ *
+ * With reuse_ms set, a cached frame younger than reuse_ms is also a HIT for a
+ * request that saw a newer recorder frame. This caps the cost at one search
+ * per reuse_ms however many viewers poll, at the price of a frame up to
+ * reuse_ms older. The cached bytes are still masked. The caller reports the
+ * time with cambot_live_set_time() before cambot_live_begin() and
+ * cambot_live_finish(). reuse_ms 0 (the default) turns this off.
  * The caller supplies the lock: every function here must be called with the
  * caller's mutex held, except cambot_live_init().
  *
@@ -44,6 +51,10 @@ typedef struct {
     size_t len, cap;
     char privacy[CAMBOT_LIVE_PRIVACY_MAX]; /* X-Cambot-Privacy of the cached bytes */
 
+    uint32_t reuse_ms;  /* serve a cached frame this young even if a newer one exists; 0 = off */
+    uint32_t now_ms;    /* caller's clock, from cambot_live_set_time() */
+    uint32_t stored_ms; /* now_ms when the cached bytes were stored */
+
     bool filling;        /* a search is running */
     uint32_t fill_seq;   /* the frame it is masking */
     uint32_t generation; /* counts finished searches */
@@ -54,6 +65,9 @@ typedef struct {
 
 /* alloc/release may be NULL for malloc/free. */
 void cambot_live_init(cambot_live_cache_t *cache, void *(*alloc)(size_t), void (*release)(void *));
+
+/* Report the current time in milliseconds (any monotonic clock; wraps). */
+void cambot_live_set_time(cambot_live_cache_t *cache, uint32_t now_ms);
 
 /* Decide what a request for recorder frame `seq` does. On JOIN, *generation
  * receives the value to pass to cambot_live_joined(). */

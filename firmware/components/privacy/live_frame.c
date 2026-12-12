@@ -17,7 +17,8 @@ cambot_live_action_t cambot_live_begin(cambot_live_cache_t *cache, uint32_t seq,
     }
     /* The cache may already hold a newer frame than the one this request saw,
      * if a search finished between the request's peek and this call. */
-    if (cache->have && (int32_t)(cache->seq - seq) >= 0) {
+    bool fresh = cache->reuse_ms && (uint32_t)(cache->now_ms - cache->stored_ms) < cache->reuse_ms;
+    if (cache->have && ((int32_t)(cache->seq - seq) >= 0 || fresh)) {
         cache->hits++;
         return CAMBOT_LIVE_HIT;
     }
@@ -60,9 +61,14 @@ bool cambot_live_finish(cambot_live_cache_t *cache, uint32_t seq, bool ok, bool 
     memcpy(cache->jpeg, jpeg, len);
     cache->len = len;
     cache->seq = seq;
+    cache->stored_ms = cache->now_ms;
     strcpy(cache->privacy, privacy);
     cache->have = true;
     return true;
+}
+
+void cambot_live_set_time(cambot_live_cache_t *cache, uint32_t now_ms) {
+    cache->now_ms = now_ms;
 }
 
 bool cambot_live_joined(const cambot_live_cache_t *cache, uint32_t generation) {

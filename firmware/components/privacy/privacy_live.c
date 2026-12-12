@@ -24,6 +24,7 @@
 #include "cambot_live_frame.h"
 #include "cambot_privacy.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
@@ -60,6 +61,14 @@ static uint32_t requests;
 
 static void *psram_alloc(size_t size) {
     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+/* Reuse a masked frame up to this old, so any number of viewers cost at most
+ * one face search per LIVE_REUSE_MS. Viewers poll every 2 s. */
+#define LIVE_REUSE_MS 1000
+
+static uint32_t now_ms(void) {
+    return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 static void send_headers(httpd_req_t *req, const char *how, uint32_t seq, char *seq_buf, size_t seq_cap) {
@@ -126,6 +135,7 @@ static esp_err_t serve_fill(httpd_req_t *req, const uint8_t *jpeg, size_t len, u
     bool cacheable = ok && safe.outcome != CAMBOT_PRIVACY_PASS;
     const char *privacy = ok ? cambot_privacy_outcome_name(safe.outcome) : NULL;
     xSemaphoreTake(mutex, portMAX_DELAY);
+    cambot_live_set_time(&cache, now_ms());
     cambot_live_finish(&cache, seq, ok, cacheable, ok ? safe.jpeg : NULL, ok ? safe.len : 0, privacy);
     xSemaphoreGive(mutex);
     if (!ok) {
@@ -188,6 +198,7 @@ static bool live_init(void) {
         return mutex && queue;
     }
     cambot_live_init(&cache, psram_alloc, heap_caps_free);
+    cache.reuse_ms = LIVE_REUSE_MS;
     SemaphoreHandle_t m = xSemaphoreCreateMutex();
     QueueHandle_t q = xQueueCreate(LIVE_QUEUE_LEN, sizeof(live_item_t));
     if (!m || !q) {
@@ -215,6 +226,7 @@ esp_err_t cambot_privacy_httpd_send_live(httpd_req_t *req, const uint8_t *jpeg, 
     }
     live_item_t item = {.seq = seq};
     xSemaphoreTake(mutex, portMAX_DELAY);
+    cambot_live_set_time(&cache, now_ms());
     item.action = cambot_live_begin(&cache, seq, cambot_privacy_enabled(), &item.generation);
     xSemaphoreGive(mutex);
 
