@@ -7,6 +7,7 @@
 #include "cambot_config_nvs.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "mdns_service.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -113,6 +114,7 @@ static esp_err_t setup_post(httpd_req_t *req) {
     if (!ok) {
         return reply(req, "400 Bad Request", "{\"error\":\"password\"}");
     }
+    cambot_mdns_set_configured(true);
     printf("setup=password_set\n");
     char out[96];
     snprintf(out, sizeof out, "{\"ok\":true,\"id\":\"%s\"}", camera_id);

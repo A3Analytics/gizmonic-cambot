@@ -34,6 +34,7 @@ static char seg_name[40];
 static uint8_t *copy_buf;
 static size_t copy_cap;
 static size_t copy_len;
+static uint32_t copy_seq; /* counts frames copied for preview; under preview_lock */
 static SemaphoreHandle_t preview_lock;
 static uint8_t *prev_gray;
 static uint8_t *curr_gray;
@@ -57,6 +58,10 @@ SemaphoreHandle_t cambot_recorder_lock(void) {
 }
 
 bool cambot_recorder_peek_jpeg(uint8_t *dst, size_t cap, size_t *out_len) {
+    return cambot_recorder_peek_jpeg_seq(dst, cap, out_len, NULL);
+}
+
+bool cambot_recorder_peek_jpeg_seq(uint8_t *dst, size_t cap, size_t *out_len, uint32_t *seq) {
     if (!dst || !out_len || !preview_lock) {
         return false;
     }
@@ -67,6 +72,9 @@ bool cambot_recorder_peek_jpeg(uint8_t *dst, size_t cap, size_t *out_len) {
     if (ok) {
         memcpy(dst, copy_buf, copy_len);
         *out_len = copy_len;
+        if (seq) {
+            *seq = copy_seq;
+        }
     }
     xSemaphoreGive(preview_lock);
     return ok;
@@ -348,6 +356,7 @@ static void recorder_task(void *arg) {
                 if (copy_buf && frame->len <= copy_cap) {
                     memcpy(copy_buf, frame->buf, frame->len);
                     copy_len = frame->len;
+                    copy_seq++;
                     len = frame->len;
                 }
                 if (preview_lock) {

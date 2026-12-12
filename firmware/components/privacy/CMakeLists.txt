@@ -1,4 +1,4 @@
-set(srcs "privacy.c" "privacy_httpd.c")
+set(srcs "privacy.c" "privacy_httpd.c" "privacy_live.c" "live_frame.c")
 set(priv_requires esp_timer)
 if(CONFIG_CAMBOT_PRIVACY)
     list(APPEND srcs "mask.c" "scene.c")

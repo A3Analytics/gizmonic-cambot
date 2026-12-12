@@ -101,6 +101,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 0.5.3
+  espressif/mdns:
+    component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.15.1
   espressif/openai:
     component_hash: d9f0e5b0f947db5e5be2b6c6cc5ec5f6c5bf9ba4af136a6abbd3ed53f0c5422f
     dependencies:
@@ -123,7 +133,8 @@ direct_dependencies:
 - espressif/esp32-camera
 - espressif/esp_new_jpeg
 - espressif/human_face_detect
+- espressif/mdns
 - espressif/openai
-manifest_hash: 28863dcdd988f5781d31f023dfac1182f6083df01ecb30eabc3498eb93426046
+manifest_hash: 7987d0891dc531d3089ebf10b88741cf0a48c664d4cccf371b1a40dc14614e84
 target: esp32s3
 version: 2.0.0

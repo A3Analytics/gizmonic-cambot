@@ -71,3 +71,15 @@ bool cambot_privacy_enabled(void);
  * 503 (whole response) or skip the frame (chunk) and never send it clear. */
 esp_err_t cambot_privacy_httpd_send_jpeg(httpd_req_t *req, const uint8_t *jpeg, size_t len);
 esp_err_t cambot_privacy_httpd_send_chunk(httpd_req_t *req, const uint8_t *jpeg, size_t len);
+
+/* Live view (requirement P-5): send the masked copy of recorder frame `seq`,
+ * shared by every caller (see cambot_live_frame.h and privacy_live.c). The
+ * input only needs to stay valid during the call: a request that waits for a
+ * face search is finished later by the "live" task. Same fail-closed rules
+ * and X-Cambot-Privacy values as cambot_privacy_httpd_send_jpeg(), plus
+ * X-Cambot-Live (hit, join, fill or off) and X-Cambot-Frame (the sequence). */
+esp_err_t cambot_privacy_httpd_send_live(httpd_req_t *req, const uint8_t *jpeg, size_t len, uint32_t seq);
+
+/* {"requests":..,"searches":..,"hits":..,"joins":..,"failures":..,"bypassed":..,"frame":..}.
+ * Returns the length written, or -1 if it does not fit. */
+int cambot_privacy_live_json(char *dst, size_t cap);

@@ -34,6 +34,7 @@
 #include "cambot_recorder.h"
 #include "cambot_time.h"
 #include "esp_app_desc.h"
+#include "mdns_service.h"
 #include "setup_page.h"
 
 #if __has_include("secrets.h")
@@ -42,7 +43,6 @@
 #endif
 
 #define WIFI_CONNECTED_BIT BIT0
-
 /* FORIOT ESP32-S3-CAM pin map.
  * Y2..Y9 are DVP D0..D7. Same wiring as CAMERA_MODEL_ESP32S3_EYE. */
 static const camera_config_t camera_cfg = {
@@ -446,13 +446,13 @@ static esp_err_t frame_get(httpd_req_t *req) {
         return httpd_resp_sendstr(req, "unauthorized\n");
     }
 
-    /* Prefer the recorder's last JPEG so preview does not steal the sensor. */
+    /* Prefer the recorder's last JPEG so preview does not steal the sensor.
+     * One masked copy per recorder frame is shared by every viewer (P-5). */
     size_t cached_len = 0;
+    uint32_t seq = 0;
     uint8_t *cached = heap_caps_malloc(120 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (cached && cambot_recorder_peek_jpeg(cached, 120 * 1024, &cached_len) && cached_len > 0) {
-        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-        httpd_resp_set_hdr(req, "X-Cambot-Preview", "cached");
-        esp_err_t err = cambot_privacy_httpd_send_jpeg(req, cached, cached_len);
+    if (cached && cambot_recorder_peek_jpeg_seq(cached, 120 * 1024, &cached_len, &seq) && cached_len > 0) {
+        esp_err_t err = cambot_privacy_httpd_send_live(req, cached, cached_len, seq);
         free(cached);
         return err;
     }
@@ -589,16 +589,16 @@ static esp_err_t orientation_post(httpd_req_t *req) {
 static char face_model_active[10];
 
 static esp_err_t privacy_reply(httpd_req_t *req) {
-    char status[640], body[900];
-    if (cambot_privacy_status_json(status, sizeof status) < 0) {
+    char status[640], live[160], body[1100];
+    if (cambot_privacy_status_json(status, sizeof status) < 0 || cambot_privacy_live_json(live, sizeof live) < 0) {
         httpd_resp_send_500(req);
         return ESP_OK;
     }
     snprintf(body, sizeof body,
              "{\"face_mask\":\"%s\",\"face_model\":\"%s\",\"model_active\":\"%s\",\"restart_needed\":%s,"
-             "\"privacy\":%s}",
+             "\"privacy\":%s,\"live\":%s}",
              config.face_mask, config.face_model, face_model_active,
-             strcmp(config.face_model, face_model_active) != 0 ? "true" : "false", status);
+             strcmp(config.face_model, face_model_active) != 0 ? "true" : "false", status, live);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_sendstr(req, body);
@@ -748,6 +748,7 @@ void app_main(void) {
     wifi_events = xEventGroupCreate();
     cambot_setup_init(&config, camera_id);
     start_wifi();
+    cambot_mdns_start(camera_id, esp_app_get_description()->version, config.api_token[0] != 0);
     start_http();
     cambot_improv_serial_start(&improv_ops);
     cambot_indexer_set_keys(config.openai_key, config.jev_key);
