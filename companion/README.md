@@ -24,8 +24,8 @@ PYTHONPATH=companion/src python3 -m cambot
 ```
 
 Add `[discovery]` (`pip install -e 'companion[discovery]'`) to find cameras by
-mDNS. Without it, add cameras by IP address. Cameras do not advertise
-`_cambot._tcp` yet (requirement S-9), so use the IP address for now.
+mDNS. Cameras advertise `_cambot._tcp` (requirement S-9). Without the extra,
+or when mDNS is blocked on the network, add cameras by IP address.
 
 `cambot --port N` picks another port; `--no-browser` does not open a window.
 
