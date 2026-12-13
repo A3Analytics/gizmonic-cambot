@@ -32,8 +32,11 @@ documented there; the camera copies it into its stored settings on first boot. H
 they are never committed. Set `CAMBOT_TZ` (or `TZ`) to the same IANA zone for
 the registrar.
 
-Until firmware milestone M2, the `cambot` CLI is not shipped. Agents flash the
-bring-up image in `firmware/` with ESP-IDF instead of inventing CLI commands.
+The `cambot` command-line steps in the setup guide are not built yet. Agents
+flash the bring-up image in `firmware/` with ESP-IDF and set up Wi-Fi with
+`firmware/tools/improv_wifi.py`, instead of inventing commands. The companion
+app in [`companion/`](companion/README.md) already finds cameras by mDNS and
+shows masked live view.
 
 People can follow the same guide by hand. Agents are the intended path.
 

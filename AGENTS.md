@@ -2,8 +2,9 @@
 
 This repository is **gizmonic-cambot**: the bring-up firmware in `firmware/`,
 the printable case in `hardware/`, the FIXR setup path and registrar, and the
-design documents. The `cambot` CLI described for milestone M2 does not exist
-here yet.
+design documents, and the first version of the `cambot` companion app in
+`companion/`. The companion has only what `companion/README.md` lists; the
+`cambot provision`/`status` commands in `fixr/SETUP.md` are not built yet.
 
 ## Which document to follow
 

@@ -10,11 +10,12 @@ It replaces the LAN registrar in `fixr/registrar/` for the first public release
 
 ## Run it
 
-From this repo:
+From this repo, in its own virtual environment:
 
 ```bash
-pip install -e companion
-cambot
+python3 -m venv companion/.venv
+companion/.venv/bin/pip install -e 'companion[discovery]'
+companion/.venv/bin/cambot
 ```
 
 or without installing:
@@ -45,10 +46,12 @@ Set `CAMBOT_HOME` to use another folder.
 ## What works so far
 
 - Add a camera by address and password, forget it, see which cameras answer.
-- mDNS discovery when `zeroconf` is installed and the camera advertises.
-- Live view: the masked frame every 2 s, the masking badge, frame age, a
-  stale state when the camera stops answering, an aim grid. Polling pauses
-  while the tab is hidden.
+- mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). A
+  found camera is saved by its IP address; if that changes, add it again.
+- Live view: a masked frame about every 2 s, the masking badge, "Updated N s
+  ago", a stale state when the camera stops answering, an aim grid. Polling
+  pauses while the tab is hidden. Checked against a camera on 13 Dec 2026:
+  found by mDNS, faces masked in live view.
 
 Next, in the order of the plan: first-run setup with the setup code, Scene
 page and nouls, settings, health, index history, timeline, ask.
@@ -66,5 +69,6 @@ page and nouls, settings, health, index history, timeline, ask.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest test/companion
+companion/.venv/bin/pip install pytest
+companion/.venv/bin/python -m pytest test/companion
 ```
