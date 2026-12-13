@@ -295,6 +295,8 @@ Registrar (LAN host)</a></li>
 (<code>AGENTS.md</code> summary)</a></li>
 <li><a href="#privacy-face-masking-on-the-device" id="toc-privacy-face-masking-on-the-device">14. Privacy: face masking on
 the device</a></li>
+<li><a href="#releases-r-3" id="toc-releases-r-3">15. Releases
+(R-3)</a></li>
 </ul>
 </nav>
 <h2 id="goals">1. Goals</h2>
@@ -333,7 +335,7 @@ listed in section 12.</p>
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
 │   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, optional secrets.h seed
-│   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py
+│   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
 │       ├── config/        settings in NVS, field table and validation
 │       ├── improv/        Improv serial codec and UART task
@@ -734,7 +736,11 @@ store/index/mcp).</li>
 and the Improv codec under <code>test/host/c/</code>.</li>
 <li><strong>HIL:</strong> manual scripts against a flashed board and a
 running registrar.</li>
-<li><strong>CI / eval / web flasher:</strong> not wired yet.</li>
+<li><strong>CI:</strong> <code>.github/workflows/ci.yml</code> runs the
+host tests and builds the <code>release</code> and <code>dev-seed</code>
+firmware on every pull request and on <code>main</code>, with the app
+size check. Tags build releases (section 15).</li>
+<li><strong>Eval / web flasher:</strong> not wired yet.</li>
 </ul>
 <h2 id="milestones">12. Milestones</h2>
 <table>
@@ -1466,5 +1472,113 @@ in internal RAM.</p></li>
 masking, how often the unchanged-frame skip fires in an empty lab, and
 live view with a face in the scene, where every search runs the detector
 (about 1.5 s).</p>
+<h2 id="releases-r-3">15. Releases (R-3)</h2>
+<p>A tag builds a release. <code>.github/workflows/release.yml</code>
+runs when a tag matching <code>v*</code> is pushed. It accepts
+<code>vMAJOR.MINOR.PATCH</code> with an optional suffix
+(<code>v0.1.0</code>, <code>v0.1.0-rc.1</code>) of at most 31
+characters, the size of the version field in the app image; any other
+tag fails the run.</p>
+<p><strong>Build.</strong> The same container
+(<code>espressif/idf:v5.5.6</code>) and command as the
+<code>release</code> job in <code>ci.yml</code>:
+<code>sdkconfig.defaults</code>, no <code>secrets.h</code> (the run
+fails if one exists), so the camera boots unconfigured. Then
+<code>tools/check_app_size.py</code>.</p>
+<p><strong>Version.</strong> Before building, the workflow writes the
+tag to <code>firmware/version.txt</code>. ESP-IDF reads that file in
+place of <code>git describe</code>, so
+<code>esp_app_get_description()-&gt;version</code>, the <code>fw</code>
+mDNS key, <code>/ping</code> and Improv report the bare tag, never a
+commit hash or <code>-dirty</code>. <code>version.txt</code> is not
+committed; without it, local builds keep reporting
+<code>git describe</code>. <code>tools/package_release.py</code> reads
+the version back out of the app image and fails if it differs from the
+tag.</p>
+<p><strong>Files.</strong>
+<code>tools/package_release.py BUILD_DIR --version TAG --out DIR</code>
+writes these, with no version in the names, so
+<code>https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/&lt;name&gt;</code>
+keeps working from one release to the next:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cambot-esp32s3-merged.bin</code></td>
+<td>Bootloader, partition table, OTA data and app in one image
+(<code>esptool merge_bin</code>). Flash at <code>0x0</code>.</td>
+</tr>
+<tr>
+<td><code>cambot-esp32s3-bootloader.bin</code></td>
+<td>Bootloader, <code>0x0</code></td>
+</tr>
+<tr>
+<td><code>cambot-esp32s3-partition-table.bin</code></td>
+<td>Partition table, <code>0x8000</code></td>
+</tr>
+<tr>
+<td><code>cambot-esp32s3-ota-data-initial.bin</code></td>
+<td>OTA data, <code>0x19000</code>: boots <code>ota_0</code></td>
+</tr>
+<tr>
+<td><code>cambot-esp32s3-app.bin</code></td>
+<td>App, <code>0x20000</code> (<code>ota_0</code>)</td>
+</tr>
+<tr>
+<td><code>flash_args</code></td>
+<td>Flash mode, frequency, size and the offsets above, for
+<code>esptool write_flash @flash_args</code></td>
+</tr>
+<tr>
+<td><code>manifest.json</code></td>
+<td>ESP Web Tools manifest for the browser flasher (L-1): chip family
+<code>ESP32-S3</code>, one part, the merged image by relative path at
+offset 0, and <code>new_install_prompt_erase</code> so a first install
+can start from erased flash</td>
+</tr>
+<tr>
+<td><code>SHA256SUMS</code></td>
+<td>SHA-256 of every file above, <code>sha256sum -c</code> format</td>
+</tr>
+</tbody>
+</table>
+<p>The offsets come from the build’s <code>flasher_args.json</code>, so
+they follow <code>partitions.csv</code> if it changes. The merged image
+stops at the end of the app; it does not erase NVS or the rest of
+flash.</p>
+<p><strong>Release.</strong> A second job checks
+<code>SHA256SUMS</code>, then creates a <strong>draft</strong> GitHub
+Release for the tag with the files attached and notes that give the
+esptool commands. Tags with a suffix are marked pre-release. Re-running
+the workflow replaces the files of a draft and refuses to touch a
+published release. A person reviews the draft and publishes it; until
+then the files are not public and <code>releases/latest</code> still
+points at the previous release.</p>
+<p><strong>Cutting a release.</strong></p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> tag <span class="at">-a</span> v0.1.0 <span class="at">-m</span> <span class="st">&quot;Cambot firmware v0.1.0&quot;</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push origin v0.1.0</span></code></pre></div>
+<p><strong>Flashing a release with esptool only (L-3).</strong></p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> <span class="at">-m</span> pip install esptool</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-LO</span> https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/cambot-esp32s3-merged.bin</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-LO</span> https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/SHA256SUMS</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="ex">shasum</span> <span class="at">-a</span> 256 <span class="at">-c</span> <span class="at">--ignore-missing</span> SHA256SUMS</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> <span class="at">-m</span> esptool <span class="at">--chip</span> esp32s3 <span class="at">--baud</span> 115200 write_flash 0x0 cambot-esp32s3-merged.bin</span></code></pre></div>
+<p><strong>Web flasher note.</strong> GitHub release downloads do not
+send CORS headers, so a page on another origin cannot fetch them
+directly. The setup page (L-1) serves <code>manifest.json</code> and
+<code>cambot-esp32s3-merged.bin</code> from its own origin, side by
+side; the relative path in the manifest needs no change. Checked locally
+on a build of this tree: the merged image holds each part byte-for-byte
+at its offset, and <code>esptool image_info</code> reads the tag as the
+app version. Not yet flashed to a board from a release.</p>
 </body>
 </html>

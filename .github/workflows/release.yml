@@ -1,0 +1,123 @@
+name: Release
+
+# Pushing a tag like v0.1.0 (or v0.1.0-rc.1) builds the release firmware and
+# opens a draft GitHub Release with the binaries, the ESP Web Tools manifest
+# and SHA256SUMS (MVP requirement R-3). A person reviews and publishes the
+# draft. See docs/src/firmware-repo-plan.md, section 15.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build release firmware
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.6
+    defaults:
+      run:
+        shell: bash
+        working-directory: firmware
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag and pin the version
+        # version.txt wins over git describe, so the camera reports the bare
+        # tag, never a hash or -dirty from files the build itself touches.
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || (( ${#TAG} > 31 )); then
+            echo "::error::Tag $TAG is not vMAJOR.MINOR.PATCH[-suffix] of at most 31 characters"
+            exit 1
+          fi
+          if [[ -e main/secrets.h ]]; then
+            echo "::error::main/secrets.h must not exist in a release build"
+            exit 1
+          fi
+          printf '%s\n' "$TAG" > version.txt
+      - name: Build (release configuration, no secrets.h)
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py -B build-release \
+            -D SDKCONFIG=build-release/sdkconfig \
+            -D SDKCONFIG_DEFAULTS=sdkconfig.defaults \
+            build
+      - name: Check the app fits its slot with headroom
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/check_app_size.py build-release
+      - name: Package binaries, manifest and checksums
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/package_release.py build-release --version "$TAG" --out ../dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Draft GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ github.ref_name }}
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - name: Write release notes
+        run: |
+          base="https://github.com/$GH_REPO/releases/download/$TAG"
+          {
+            echo "Cambot firmware $TAG for the FORIOT ESP32-S3-CAM (16 MB flash)."
+            echo
+            echo "Built by the Release workflow from \`$GITHUB_SHA\` with ESP-IDF v5.5.6, release configuration (no \`secrets.h\`): the camera boots unconfigured."
+            echo
+            echo "## Flash with esptool"
+            echo
+            echo '```bash'
+            echo "python -m pip install esptool"
+            echo "curl -LO $base/cambot-esp32s3-merged.bin -LO $base/SHA256SUMS"
+            echo "sha256sum -c --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS"
+            echo "python -m esptool --chip esp32s3 --baud 115200 write_flash 0x0 cambot-esp32s3-merged.bin"
+            echo '```'
+            echo
+            echo "The separate images and their offsets are in \`flash_args\` (\`esptool write_flash @flash_args\`)."
+            echo "\`manifest.json\` is the ESP Web Tools manifest for the browser flasher; it names the merged image by relative path."
+          } > notes.md
+      - name: Create or update the draft release
+        run: |
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            # A re-run replaces the assets of a draft. A published release
+            # is never changed here: cut a new tag instead.
+            if [[ "$draft" != "true" ]]; then
+              echo "::error::Release $TAG is already published; not replacing its files"
+              exit 1
+            fi
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --draft --verify-tag "${prerelease[@]}" \
+              --title "Cambot firmware $TAG" \
+              --notes-file notes.md
+          fi
