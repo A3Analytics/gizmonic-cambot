@@ -49,6 +49,48 @@ static unsigned since_fflush;
 static uint16_t minute_frames[MINUTE_SLOTS];
 static time_t minute_at[MINUTE_SLOTS];
 
+bool cambot_sd_space(uint32_t *free_mb, uint32_t *total_mb) {
+    uint64_t total = 0, free_bytes = 0;
+    if (!cambot_sd_ready() || esp_vfs_fat_info("/sdcard", &total, &free_bytes) != ESP_OK || total == 0) {
+        return false;
+    }
+    *free_mb = (uint32_t)(free_bytes / (1024 * 1024));
+    *total_mb = (uint32_t)(total / (1024 * 1024));
+    return true;
+}
+
+int cambot_recorder_hours_kept(void) {
+    if (!cambot_sd_ready()) {
+        return -1;
+    }
+    DIR *days = opendir(CAMBOT_ROOT "/rec");
+    if (!days) {
+        return -1;
+    }
+    int hours_kept = 0;
+    struct dirent *day;
+    while ((day = readdir(days)) != NULL) {
+        if (day->d_name[0] == '.' || strcmp(day->d_name, "unsynced") == 0) {
+            continue;
+        }
+        char day_path[160];
+        snprintf(day_path, sizeof day_path, CAMBOT_ROOT "/rec/%s", day->d_name);
+        DIR *hours = opendir(day_path);
+        if (!hours) {
+            continue;
+        }
+        struct dirent *hour;
+        while ((hour = readdir(hours)) != NULL) {
+            if (hour->d_name[0] != '.') {
+                hours_kept++;
+            }
+        }
+        closedir(hours);
+    }
+    closedir(days);
+    return hours_kept;
+}
+
 bool cambot_sd_ready(void) {
     return sd_ready;
 }

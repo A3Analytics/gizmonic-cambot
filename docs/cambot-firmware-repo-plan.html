@@ -334,11 +334,12 @@ listed in section 12.</p>
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, optional secrets.h seed
+│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, health routes, optional secrets.h seed
 │   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
 │       ├── config/        settings in NVS, field table and validation
 │       ├── improv/        Improv serial codec and UART task
+│       ├── health/        health status, JSON and HTML (ESP-IDF-free)
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
@@ -353,8 +354,10 @@ listed in section 12.</p>
 ├── hardware/
 │   └── cambot-minimum-petg-kit/   PETG case + arms + magnet foot
 ├── docs/                  white paper, this plan, mechanical spec, build.sh
+│   └── api/               camera-openapi.yaml: the camera API contract
 ├── test/
 │   ├── host/              Python + C unit tests
+│   ├── contract/          live-camera checks against docs/api (CAMBOT_HOST)
 │   └── hil/               hardware-in-the-loop helpers</code></pre>
 <p><strong>Why ESP-IDF rather than Arduino.</strong> Cambot needs
 FreeRTOS task priorities, the IDF HTTP server with several concurrent
@@ -513,8 +516,11 @@ optional <code>secrets.h</code>. Registrar ask uses
 <code>CAMBOT_MODEL_KEY</code> from the environment or
 <code>fixr/run/secrets.env</code>.</p>
 <h2 id="mcp-tools-on-camera">7. MCP tools (on camera)</h2>
-<p><code>POST /mcp</code> speaks Streamable HTTP / JSON-RPC. Tools
-implemented on device:</p>
+<p><code>POST /mcp</code> speaks Streamable HTTP / JSON-RPC.
+<code>tools/list</code> returns each tool’s name, description and input
+schema, as listed under <code>x-mcp-tools</code> in
+<code>docs/api/camera-openapi.yaml</code>. Tools implemented on
+device:</p>
 <table>
 <thead>
 <tr>
@@ -560,11 +566,19 @@ still planned; today <strong>ask</strong> runs in
 the camera.</p>
 <h2 id="http-api-v1-as-implemented">8. HTTP API (v1, as
 implemented)</h2>
+<p>The contract is <code>docs/api/camera-openapi.yaml</code> (OpenAPI
+3.1, requirement T-3): routes, auth, the <code>X-Cambot-*</code>
+headers, JSON schemas and the MCP tools. Change it in the same pull
+request as the firmware; <code>test/contract/</code> checks a live
+camera against it. The table below is a summary.</p>
 <p>Auth:
 <code>Authorization: Bearer &lt;CAMBOT_CAMERA_PASSWORD&gt;</code> on
-protected routes. <code>GET /api/v1/ping</code>, <code>GET /setup</code>
-and <code>POST /api/v1/setup</code> need no token; the setup routes take
-a one-time setup code instead.</p>
+protected routes. <code>GET /</code>, <code>GET /health</code>,
+<code>GET /api/v1/ping</code>, <code>GET /setup</code> and
+<code>POST /api/v1/setup</code> need no token; the setup routes take a
+one-time setup code instead. Unauthenticated routes never return a
+picture, caption, index text, key, token or network detail beyond the
+Wi-Fi RSSI.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -577,6 +591,24 @@ a one-time setup code instead.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>GET /</code></td>
+<td>Health as a small HTML page (no script) with the next step: set up
+the camera, or open the cambot app for live view</td>
+</tr>
+<tr>
+<td><code>GET /health</code></td>
+<td>Coarse health, no token: <code>status</code> (<code>ok</code>,
+<code>degraded</code>, <code>setup</code>), <code>problems</code>, id,
+name, firmware, uptime, RSSI, time synced, SD present/ok/free, camera
+ok, recording and frame rate, face masking, configured</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/health</code></td>
+<td>Everything in <code>/health</code> plus indexing and watch switches,
+hours of video kept, indexed frames today against the daily cap, last
+model error, memory (companion Health page, A-11/P-4)</td>
+</tr>
 <tr>
 <td><code>GET /api/v1/ping</code></td>
 <td>Liveness, id and firmware version
@@ -734,6 +766,18 @@ stays reachable.</li>
 store/index/mcp).</li>
 <li><strong>C helpers:</strong> motion, idx, LLM body builders, config
 and the Improv codec under <code>test/host/c/</code>.</li>
+<li><strong>Health builder:</strong> <code>components/health</code>
+(status, problems, JSON and HTML for <code>/</code>,
+<code>/health</code> and <code>/api/v1/health</code>) is ESP-IDF-free;
+<code>test/host/test_health.py</code> runs its C test and validates its
+JSON against the OpenAPI schemas.</li>
+<li><strong>Contract suite:</strong> <code>test/contract/</code> checks
+a live camera against <code>docs/api/camera-openapi.yaml</code> (ping,
+<code>/health</code>, <code>/api/v1/health</code>, <code>/</code>, MCP
+<code>tools/list</code>). It runs only when <code>CAMBOT_HOST</code> is
+set; the password comes from <code>CAMBOT_TOKEN</code> or the
+companion’s token store and is never printed:
+<code>CAMBOT_HOST=cambot-ab12.local python -m pytest test/contract</code>.</li>
 <li><strong>HIL:</strong> manual scripts against a flashed board and a
 running registrar.</li>
 <li><strong>CI:</strong> <code>.github/workflows/ci.yml</code> runs the

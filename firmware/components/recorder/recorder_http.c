@@ -26,6 +26,10 @@ void cambot_status_set_camera_ok(bool ok) {
     camera_ok = ok;
 }
 
+bool cambot_status_camera_ok(void) {
+    return camera_ok;
+}
+
 static bool authorized(httpd_req_t *req) {
     if (!bearer || bearer[0] == '\0') {
         return false;
@@ -440,10 +444,31 @@ static cJSON *text_content(const char *text) {
     return array;
 }
 
+/* Names, descriptions and input schemas match x-mcp-tools in
+ * docs/api/camera-openapi.yaml. */
+#define RANGE_SCHEMA                                                                                   \
+    "{\"type\":\"object\",\"required\":[\"from\",\"to\"],\"properties\":{"                 \
+    "\"from\":{\"type\":\"string\",\"description\":\"Start (ISO 8601 UTC or relative such as -1h)\"}," \
+    "\"to\":{\"type\":\"string\",\"description\":\"End (ISO 8601 UTC or now)\"}}}"
+#define EMPTY_SCHEMA "{\"type\":\"object\",\"properties\":{}}"
 static const char *TOOLS =
-    "[{\"name\":\"get_status\"},{\"name\":\"list_recordings\"},{\"name\":\"search_index\"},"
-    "{\"name\":\"read_index_page\"},{\"name\":\"inspect_window\"},{\"name\":\"make_clip\"},"
-    "{\"name\":\"get_live_frame\"}]";
+    "[{\"name\":\"get_status\",\"description\":\"Clock, recording and SD state.\",\"inputSchema\":" EMPTY_SCHEMA "},"
+    "{\"name\":\"list_recordings\",\"description\":\"Minutes with frames between two times.\","
+    "\"inputSchema\":" RANGE_SCHEMA "},"
+    "{\"name\":\"search_index\",\"description\":\"Search recent index records held in RAM.\","
+    "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\","
+    "\"description\":\"Words to look for in captions and watch answers\"}}}},"
+    "{\"name\":\"read_index_page\",\"description\":\"One page of index records from the card.\","
+    "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"cursor\":{\"type\":\"string\","
+    "\"description\":\"Opaque cursor from the previous page; empty for the start\"},"
+    "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":40}}}},"
+    "{\"name\":\"inspect_window\",\"description\":\"A masked picture for a time window (today: the current frame).\","
+    "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"string\"},"
+    "\"to\":{\"type\":\"string\"}}}},"
+    "{\"name\":\"make_clip\",\"description\":\"A URL for a masked MJPEG clip of a time range.\","
+    "\"inputSchema\":{\"type\":\"object\",\"required\":[\"from\",\"to\"],\"properties\":{"
+    "\"from\":{\"type\":\"string\"},\"to\":{\"type\":\"string\"}}}},"
+    "{\"name\":\"get_live_frame\",\"description\":\"The current masked frame.\",\"inputSchema\":" EMPTY_SCHEMA "}]";
 
 static cJSON *call_tool(const char *name, cJSON *arguments) {
     if (strcmp(name, "get_status") == 0) {

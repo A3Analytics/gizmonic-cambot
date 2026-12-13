@@ -1,0 +1,679 @@
+openapi: 3.1.0
+info:
+  title: Gizmonic Cambot camera API
+  version: 0.1.0
+  summary: The REST API and MCP endpoint every camera serves on port 80 (requirement T-3).
+  description: |
+    What the firmware in `firmware/` serves today (13 Dec 2026). The companion
+    app, the LAN simulator and the dev-board contract suite (`test/contract/`)
+    build against this file. Change it in the same pull request as the
+    firmware.
+
+    Conventions:
+    - Plain HTTP on the LAN. Every route except `/`, `/health`, `/api/v1/ping`,
+      `/setup` and `POST /api/v1/setup` needs `Authorization: Bearer <camera
+      password>`. With no password saved, every protected route answers 401.
+    - A 401 body is the text `unauthorized\n`. Other errors from
+      `httpd_resp_send_err` are short `text/html` bodies (ESP-IDF default).
+    - Every picture that leaves the camera has passed face masking, and says so
+      in `X-Cambot-Privacy`.
+    - Unauthenticated routes never return a picture, caption, index text, key,
+      token, or any network detail other than the Wi-Fi RSSI.
+    - "TBV" marks behavior not yet confirmed on hardware or not yet decided.
+
+    Planned, not specified here yet (requirements P-1 to P-3):
+    - settings read/write for the user-editable config fields (P-1);
+    - model and webhook keys, write-only (P-2);
+    - setup-code exchange for a camera password and per-client tokens, and
+      token rotation (P-3).
+servers:
+  - url: http://{host}
+    variables:
+      host:
+        default: cambot-XXXX.local
+        description: mDNS name (`_cambot._tcp`) or IP address.
+security:
+  - bearer: []
+tags:
+  - name: health
+  - name: live
+  - name: recordings
+  - name: index
+  - name: settings
+  - name: setup
+  - name: mcp
+paths:
+  /:
+    get:
+      tags: [health]
+      summary: Health as a small HTML page
+      description: The same facts as `/health`, readable in a browser, with a next step. A few KB, inline CSS, no script.
+      security: []
+      responses:
+        "200":
+          description: The page.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            text/html: {schema: {type: string}}
+  /health:
+    get:
+      tags: [health]
+      summary: Coarse health, no password
+      security: []
+      responses:
+        "200":
+          description: Health. Always 200 while the camera serves HTTP; read `status`.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+  /api/v1/health:
+    get:
+      tags: [health]
+      summary: Detailed health for the companion's Health page (A-11, P-4)
+      responses:
+        "200":
+          description: Health with detail.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HealthDetail"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/ping:
+    get:
+      tags: [health]
+      summary: Identity, no password
+      security: []
+      responses:
+        "200":
+          description: The camera id and firmware version.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ping"}
+  /api/v1/status:
+    get:
+      tags: [health]
+      summary: Recorder and privacy status (older than /api/v1/health)
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [camera, time_synced, recording, sd, privacy]
+                properties:
+                  camera: {enum: [ok, fail]}
+                  time_synced: {type: boolean}
+                  recording: {type: boolean, description: "Today true when the SD card is ready (TBV - not the recorder task state)."}
+                  sd: {enum: [ok, none]}
+                  privacy: {oneOf: [{$ref: "#/components/schemas/PrivacyStatus"}, {type: "null"}]}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/frame.jpg:
+    get:
+      tags: [live]
+      summary: The current masked live frame
+      description: |
+        Served from the shared masked frame (P-5): viewers that ask for the
+        same sensor frame share one face search.
+      responses:
+        "200":
+          description: A masked JPEG.
+          headers:
+            X-Cambot-Privacy: {$ref: "#/components/headers/Privacy"}
+            X-Cambot-Live: {$ref: "#/components/headers/Live"}
+            X-Cambot-Frame: {$ref: "#/components/headers/Frame"}
+            X-Cambot-Preview: {$ref: "#/components/headers/Preview"}
+          content:
+            image/jpeg: {schema: {type: string, contentMediaType: image/jpeg}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "503":
+          description: 'No frame (sensor failed or busy), or masking failed (`X-Cambot-Privacy: dropped`). TBV exact cases.'
+  /api/v1/frame/{when}:
+    get:
+      tags: [recordings]
+      summary: A recorded frame near a time, masked
+      parameters:
+        - name: when
+          in: path
+          required: true
+          description: A time `cambot_parse_bound` accepts (ISO 8601 UTC, or relative such as `-5m`; TBV full grammar).
+          schema: {type: string}
+      responses:
+        "200":
+          description: A masked JPEG.
+          headers:
+            X-Cambot-Privacy: {$ref: "#/components/headers/Privacy"}
+          content:
+            image/jpeg: {schema: {type: string}}
+        "400": {description: "`bad time`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: No frame at that time. TBV.}
+  /api/v1/clip.mjpg:
+    get:
+      tags: [recordings]
+      summary: A recorded range as masked MJPEG
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: string}}
+        - {name: to, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Masked frames, one part each. Each part carries `X-Cambot-Privacy`.
+          content:
+            multipart/x-mixed-replace: {schema: {type: string}}
+        "400": {description: "`bad range`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/recordings:
+    get:
+      tags: [recordings]
+      summary: Minutes with frames in a range
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: string}}
+        - {name: to, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: 'One row per minute held in RAM (TBV: the card is not scanned).'
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Recordings"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/index/latest:
+    get:
+      tags: [index]
+      summary: The latest index record
+      responses:
+        "200":
+          description: One index record (storage format in `docs/src/firmware-repo-plan.md`).
+          content:
+            application/json: {schema: {type: object}}
+        "204": {description: Nothing indexed yet.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/indexing:
+    get:
+      tags: [index]
+      summary: Is captioning on
+      responses:
+        "200": {$ref: "#/components/responses/Enabled"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [index]
+      summary: Turn captioning on or off
+      requestBody: {$ref: "#/components/requestBodies/Enabled"}
+      responses:
+        "200": {$ref: "#/components/responses/Enabled"}
+        "400": {description: "`enabled must be a boolean`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/jev:
+    get:
+      tags: [index]
+      summary: Are JEV watch questions on
+      responses:
+        "200": {$ref: "#/components/responses/Enabled"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [index]
+      summary: Turn JEV watch questions on or off
+      requestBody: {$ref: "#/components/requestBodies/Enabled"}
+      responses:
+        "200": {$ref: "#/components/responses/Enabled"}
+        "400": {description: "`enabled must be a boolean`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/nouls:
+    get:
+      tags: [index]
+      summary: The watch questions ("nouls")
+      responses:
+        "200":
+          description: The stored list. TBV schema.
+          content:
+            application/json: {schema: {type: array, items: {type: object}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    put:
+      tags: [index]
+      summary: Replace the watch questions
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {type: array, items: {type: object}}}
+      responses:
+        "200": {description: The stored list.}
+        "400": {description: Invalid list.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/nouls/{path}:
+    get:
+      tags: [index]
+      summary: A watch question's example image (masked)
+      parameters:
+        - {name: path, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: JPEG, content: {image/jpeg: {schema: {type: string}}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: Not found.}
+    put:
+      tags: [index]
+      summary: Store an example image (JPEG under 80 KB; faces masked before storing)
+      parameters:
+        - {name: path, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {schema: {type: string}}
+      responses:
+        "200": {description: Stored.}
+        "400": {description: Bad path, not a JPEG, or too large.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/perf:
+    get:
+      tags: [settings]
+      summary: High-frame-rate mode
+      responses:
+        "200": {$ref: "#/components/responses/Perf"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [settings]
+      summary: Turn high-frame-rate mode on or off
+      requestBody: {$ref: "#/components/requestBodies/Enabled"}
+      responses:
+        "200": {$ref: "#/components/responses/Perf"}
+        "400": {description: "`enabled must be a boolean`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/orientation:
+    get:
+      tags: [settings]
+      summary: Image orientation
+      responses:
+        "200": {$ref: "#/components/responses/Orientation"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [settings]
+      summary: Set the image orientation (saved)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orientation]
+              properties:
+                orientation: {$ref: "#/components/schemas/Orientation"}
+      responses:
+        "200": {$ref: "#/components/responses/Orientation"}
+        "400": {description: Bad value.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/privacy:
+    get:
+      tags: [settings]
+      summary: Face masking settings and counters
+      responses:
+        "200": {$ref: "#/components/responses/Privacy"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [settings]
+      summary: Change face masking (face_mask applies at once; face_model at the next restart)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                face_mask: {enum: ["on", "off"]}
+                face_model: {enum: [fast, accurate]}
+      responses:
+        "200": {$ref: "#/components/responses/Privacy"}
+        "400": {description: Bad value.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /setup:
+    get:
+      tags: [setup]
+      summary: The set-a-password page
+      description: Opened from the one-time link `http://<ip>/setup#code=XXXXXXXXXXXX` that Improv setup hands out.
+      security: []
+      responses:
+        "200": {description: HTML, content: {text/html: {schema: {type: string}}}}
+  /api/v1/setup:
+    post:
+      tags: [setup]
+      summary: Set the camera password with the one-time setup code
+      description: The code lasts 30 minutes and 5 wrong tries. The password needs at least 12 characters.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, password]
+              properties:
+                code: {type: string, minLength: 12, maxLength: 12}
+                password: {type: string, minLength: 12, writeOnly: true}
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, id]
+                properties:
+                  ok: {const: true}
+                  id: {$ref: "#/components/schemas/CameraId"}
+        "400": {description: "`{\"error\":\"body\"}` or `{\"error\":\"password\"}`"}
+        "403": {description: "`{\"error\":\"code\"}`: wrong, expired or used code."}
+  /mcp:
+    post:
+      tags: [mcp]
+      summary: MCP over HTTP (JSON-RPC 2.0, one message per POST, no streaming)
+      description: |
+        Methods: `initialize` (protocolVersion `2025-03-26`, serverInfo
+        `cambot`), `tools/list`, `tools/call`, and `notifications/*` (202, no
+        body). Anything else answers JSON-RPC error -32601. Tool results come
+        back as `result.content` with `isError`. The tool arguments are in
+        `x-mcp-tools` below.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/JsonRpcRequest"}
+      responses:
+        "200":
+          description: A JSON-RPC response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JsonRpcResponse"}
+        "202": {description: A notification was accepted.}
+        "400": {description: "`parse error`: body missing, over 8 KB, or not JSON."}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The camera password set during setup (`api_token` in NVS).
+  headers:
+    NoStore:
+      schema: {const: no-store}
+    Privacy:
+      description: How face masking treated this picture.
+      schema: {enum: [clear, masked, whole, "off", dropped, unknown]}
+    Live:
+      description: How the shared live frame was served.
+      schema: {enum: [hit, join, fill, "off"]}
+    Frame:
+      description: Sequence number of the sensor frame.
+      schema: {type: string, pattern: "^[0-9]+$"}
+    Preview:
+      schema: {enum: [cached, live]}
+  responses:
+    Unauthorized:
+      description: Missing or wrong Bearer token, or no password saved.
+      content:
+        text/plain: {schema: {const: "unauthorized\n"}}
+    Enabled:
+      description: The current state.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Enabled"}
+    Perf:
+      description: High-frame-rate state.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [enabled, capture_ms, fflush_every, preview_cached]
+            properties:
+              enabled: {type: boolean}
+              capture_ms: {type: integer}
+              fflush_every: {type: integer}
+              preview_cached: {type: boolean}
+    Orientation:
+      description: The saved orientation.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [orientation]
+            properties:
+              orientation: {$ref: "#/components/schemas/Orientation"}
+    Privacy:
+      description: Face masking settings and counters.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [face_mask, face_model, model_active, restart_needed, privacy, live]
+            properties:
+              face_mask: {enum: ["on", "off"]}
+              face_model: {enum: [fast, accurate]}
+              model_active: {type: string}
+              restart_needed: {type: boolean}
+              privacy: {$ref: "#/components/schemas/PrivacyStatus"}
+              live: {type: object, description: Shared live-frame counters. TBV fields.}
+  requestBodies:
+    Enabled:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Enabled"}
+  schemas:
+    CameraId:
+      type: string
+      pattern: "^cambot-[0-9a-f]{4}$"
+    Orientation:
+      enum: [normal, flip, mirror, rotate180]
+    Enabled:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    Ping:
+      type: object
+      required: [ok, id, fw]
+      additionalProperties: false
+      properties:
+        ok: {const: true}
+        id: {$ref: "#/components/schemas/CameraId"}
+        fw: {type: string, description: App version (esp_app_desc).}
+    Recordings:
+      type: array
+      items:
+        type: object
+        required: [minute, frames]
+        properties:
+          minute: {type: string, description: Minute start, ISO 8601 UTC. TBV exact format.}
+          frames: {type: integer, minimum: 0}
+    PrivacyStatus:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        stage: {const: egress}
+        detector: {type: string}
+        model: {type: string}
+      description: Masking counters (frames, clear, masked, whole, dropped, timeouts, ...). Counter names TBV.
+    HealthProblem:
+      description: |
+        not_configured (no password), camera_fail (sensor did not start),
+        wifi_down, wifi_weak (RSSI below -80 dBm), time_not_synced, no_sd,
+        sd_error (mounted but unreadable), not_recording (sensor and card are
+        fine but nothing is written).
+      enum: [not_configured, camera_fail, wifi_down, wifi_weak, time_not_synced, no_sd, sd_error, not_recording]
+    HealthFields:
+      type: object
+      required: [status, problems, id, name, fw, uptime_s, rssi, time_synced, sd, camera_ok, recording, fps, face_mask, configured]
+      properties:
+        status:
+          description: "`setup` when no password is saved, else `degraded` when `problems` is not empty, else `ok`."
+          enum: [ok, degraded, setup]
+        problems:
+          type: array
+          items: {$ref: "#/components/schemas/HealthProblem"}
+        id: {$ref: "#/components/schemas/CameraId"}
+        name:
+          type: string
+          description: Display name. Today the mDNS instance name, which equals `id`; TBV once settings (P-1) add a name.
+        fw: {type: string}
+        uptime_s: {type: integer, minimum: 0}
+        rssi:
+          description: Wi-Fi RSSI in dBm; null when not connected. The only network detail served without a password.
+          type: [integer, "null"]
+          maximum: 0
+        time_synced: {type: boolean}
+        sd:
+          type: object
+          additionalProperties: false
+          required: [present, ok, free_mb, total_mb]
+          properties:
+            present: {type: boolean, description: "Card mounted. TBV: an inserted card that fails to mount reads as not present."}
+            ok: {type: boolean, description: Mounted and its size could be read.}
+            free_mb: {type: integer, minimum: 0}
+            total_mb: {type: integer, minimum: 0}
+        camera_ok: {type: boolean}
+        recording: {type: boolean, description: Frames were written in the last complete minute.}
+        fps: {type: number, minimum: 0, description: Frames written in the last complete minute divided by 60.}
+        face_mask: {type: boolean}
+        configured: {type: boolean, description: A camera password is saved.}
+    Health:
+      allOf: [{$ref: "#/components/schemas/HealthFields"}]
+      unevaluatedProperties: false
+    HealthDetail:
+      allOf: [{$ref: "#/components/schemas/HealthFields"}]
+      required: [indexing, watch, hours_kept, model, memory]
+      unevaluatedProperties: false
+      properties:
+        indexing: {type: boolean, description: Captioning with the model is on.}
+        watch: {type: boolean, description: JEV watch questions are on.}
+        hours_kept:
+          type: [integer, "null"]
+          minimum: 0
+          description: Hour folders of video on the card (approximately hours of video kept). Null when the card cannot be read.
+        model:
+          type: object
+          additionalProperties: false
+          required: [frames_today, frames_cap, last_error, last_error_at]
+          description: |
+            Model use today. The firmware caps indexed frames per day, not
+            calls: `frames_today` counts frames that got a caption or watch
+            answer since the last local midnight. Counting model calls and a
+            per-call cap are TBV (A-11).
+          properties:
+            frames_today: {type: integer, minimum: 0}
+            frames_cap: {type: integer, minimum: 0}
+            last_error: {type: [string, "null"], description: "Short code such as `caption_failed` or `watch_failed`. Never includes a key or response body."}
+            last_error_at: {type: [integer, "null"], description: Unix seconds.}
+        memory:
+          type: object
+          additionalProperties: false
+          required: [heap_free, heap_min_free, psram_free]
+          properties:
+            heap_free: {type: integer, minimum: 0, description: Internal heap free, bytes.}
+            heap_min_free: {type: integer, minimum: 0, description: Lowest internal heap free since boot, bytes.}
+            psram_free: {type: integer, minimum: 0}
+    JsonRpcRequest:
+      type: object
+      required: [jsonrpc, method]
+      properties:
+        jsonrpc: {const: "2.0"}
+        id: {type: [integer, string]}
+        method: {type: string}
+        params: {type: object}
+    JsonRpcResponse:
+      type: object
+      required: [jsonrpc]
+      properties:
+        jsonrpc: {const: "2.0"}
+        id: {type: [integer, string, "null"]}
+        result: {type: object}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: integer}
+            message: {type: string}
+    ToolsListResult:
+      type: object
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, inputSchema]
+            properties:
+              name: {enum: [get_status, list_recordings, search_index, read_index_page, inspect_window, make_clip, get_live_frame]}
+              description: {type: string}
+              inputSchema: {type: object, required: [type], properties: {type: {const: object}}}
+    ToolResult:
+      type: object
+      required: [content, isError]
+      properties:
+        isError: {type: boolean}
+        content:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                required: [type, text]
+                properties: {type: {const: text}, text: {type: string}}
+              - type: object
+                required: [type, mimeType, data]
+                properties:
+                  type: {const: image}
+                  mimeType: {const: image/jpeg}
+                  data: {type: string, contentEncoding: base64, description: A masked JPEG.}
+# The MCP tools. tools/list returns the same names and input schemas. The text
+# a tool returns is JSON in a text content block unless said otherwise.
+x-mcp-tools:
+  get_status:
+    description: Clock, recording and SD state.
+    inputSchema: {type: object, properties: {}}
+    result: 'text: {"time_synced":bool,"recording":bool,"sd":"ok"|"none"}'
+  list_recordings:
+    description: Minutes with frames between two times.
+    inputSchema:
+      type: object
+      required: [from, to]
+      properties:
+        from: {type: string, description: Start (ISO 8601 UTC or relative such as -1h)}
+        to: {type: string, description: End (ISO 8601 UTC or now)}
+    result: 'text: JSON array of {"minute","frames"}; isError with "[]" for bad bounds.'
+  search_index:
+    description: Search recent index records held in RAM (the card is not scanned).
+    inputSchema:
+      type: object
+      properties:
+        query: {type: string, description: Words to look for in captions and watch answers}
+    result: text, JSON array of index records. TBV ranking and limit.
+  read_index_page:
+    description: One page of index records from the card, for the registrar's walk.
+    inputSchema:
+      type: object
+      properties:
+        cursor: {type: string, description: Opaque cursor from the previous page; empty for the start}
+        limit: {type: integer, minimum: 1, default: 40}
+    result: text, JSON page with records and the next cursor. TBV shape.
+  inspect_window:
+    description: A masked picture for a time window. TBV - today it returns the current live frame, like get_live_frame; the window arguments are ignored.
+    inputSchema:
+      type: object
+      properties:
+        from: {type: string}
+        to: {type: string}
+    result: image content, masked JPEG.
+  make_clip:
+    description: A URL for a masked MJPEG clip of a time range.
+    inputSchema:
+      type: object
+      required: [from, to]
+      properties:
+        from: {type: string}
+        to: {type: string}
+    result: 'text: {"clip_url":"/api/v1/clip.mjpg?from=...&to=..."}'
+  get_live_frame:
+    description: The current masked frame.
+    inputSchema: {type: object, properties: {}}
+    result: image content, masked JPEG; isError "privacy=dropped" when masking failed.

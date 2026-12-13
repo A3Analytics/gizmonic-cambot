@@ -205,7 +205,11 @@ network. `--info` shows the camera's state and prints a fresh link. Without
 **Then check the name.** The boot log shows
 `mdns=ok host=cambot-ab12.local service=_cambot._tcp configured=1`, and
 `curl http://cambot-ab12.local/api/v1/ping` returns the camera id and firmware
-version. On macOS, `dns-sd -B _cambot._tcp` lists the camera. If the name does
+version. `curl http://cambot-ab12.local/health` (no password) reports
+`status` and a `problems` list such as `no_sd`, `time_not_synced` or
+`wifi_weak`; opening `http://cambot-ab12.local/` in a browser shows the same
+facts and the next step. After setup, expect `"status":"ok"` once the clock
+has synced and a minute of video is written. On macOS, `dns-sd -B _cambot._tcp` lists the camera. If the name does
 not resolve, use the IP address from the Improv output (see the S6 table).
 
 *Fallback without a computer:* hold **BOOT** for 5 seconds after power-on.
