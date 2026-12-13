@@ -24,3 +24,6 @@ test/host/c/*_bin
 
 # Per-site settings seeds (copy one over secrets.h before building)
 **/secrets.*.h
+
+# Written by the Release workflow from the tag (docs/src/firmware-repo-plan.md, section 15)
+firmware/version.txt
