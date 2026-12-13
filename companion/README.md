@@ -32,7 +32,7 @@ or when mDNS is blocked on the network, add cameras by IP address.
 
 ## Where things are kept
 
-Saved cameras are in `cameras.json` and their tokens in `tokens.json`
+Saved cameras are in `cameras.json` and their API tokens in `tokens.json`
 (readable only by you) under:
 
 | OS | Folder |
@@ -45,7 +45,12 @@ Set `CAMBOT_HOME` to use another folder.
 
 ## What works so far
 
-- Add a camera by address and password, forget it, see which cameras answer.
+- Add a camera by address and admin password, forget it, see which cameras
+  answer. Adding logs in once and saves a token named `cambot on <this
+  computer>`; the password is not kept. Adding the same camera again
+  revokes the old token. A camera saved by an older companion, with its
+  password, is moved to a token the first time it is used. Firmware from
+  before tokens still gets the password.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras

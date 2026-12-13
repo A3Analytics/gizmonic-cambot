@@ -191,10 +191,17 @@ routes, auth, the `X-Cambot-*` headers, JSON schemas and the MCP tools. Change
 it in the same pull request as the firmware; `test/contract/` checks a live
 camera against it. The table below is a summary.
 
-Auth: `Authorization: Bearer <CAMBOT_CAMERA_PASSWORD>` on protected routes.
-`GET /`, `GET /health`, `GET /api/v1/ping`, `GET /setup` and
-`POST /api/v1/setup` need no token; the setup routes take a one-time setup
-code instead. Unauthenticated routes never return a picture, caption, index
+Auth: `Authorization: Bearer <API token>` on protected routes (X-1). Each
+client gets its own named token (`cbt_` and 32 hex digits) from
+`POST /api/v1/tokens` with the admin password; tokens are listed and revoked
+by id. For clients from before tokens the admin password is still accepted
+as the Bearer value, rate limited like a login; it goes once the companion
+and MCP set-ups use tokens. `GET /`, `GET /health`, `GET /api/v1/ping`,
+`GET /setup`, `POST /api/v1/setup` and `POST /api/v1/tokens` need no token;
+setup takes the one-time setup code or a BOOT press instead, and login takes
+the password. Wrong passwords are rate limited for the whole camera (X-2):
+5 free, then 1 s, 2 s, 4 s ... up to 60 s between tries, answered 429 with
+`Retry-After`. Unauthenticated routes never return a picture, caption, index
 text, key, token or network detail beyond the Wi-Fi RSSI.
 
 | Method and path | Returns |
@@ -203,8 +210,11 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `GET /health` | Coarse health, no token: `status` (`ok`, `degraded`, `setup`), `problems`, id, name, firmware, uptime, RSSI, time synced, SD present/ok/free, camera ok, recording and frame rate, face masking, configured |
 | `GET /api/v1/health` | Everything in `/health` plus indexing and watch switches, hours of video kept, indexed frames today against the daily cap, last model error, memory (companion Health page, A-11/P-4) |
 | `GET /api/v1/ping` | Liveness, id and firmware version (`{"ok":true,"id":"cambot-ab12","fw":"..."}`) |
-| `GET /setup` | Setup page: reads the code from `#code=...`, asks for the camera password twice |
-| `POST /api/v1/setup` | `{code, password}` sets the camera password (12 or more characters). 200 `{"ok":true,"id":...}`, 403 `{"error":"code"}`, 400 `{"error":"password"}` or `{"error":"body"}` |
+| `GET /setup` | Setup page: reads the code from `#code=...`, asks for the admin password twice |
+| `POST /api/v1/setup` | `{code?, password, token_name?}` sets the admin password (10 to 64 characters, no spaces) and revokes every token. Proof is `code`, or with no code a BOOT press in the last 2 minutes. With `token_name` it also returns a first token once. 200 `{"ok":true,"id":...}`, 403 `{"error":"code"}` or `{"error":"boot"}`, 400 `{"error":"password"}`, `"name"` or `"body"` |
+| `POST /api/v1/tokens` | Log in: `{password, name}` makes a named token. 201 `{id, name, created, token}` (the value is shown only here), 401 wrong password, 429 rate limited, 409 `full` (8 tokens) |
+| `GET /api/v1/tokens` | Token names, ids and created times, never values; `current` marks the caller's |
+| `DELETE /api/v1/tokens/{id}` | Revoke a token. 204, or 404 |
 | `GET /api/v1/frame.jpg` | Live JPEG |
 | `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags, `privacy` counters |
 | `GET /api/v1/recordings?from&to` | Segment list |
@@ -226,13 +236,27 @@ Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
 
 ## 9. Provisioning and configuration (today)
 
-- **Settings in NVS.** `components/config` keeps Wi-Fi, the API token,
-  registrar URL, time zone and model keys in NVS namespace `cambot`, one
-  string per field, with a schema version. The field table and validation are
-  plain C with host tests (`test/host/c/test_config.c`). Boot logs which
-  fields are set, never their values. With no SSID the camera starts Wi-Fi
-  without joining (`wifi=unset`) and waits for setup; with no API token it
-  refuses every API request except ping and setup.
+- **Settings in NVS.** `components/config` keeps Wi-Fi, registrar URL, time
+  zone and model keys in NVS namespace `cambot`, one string per field, with a
+  schema version. The field table and validation are plain C with host tests
+  (`test/host/c/test_config.c`). Boot logs which fields are set, never their
+  values. With no SSID the camera starts Wi-Fi without joining (`wifi=unset`)
+  and waits for setup.
+- **Login and tokens.** `components/auth` (plain C, host tests in
+  `test/host/c/test_auth.c`) keeps the admin password as PBKDF2-HMAC-SHA256
+  (10,000 iterations, 16-byte random salt; about 1 s on the board) and up to
+  8 named tokens as SHA-256 of 128-bit random values, in one blob in NVS
+  namespace `auth`. `main/auth_http.c` stores it, checks Bearer tokens for
+  every protected route (`/mcp` included) and serves `/api/v1/tokens`. With
+  no admin password the camera refuses every API request except ping, health,
+  setup and login. The old `api_token` config field is now only an input: a
+  plain password left there by older firmware, or seeded from `secrets.h`, is
+  hashed on boot (`auth=migrated`) and the plain copy cleared, so an existing
+  camera keeps its password. Boot logs `auth password=set tokens=N`, never a
+  value.
+- **BOOT button.** GPIO0 is polled every 50 ms after boot. A press allows
+  `POST /api/v1/setup` without a code for 2 minutes (`auth=boot_pressed`),
+  for resetting a lost password with physical access.
 - **Improv serial.** `components/improv` speaks Improv Wi-Fi serial v1 on
   UART0 alongside the log, at 115200 (`improv=serial` at boot). It answers
   device info (Cambot, firmware version, ESP32-S3, camera id), current state,
@@ -249,7 +273,7 @@ Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
   link replaces the last. It is sent only over USB, never on the network, and
   the setup page clears it from the address bar and history.
 - **Optional `secrets.h` seed.** Copy `firmware/main/secrets.h.example` to
-  `secrets.h` and fill it (SSID, Wi-Fi password, camera password, registrar
+  `secrets.h` and fill it (SSID, Wi-Fi password, admin password, registrar
   URL, `CAMBOT_TZ`, optional model keys). On boot the camera copies it into
   NVS when NVS is empty or when `secrets.h` changed since the last seed (a
   hash is stored). Without `secrets.h` the build still succeeds and the camera
@@ -266,7 +290,7 @@ Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
   it this way (section 14.7).
 
 Planned: Bluetooth Improv in setup mode, SoftAP portal, factory reset,
-token rotation, browser flasher.
+changing the admin password while signed in, browser flasher.
 
 ## 10. Registrar (LAN host)
 

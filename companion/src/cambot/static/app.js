@@ -131,7 +131,7 @@ async function fetchFrame(cam, token) {
     if (!resp.ok) {
       let message = `The camera answered HTTP ${resp.status}.`;
       try { message = (await resp.json()).error || message; } catch { /* body not JSON */ }
-      if (resp.status === 401) message = "The camera no longer accepts the saved password. Forget it and add it again.";
+      if (resp.status === 401) message = "The camera no longer accepts this computer\u2019s token (it may have been revoked). Forget the camera and add it again.";
       throw new Error(message);
     }
     const blob = await resp.blob();

@@ -571,14 +571,22 @@ implemented)</h2>
 headers, JSON schemas and the MCP tools. Change it in the same pull
 request as the firmware; <code>test/contract/</code> checks a live
 camera against it. The table below is a summary.</p>
-<p>Auth:
-<code>Authorization: Bearer &lt;CAMBOT_CAMERA_PASSWORD&gt;</code> on
-protected routes. <code>GET /</code>, <code>GET /health</code>,
-<code>GET /api/v1/ping</code>, <code>GET /setup</code> and
-<code>POST /api/v1/setup</code> need no token; the setup routes take a
-one-time setup code instead. Unauthenticated routes never return a
-picture, caption, index text, key, token or network detail beyond the
-Wi-Fi RSSI.</p>
+<p>Auth: <code>Authorization: Bearer &lt;API token&gt;</code> on
+protected routes (X-1). Each client gets its own named token
+(<code>cbt_</code> and 32 hex digits) from
+<code>POST /api/v1/tokens</code> with the admin password; tokens are
+listed and revoked by id. For clients from before tokens the admin
+password is still accepted as the Bearer value, rate limited like a
+login; it goes once the companion and MCP set-ups use tokens.
+<code>GET /</code>, <code>GET /health</code>,
+<code>GET /api/v1/ping</code>, <code>GET /setup</code>,
+<code>POST /api/v1/setup</code> and <code>POST /api/v1/tokens</code>
+need no token; setup takes the one-time setup code or a BOOT press
+instead, and login takes the password. Wrong passwords are rate limited
+for the whole camera (X-2): 5 free, then 1 s, 2 s, 4 s … up to 60 s
+between tries, answered 429 with <code>Retry-After</code>.
+Unauthenticated routes never return a picture, caption, index text, key,
+token or network detail beyond the Wi-Fi RSSI.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -617,14 +625,33 @@ model error, memory (companion Health page, A-11/P-4)</td>
 <tr>
 <td><code>GET /setup</code></td>
 <td>Setup page: reads the code from <code>#code=...</code>, asks for the
-camera password twice</td>
+admin password twice</td>
 </tr>
 <tr>
 <td><code>POST /api/v1/setup</code></td>
-<td><code>{code, password}</code> sets the camera password (12 or more
-characters). 200 <code>{&quot;ok&quot;:true,&quot;id&quot;:...}</code>, 403
-<code>{&quot;error&quot;:&quot;code&quot;}</code>, 400 <code>{&quot;error&quot;:&quot;password&quot;}</code> or
-<code>{&quot;error&quot;:&quot;body&quot;}</code></td>
+<td><code>{code?, password, token_name?}</code> sets the admin password
+(10 to 64 characters, no spaces) and revokes every token. Proof is
+<code>code</code>, or with no code a BOOT press in the last 2 minutes.
+With <code>token_name</code> it also returns a first token once. 200
+<code>{&quot;ok&quot;:true,&quot;id&quot;:...}</code>, 403 <code>{&quot;error&quot;:&quot;code&quot;}</code> or
+<code>{&quot;error&quot;:&quot;boot&quot;}</code>, 400 <code>{&quot;error&quot;:&quot;password&quot;}</code>,
+<code>&quot;name&quot;</code> or <code>&quot;body&quot;</code></td>
+</tr>
+<tr>
+<td><code>POST /api/v1/tokens</code></td>
+<td>Log in: <code>{password, name}</code> makes a named token. 201
+<code>{id, name, created, token}</code> (the value is shown only here),
+401 wrong password, 429 rate limited, 409 <code>full</code> (8
+tokens)</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/tokens</code></td>
+<td>Token names, ids and created times, never values;
+<code>current</code> marks the caller’s</td>
+</tr>
+<tr>
+<td><code>DELETE /api/v1/tokens/{id}</code></td>
+<td>Revoke a token. 204, or 404</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/frame.jpg</code></td>
@@ -692,13 +719,31 @@ live MJPEG stream URL, <code>clip.avi</code>,
 configuration (today)</h2>
 <ul>
 <li><p><strong>Settings in NVS.</strong> <code>components/config</code>
-keeps Wi-Fi, the API token, registrar URL, time zone and model keys in
-NVS namespace <code>cambot</code>, one string per field, with a schema
-version. The field table and validation are plain C with host tests
+keeps Wi-Fi, registrar URL, time zone and model keys in NVS namespace
+<code>cambot</code>, one string per field, with a schema version. The
+field table and validation are plain C with host tests
 (<code>test/host/c/test_config.c</code>). Boot logs which fields are
 set, never their values. With no SSID the camera starts Wi-Fi without
-joining (<code>wifi=unset</code>) and waits for setup; with no API token
-it refuses every API request except ping and setup.</p></li>
+joining (<code>wifi=unset</code>) and waits for setup.</p></li>
+<li><p><strong>Login and tokens.</strong> <code>components/auth</code>
+(plain C, host tests in <code>test/host/c/test_auth.c</code>) keeps the
+admin password as PBKDF2-HMAC-SHA256 (10,000 iterations, 16-byte random
+salt; about 1 s on the board) and up to 8 named tokens as SHA-256 of
+128-bit random values, in one blob in NVS namespace <code>auth</code>.
+<code>main/auth_http.c</code> stores it, checks Bearer tokens for every
+protected route (<code>/mcp</code> included) and serves
+<code>/api/v1/tokens</code>. With no admin password the camera refuses
+every API request except ping, health, setup and login. The old
+<code>api_token</code> config field is now only an input: a plain
+password left there by older firmware, or seeded from
+<code>secrets.h</code>, is hashed on boot (<code>auth=migrated</code>)
+and the plain copy cleared, so an existing camera keeps its password.
+Boot logs <code>auth password=set tokens=N</code>, never a
+value.</p></li>
+<li><p><strong>BOOT button.</strong> GPIO0 is polled every 50 ms after
+boot. A press allows <code>POST /api/v1/setup</code> without a code for
+2 minutes (<code>auth=boot_pressed</code>), for resetting a lost
+password with physical access.</p></li>
 <li><p><strong>Improv serial.</strong> <code>components/improv</code>
 speaks Improv Wi-Fi serial v1 on UART0 alongside the log, at 115200
 (<code>improv=serial</code> at boot). It answers device info (Cambot,
@@ -720,7 +765,7 @@ sent only over USB, never on the network, and the setup page clears it
 from the address bar and history.</p></li>
 <li><p><strong>Optional <code>secrets.h</code> seed.</strong> Copy
 <code>firmware/main/secrets.h.example</code> to <code>secrets.h</code>
-and fill it (SSID, Wi-Fi password, camera password, registrar URL,
+and fill it (SSID, Wi-Fi password, admin password, registrar URL,
 <code>CAMBOT_TZ</code>, optional model keys). On boot the camera copies
 it into NVS when NVS is empty or when <code>secrets.h</code> changed
 since the last seed (a hash is stored). Without <code>secrets.h</code>
@@ -742,7 +787,7 @@ with TXT <code>id</code>, <code>fw</code> and <code>configured</code>;
 the companion app finds it this way (section 14.7).</p></li>
 </ul>
 <p>Planned: Bluetooth Improv in setup mode, SoftAP portal, factory
-reset, token rotation, browser flasher.</p>
+reset, changing the admin password while signed in, browser flasher.</p>
 <h2 id="registrar-lan-host">10. Registrar (LAN host)</h2>
 <p><code>fixr/registrar/serve.py</code> is the human UI and the ask
 path:</p>

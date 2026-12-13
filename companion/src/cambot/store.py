@@ -1,5 +1,8 @@
 """Cameras the user has added, and their API tokens.
 
+The companion saves a named token per camera, never the camera password.
+A password saved by an older companion is swapped for a token on first use.
+
 Camera records go to cameras.json. Tokens go to a separate tokens.json that
 only the user can read, so the camera list can be shown or shared without
 exposing them. Requirement A-5 asks for the OS keychain first; this file is
@@ -163,6 +166,17 @@ class CameraStore:
             tokens = self._read(self.tokens_path)
             tokens[camera.id] = token
             self._write(self.tokens_path, tokens, private=True)
+
+    def set_token(self, camera_id: str, token: str, old: str) -> bool:
+        """Replace a camera's saved token if it is still old (a password
+        saved by an older companion, swapped for a token)."""
+        with self._lock:
+            tokens = self._read(self.tokens_path)
+            if tokens.get(camera_id) != old:
+                return False
+            tokens[camera_id] = token
+            self._write(self.tokens_path, tokens, private=True)
+            return True
 
     def update_host(self, camera_id: str, old_host: str, new_host: str) -> bool:
         """Point a camera at a new address if it is still at old_host.

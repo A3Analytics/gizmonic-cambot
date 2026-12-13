@@ -52,6 +52,7 @@ class CompanionServer(ThreadingHTTPServer):
     def __init__(self, port: int, store: CameraStore) -> None:
         self.store = store
         self.relocator = Relocator(store)
+        self.no_tokens: set[str] = set()  # cameras whose firmware predates tokens
         super().__init__(("127.0.0.1", port), Handler)
 
     @property
@@ -203,13 +204,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "Enter the camera password.")
         try:
             info = camera.ping(host)
-            camera.check_token(host, password)
+            credential = self._login(host, password)
         except camera.CameraError as exc:
-            return self._error(400 if exc.status == 401 else 502, str(exc))
+            status = {401: 400, 429: 429, 409: 409}.get(exc.status, 502)
+            return self._error(status, str(exc))
         camera_id = str(info["id"])
         if not valid_camera_id(camera_id):
             return self._error(502, "The camera sent an id this app cannot use.")
         existing = self.server.store.get(camera_id)
+        old = self.server.store.token(camera_id) if existing else ""
         cam = Camera(
             id=camera_id,
             host=host,
@@ -217,9 +220,40 @@ class Handler(BaseHTTPRequestHandler):
             added=existing.added if existing else now_iso(),
             mdns=mdns_name(camera_id),
         )
-        self.server.store.save(cam, password)
+        self.server.store.save(cam, credential)
+        if old and old != credential and camera.is_token(old):
+            try:  # the token this computer had before; keep the camera's list short
+                camera.revoke_current_token(host, old)
+            except camera.CameraError:
+                pass
         self._json(200, {"id": cam.id, "name": cam.name, "host": cam.host, "online": True,
                          "fw": str(info.get("fw", ""))})
+
+    @staticmethod
+    def _login(host: str, password: str) -> str:
+        """Exchange the camera password for a named token (X-1). Firmware
+        from before tokens gets the password itself, checked as before."""
+        try:
+            return camera.create_token(host, password)
+        except camera.NoTokens:
+            camera.check_token(host, password)
+            return password
+
+    def _credential(self, cam: Camera) -> str:
+        """The saved token. A password saved by an older companion is swapped
+        for a token the first time it is used, and the token saved instead."""
+        saved = self.server.store.token(cam.id)
+        if not saved or camera.is_token(saved) or cam.id in self.server.no_tokens:
+            return saved
+        try:
+            token = camera.create_token(cam.host, saved)
+        except camera.NoTokens:
+            self.server.no_tokens.add(cam.id)
+            return saved
+        except camera.CameraError:
+            return saved  # try again on a later request
+        self.server.store.set_token(cam.id, token, saved)
+        return token
 
     def _discover(self) -> None:
         if not discovery.available():
@@ -251,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
             resp = camera.request(
                 cam.host,
                 target,
-                token=self.server.store.token(camera_id),
+                token=self._credential(cam),
                 method=method,
                 body=body,
                 content_type=self.headers.get("Content-Type", "") if body is not None else "",

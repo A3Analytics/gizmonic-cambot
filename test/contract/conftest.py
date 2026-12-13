@@ -1,9 +1,10 @@
 """Contract suite: checks a live camera against docs/api/camera-openapi.yaml.
 
 Runs only when CAMBOT_HOST is set (an IP or name, optionally with :port). The
-camera password comes from CAMBOT_TOKEN, else from the companion's token store
-keyed by the id /api/v1/ping returns. The token is never printed: requests go
-through Camera, which keeps it out of reprs and assertion messages.
+API token comes from CAMBOT_TOKEN, else from the companion's token store keyed
+by the id /api/v1/ping returns. The login checks also need the admin password
+in CAMBOT_PASSWORD; without it they skip. Secrets are never printed: requests
+go through Camera, which keeps them out of reprs and assertion messages.
 """
 
 from __future__ import annotations
@@ -43,6 +44,9 @@ class Reply:
 class Camera:
     base: str
     _token: str = field(default="", repr=False)
+
+    def with_token(self, token: str) -> "Camera":
+        return Camera(self.base, token)
 
     def request(self, method: str, path: str, body=None, auth: bool = True) -> Reply:
         data = None if body is None else json.dumps(body).encode()
@@ -99,3 +103,18 @@ def authed(camera):
     if not camera._token:
         pytest.skip("no camera password: set CAMBOT_TOKEN or save the camera in the cambot app")
     return camera
+
+
+@dataclass
+class Secret:
+    """Holds a secret without letting it reach a repr or an assertion message."""
+
+    value: str = field(repr=False)
+
+
+@pytest.fixture(scope="session")
+def password():
+    value = os.environ.get("CAMBOT_PASSWORD", "")
+    if not value:
+        pytest.skip("set CAMBOT_PASSWORD (the camera's admin password) to run the login checks")
+    return Secret(value)

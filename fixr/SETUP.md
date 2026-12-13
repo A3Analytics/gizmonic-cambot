@@ -195,8 +195,8 @@ python firmware/tools/improv_wifi.py --ssid "<SSID from user>"
 
 It prints `Joined. The camera saved the network.` and a one-time link,
 `http://<ip>/setup#code=...`. Give the link to the user to open in a browser
-on the same network, where they choose the camera password (12 or more
-characters). Do not log the link anywhere else: it works once, for 30
+on the same network, where they choose the camera's admin password (10 to 64
+characters, no spaces). Do not log the link anywhere else: it works once, for 30
 minutes. If the network does not join within 30 seconds, the script prints
 `could not join that network`, nothing is saved, and the camera keeps its old
 network. `--info` shows the camera's state and prints a fresh link. Without
