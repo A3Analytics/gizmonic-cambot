@@ -40,11 +40,12 @@ gizmonic-cambot/
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, optional secrets.h seed
+│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, health routes, optional secrets.h seed
 │   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
 │       ├── config/        settings in NVS, field table and validation
 │       ├── improv/        Improv serial codec and UART task
+│       ├── health/        health status, JSON and HTML (ESP-IDF-free)
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
@@ -59,8 +60,10 @@ gizmonic-cambot/
 ├── hardware/
 │   └── cambot-minimum-petg-kit/   PETG case + arms + magnet foot
 ├── docs/                  white paper, this plan, mechanical spec, build.sh
+│   └── api/               camera-openapi.yaml: the camera API contract
 ├── test/
 │   ├── host/              Python + C unit tests
+│   ├── contract/          live-camera checks against docs/api (CAMBOT_HOST)
 │   └── hil/               hardware-in-the-loop helpers
 ```
 
@@ -163,7 +166,9 @@ NVS, section 9), seeded from `CAMBOT_MODEL_KEY`, `CAMBOT_ANTHROPIC_KEY` and
 
 ## 7. MCP tools (on camera)
 
-`POST /mcp` speaks Streamable HTTP / JSON-RPC. Tools implemented on device:
+`POST /mcp` speaks Streamable HTTP / JSON-RPC. `tools/list` returns each
+tool's name, description and input schema, as listed under `x-mcp-tools` in
+`docs/api/camera-openapi.yaml`. Tools implemented on device:
 
 | Tool | Purpose |
 |---|---|
@@ -181,12 +186,22 @@ agent loop and `POST /api/v1/ask` are still planned; today **ask** runs in
 
 ## 8. HTTP API (v1, as implemented)
 
+The contract is `docs/api/camera-openapi.yaml` (OpenAPI 3.1, requirement T-3):
+routes, auth, the `X-Cambot-*` headers, JSON schemas and the MCP tools. Change
+it in the same pull request as the firmware; `test/contract/` checks a live
+camera against it. The table below is a summary.
+
 Auth: `Authorization: Bearer <CAMBOT_CAMERA_PASSWORD>` on protected routes.
-`GET /api/v1/ping`, `GET /setup` and `POST /api/v1/setup` need no token;
-the setup routes take a one-time setup code instead.
+`GET /`, `GET /health`, `GET /api/v1/ping`, `GET /setup` and
+`POST /api/v1/setup` need no token; the setup routes take a one-time setup
+code instead. Unauthenticated routes never return a picture, caption, index
+text, key, token or network detail beyond the Wi-Fi RSSI.
 
 | Method and path | Returns |
 |---|---|
+| `GET /` | Health as a small HTML page (no script) with the next step: set up the camera, or open the cambot app for live view |
+| `GET /health` | Coarse health, no token: `status` (`ok`, `degraded`, `setup`), `problems`, id, name, firmware, uptime, RSSI, time synced, SD present/ok/free, camera ok, recording and frame rate, face masking, configured |
+| `GET /api/v1/health` | Everything in `/health` plus indexing and watch switches, hours of video kept, indexed frames today against the daily cap, last model error, memory (companion Health page, A-11/P-4) |
 | `GET /api/v1/ping` | Liveness, id and firmware version (`{"ok":true,"id":"cambot-ab12","fw":"..."}`) |
 | `GET /setup` | Setup page: reads the code from `#code=...`, asks for the camera password twice |
 | `POST /api/v1/setup` | `{code, password}` sets the camera password (12 or more characters). 200 `{"ok":true,"id":...}`, 403 `{"error":"code"}`, 400 `{"error":"password"}` or `{"error":"body"}` |
@@ -273,6 +288,15 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
   (`test/test_registrar_ux.py`, model adapters, store/index/mcp).
 - **C helpers:** motion, idx, LLM body builders, config and the Improv codec
   under `test/host/c/`.
+- **Health builder:** `components/health` (status, problems, JSON and HTML
+  for `/`, `/health` and `/api/v1/health`) is ESP-IDF-free;
+  `test/host/test_health.py` runs its C test and validates its JSON against
+  the OpenAPI schemas.
+- **Contract suite:** `test/contract/` checks a live camera against
+  `docs/api/camera-openapi.yaml` (ping, `/health`, `/api/v1/health`, `/`, MCP
+  `tools/list`). It runs only when `CAMBOT_HOST` is set; the password comes
+  from `CAMBOT_TOKEN` or the companion's token store and is never printed:
+  `CAMBOT_HOST=cambot-ab12.local python -m pytest test/contract`.
 - **HIL:** manual scripts against a flashed board and a running registrar.
 - **CI:** `.github/workflows/ci.yml` runs the host tests and builds the
   `release` and `dev-seed` firmware on every pull request and on `main`,

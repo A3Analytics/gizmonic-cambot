@@ -73,6 +73,20 @@ static char latest[4096];
 static const char *openai_key = "";
 static const char *jev_key = "";
 static int frames_today;
+static char model_error[24];
+static time_t model_error_at;
+
+static void note_model_error(const char *code) {
+    snprintf(model_error, sizeof model_error, "%s", code);
+    model_error_at = time(NULL);
+}
+
+void cambot_index_model_use(int *used, int *cap, char *last_error, size_t error_cap, int64_t *last_error_at) {
+    *used = frames_today;
+    *cap = BUDGET_FRAMES;
+    snprintf(last_error, error_cap, "%s", model_error);
+    *last_error_at = model_error[0] ? (int64_t)model_error_at : 0;
+}
 static time_t budget_day;
 static volatile bool index_enabled;
 static volatile bool jev_enabled;
@@ -855,6 +869,7 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
     }
     wrote = cambot_jev_request(body, (size_t)body_cap, CAMBOT_JEV_MODEL, photo, assets, asset_count, outgoing, count);
     if (wrote < 0 || cambot_llm_jev_post(jev_key, body, response, 8192) != ESP_OK) {
+        note_model_error("watch_failed");
         goto done;
     }
     root = cJSON_Parse(response);
@@ -1180,6 +1195,9 @@ static void flush_batch(keyframe_t *batch, int count) {
                                        response, sizeof response) == ESP_OK) {
                     caption = parse_caption(response);
                 }
+            }
+            if (!caption && index_enabled) {
+                note_model_error("caption_failed");
             }
         }
         if (!either_index()) {

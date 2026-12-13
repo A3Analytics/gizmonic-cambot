@@ -34,6 +34,7 @@
 #include "cambot_recorder.h"
 #include "cambot_time.h"
 #include "esp_app_desc.h"
+#include "health_http.h"
 #include "mdns_service.h"
 #include "setup_page.h"
 
@@ -681,6 +682,7 @@ static void start_http(void) {
     httpd_uri_t priv_post = {.uri = "/api/v1/privacy", .method = HTTP_POST, .handler = privacy_post};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_get));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_post));
+    cambot_health_http_register(server, camera_id, &config, authorized);
     cambot_http_register(server, config.api_token);
     printf("httpd=ok port=80\n");
 }

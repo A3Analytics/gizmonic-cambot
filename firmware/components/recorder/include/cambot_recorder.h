@@ -28,6 +28,16 @@ void cambot_http_register(httpd_handle_t server, const char *bearer_token);
  * sensor did not start at boot. */
 void cambot_status_set_camera_ok(bool ok);
 bool cambot_sd_ready(void);
+/* Card size in MB; false when the card is not mounted or cannot be read. */
+bool cambot_sd_space(uint32_t *free_mb, uint32_t *total_mb);
+/* Hour folders of video on the card (rec/<day>/<hour>, not rec/unsynced);
+ * -1 when the card cannot be read. Lists directories only. */
+int cambot_recorder_hours_kept(void);
+bool cambot_status_camera_ok(void);
+/* Indexed frames today and the daily cap, and the last model failure: a short
+ * code (caption_failed or watch_failed), empty for none, and when (Unix s). */
+void cambot_index_model_use(int *frames_today, int *frames_cap, char *last_error, size_t error_cap,
+                            int64_t *last_error_at);
 SemaphoreHandle_t cambot_recorder_lock(void);
 
 /* Copy the newest recorded JPEG for preview. False until the first frame. */

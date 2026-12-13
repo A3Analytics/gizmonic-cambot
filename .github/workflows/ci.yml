@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: python -m pip install pytest pillow
+        run: python -m pip install pytest pillow jsonschema pyyaml
       - name: Run host tests (C tests build with AddressSanitizer and UBSan)
         # Tests marked live call real model providers and run elsewhere.
         run: python -m pytest -q -m "not live"
