@@ -37,25 +37,55 @@ def config_dir() -> Path:
 def normalize_host(raw: str) -> str:
     """Accept an IP address or a hostname, with an optional port.
 
-    Returns host or host:port. Raises ValueError for anything else, including
-    URLs with a scheme or a path, so a stored host cannot carry a path.
+    Returns host or host:port; IPv6 addresses come back in brackets
+    ([2001:db8::1] or [2001:db8::1]:8080). Raises ValueError for anything
+    else, including URLs with a scheme or a path, so a stored host cannot
+    carry a path, and IPv6 link-local addresses, which need an interface.
     """
     value = raw.strip()
     if not value:
         raise ValueError("Enter the camera's IP address or name.")
-    if "://" in value or "/" in value or "@" in value or " " in value:
+    if "://" in value or "/" in value or "@" in value or " " in value or "%" in value:
         raise ValueError("Enter only the address, for example 192.168.1.42 or cambot-ab12.local.")
     host, port = value, ""
-    if value.count(":") == 1:
+    if value.startswith("["):
+        host, _, rest = value[1:].partition("]")
+        if rest:
+            if not rest.startswith(":"):
+                raise ValueError("That is not an IP address or a host name.")
+            port = rest[1:]
+    elif value.count(":") == 1:
         host, port = value.split(":")
-        if not port.isdigit() or not 0 < int(port) < 65536:
-            raise ValueError("The port must be a number from 1 to 65535.")
+    if port and (not port.isdigit() or not 0 < int(port) < 65536):
+        raise ValueError("The port must be a number from 1 to 65535.")
     try:
-        ip_address(host)
+        addr = ip_address(host)
     except ValueError:
-        if not _HOSTNAME.match(host):
+        if value.startswith("[") or not _HOSTNAME.match(host):
             raise ValueError("That is not an IP address or a host name.") from None
+        addr = None
+    if addr is not None and addr.version == 6:
+        if addr.is_link_local:
+            raise ValueError("Use the camera's IPv4 address or its name; IPv6 link-local addresses do not work here.")
+        host = f"[{addr}]"
+    elif value.startswith("["):
+        raise ValueError("That is not an IP address or a host name.")
     return f"{host}:{port}" if port else host
+
+
+def host_is_address(host: str) -> bool:
+    """True when a stored host is an IP address (with or without a port)."""
+    name = host[1:].partition("]")[0] if host.startswith("[") else host.rsplit(":", 1)[0]
+    try:
+        ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def mdns_name(camera_id: str) -> str:
+    """The camera's mDNS host name. Firmware uses its id as the host name."""
+    return f"{camera_id}.local"
 
 
 def valid_camera_id(value: str) -> bool:
@@ -68,6 +98,7 @@ class Camera:
     host: str
     name: str
     added: str
+    mdns: str = ""  # e.g. cambot-ab12.local, used to find it at a new address
 
 
 class CameraStore:
@@ -109,7 +140,9 @@ class CameraStore:
         cams = []
         for item in data.get("cameras", []):
             try:
-                cams.append(Camera(**{k: str(item[k]) for k in ("id", "host", "name", "added")}))
+                fields = {k: str(item[k]) for k in ("id", "host", "name", "added")}
+                fields["mdns"] = str(item.get("mdns") or mdns_name(fields["id"]))
+                cams.append(Camera(**fields))
             except (KeyError, TypeError):
                 continue
         return cams
@@ -130,6 +163,24 @@ class CameraStore:
             tokens = self._read(self.tokens_path)
             tokens[camera.id] = token
             self._write(self.tokens_path, tokens, private=True)
+
+    def update_host(self, camera_id: str, old_host: str, new_host: str) -> bool:
+        """Point a camera at a new address if it is still at old_host.
+
+        Returns False when the camera is gone or its host was changed since
+        (for example the user added it again). Tokens are not touched.
+        """
+        with self._lock:
+            data = self._read(self.cameras_path)
+            cams = data.get("cameras", [])
+            for item in cams:
+                if isinstance(item, dict) and item.get("id") == camera_id:
+                    if item.get("host") != old_host:
+                        return False
+                    item["host"] = new_host
+                    self._write(self.cameras_path, {"cameras": cams})
+                    return True
+            return False
 
     def remove(self, camera_id: str) -> bool:
         with self._lock:

@@ -60,7 +60,8 @@ function renderCameras() {
     btn.setAttribute("aria-current", String(cam.id === state.selected));
     const dot = document.createElement("span");
     dot.className = "dot " + (cam.online ? "on" : "off");
-    dot.title = cam.online ? "Online" : "Not answering";
+    dot.title = cam.online ? "Online"
+      : cam.searching ? "Not answering. Looking for it on the network…" : "Not answering";
     const text = document.createElement("span");
     text.textContent = cam.name;
     const host = document.createElement("span");
@@ -88,8 +89,12 @@ function renderMain() {
   stopLive();
   if (!cam) return;
   $("live-name").textContent = cam.name;
-  $("live-host").textContent = cam.fw ? `${cam.host} · firmware ${cam.fw}` : cam.host;
+  showLiveHost(cam);
   startLive(cam);
+}
+
+function showLiveHost(cam) {
+  $("live-host").textContent = cam.fw ? `${cam.host} · firmware ${cam.fw}` : cam.host;
 }
 
 // ---- live view ---------------------------------------------------------
@@ -307,7 +312,11 @@ async function loadCamerasQuietly() {
     const same = data.cameras.length === state.cameras.length &&
       data.cameras.every((c, i) => c.id === state.cameras[i].id);
     state.cameras = data.cameras;
-    if (same) renderCameras(); else await loadCameras();
+    if (!same) return await loadCameras();
+    renderCameras();
+    // The companion may have found the camera at a new address.
+    const cam = state.cameras.find((c) => c.id === state.selected);
+    if (cam && cam.fw) showLiveHost(cam);
   } catch { /* keep the last list */ }
 }
 

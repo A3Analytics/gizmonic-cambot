@@ -3,7 +3,9 @@
 Routes
   GET  /, /static/*                 UI bundle
   GET  /api/app                     version and whether mDNS discovery works
-  GET  /api/cameras                 saved cameras with online state
+  GET  /api/cameras                 saved cameras with online state; a camera
+                                    that does not answer is looked up again
+                                    by mDNS in the background (relocate.py)
   POST /api/cameras                 add a camera: {"host", "password"}
   DELETE /api/cameras/<id>          forget a camera and its token
   GET  /api/discover                cameras advertising _cambot._tcp
@@ -29,7 +31,8 @@ from importlib import resources
 from urllib.parse import urlsplit
 
 from cambot import __version__, camera, discovery
-from cambot.store import Camera, CameraStore, normalize_host, now_iso, valid_camera_id
+from cambot.relocate import Relocator
+from cambot.store import Camera, CameraStore, mdns_name, normalize_host, now_iso, valid_camera_id
 
 CLIENT_HEADER = "X-Cambot-Client"
 MAX_BODY = 256 * 1024
@@ -48,6 +51,7 @@ class CompanionServer(ThreadingHTTPServer):
 
     def __init__(self, port: int, store: CameraStore) -> None:
         self.store = store
+        self.relocator = Relocator(store)
         super().__init__(("127.0.0.1", port), Handler)
 
     @property
@@ -172,7 +176,11 @@ class Handler(BaseHTTPRequestHandler):
                 online, fw = info.get("id") == cam.id, str(info.get("fw", ""))
             except camera.CameraError:
                 online, fw = False, ""
-            return {"id": cam.id, "name": cam.name, "host": cam.host, "online": online, "fw": fw}
+            if not online:
+                # Maybe the router gave it a new address; look in the background.
+                self.server.relocator.request(cam.id)
+            return {"id": cam.id, "name": cam.name, "host": cam.host, "online": online, "fw": fw,
+                    "searching": not online and self.server.relocator.searching(cam.id)}
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             out = list(pool.map(state, cams))
@@ -207,6 +215,7 @@ class Handler(BaseHTTPRequestHandler):
             host=host,
             name=str(data.get("name") or (existing.name if existing else camera_id))[:64],
             added=existing.added if existing else now_iso(),
+            mdns=mdns_name(camera_id),
         )
         self.server.store.save(cam, password)
         self._json(200, {"id": cam.id, "name": cam.name, "host": cam.host, "online": True,
@@ -249,6 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                 timeout=30.0 if path == "/mcp" else 8.0,
             )
         except camera.CameraError as exc:
+            if exc.status == 502:
+                self.server.relocator.request(camera_id)
             return self._error(exc.status, str(exc))
         headers = dict(resp.headers)
         ctype = headers.pop("Content-Type", "application/octet-stream")

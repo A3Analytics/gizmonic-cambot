@@ -46,8 +46,15 @@ Set `CAMBOT_HOME` to use another folder.
 ## What works so far
 
 - Add a camera by address and password, forget it, see which cameras answer.
-- mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). A
-  found camera is saved by its IP address; if that changes, add it again.
+- mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
+  lists IPv4 addresses first and never offers an IPv6 link-local address.
+- A camera keeps working when the router gives it a new IP address. Cameras
+  are saved by address and by mDNS name (`cambot-xxxx.local`). When a camera
+  saved by address stops answering, the companion looks it up by name in the
+  background (zeroconf if installed, else the system's `.local` resolver),
+  checks that the same camera id answers there, and updates `cameras.json`.
+  It looks each camera up at most every 30 s, and the list shows it online
+  again on its next refresh. A camera added by name is not looked up again.
 - Live view: a masked frame about every 2 s, the masking badge, "Updated N s
   ago", a stale state when the camera stops answering, an aim grid. Polling
   pauses while the tab is hidden. Checked against a camera on 13 Dec 2026:
