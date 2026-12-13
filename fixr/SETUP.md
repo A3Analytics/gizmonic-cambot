@@ -202,6 +202,12 @@ minutes. If the network does not join within 30 seconds, the script prints
 network. `--info` shows the camera's state and prints a fresh link. Without
 `--ssid` it lists the networks the camera can see and asks which one.
 
+**Then check the name.** The boot log shows
+`mdns=ok host=cambot-ab12.local service=_cambot._tcp configured=1`, and
+`curl http://cambot-ab12.local/api/v1/ping` returns the camera id and firmware
+version. On macOS, `dns-sd -B _cambot._tcp` lists the camera. If the name does
+not resolve, use the IP address from the Improv output (see the S6 table).
+
 *Fallback without a computer:* hold **BOOT** for 5 seconds after power-on.
 The camera opens a Wi-Fi network `Cambot-Setup-XXXX`. Join it from a phone and
 use the page at `http://192.168.4.1`.

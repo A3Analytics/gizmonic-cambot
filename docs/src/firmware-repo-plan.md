@@ -206,8 +206,8 @@ the setup routes take a one-time setup code instead.
 
 **Not implemented yet** (still in the October wishlist): live MJPEG stream
 URL, `clip.avi`, `POST /api/v1/ask`, `POST /api/v1/marks`, `GET /api/v1/events`
-poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
-`_cambot._tcp`, SoftAP and Bluetooth Improv provisioning.
+poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, SoftAP and
+Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
 
 ## 9. Provisioning and configuration (today)
 
@@ -246,8 +246,12 @@ poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, mDNS
 - **Host secrets.** `CAMBOT_CAMERA_PASSWORD`, `CAMBOT_WIFI_PASSWORD`,
   `CAMBOT_MODEL_KEY` via environment or `fixr/run/secrets.env`.
 
-Planned: Bluetooth Improv in setup mode, SoftAP portal, mDNS, factory reset,
-token rotation via a `cambot` CLI, browser flasher.
+- **mDNS.** The camera answers at `cambot-XXXX.local` and advertises
+  `_cambot._tcp` with TXT `id`, `fw` and `configured`; the companion app finds
+  it this way (section 14.7).
+
+Planned: Bluetooth Improv in setup mode, SoftAP portal, factory reset,
+token rotation, browser flasher.
 
 ## 10. Registrar (LAN host)
 
@@ -278,7 +282,7 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 |---|---|---|
 | M0 | IDF project, FORIOT pins, camera, SD | **Done** |
 | M1 | Recorder, eviction, REST frame/status/recordings/clips | **Done** |
-| M2 | Improv, SoftAP, `cambot` CLI, web flasher | Improv serial, setup code and setup page done and checked on hardware; Bluetooth, SoftAP, mDNS, CLI and web flasher planned |
+| M2 | Improv, SoftAP, mDNS, `cambot` companion, web flasher | Improv serial, setup code and setup page, mDNS and the shared masked live frame done and checked on hardware; the companion finds the camera by mDNS and shows masked live view. Bluetooth, SoftAP, first-run setup in the companion and web flasher planned |
 | M3 | Motion, on-device GPT + JEV, nouls, registrar live UI | **Done** |
 | M4a | MCP on camera; registrar ask + SQLite history | **Done** |
 | M4b | On-board `/ask`, marks, richer index/events HTTP | Planned |
@@ -298,7 +302,8 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 - Printable kit changes go through the generators, exports and
   `manifest.json` together.
 - Ask before formatting an SD card, erasing flash or rotating a token.
-- Until M2 ships, do not invent `cambot` CLI commands; follow `fixr/SETUP.md`.
+- Do not invent `cambot` commands. The companion app (`companion/`) has only
+  what its README lists; for setup, follow `fixr/SETUP.md`.
 - Every image that leaves the device goes through `cambot_privacy_filter()`
   (section 14), and a frame that cannot be checked is not sent.
 
