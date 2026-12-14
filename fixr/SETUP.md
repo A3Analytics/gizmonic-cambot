@@ -9,8 +9,10 @@ date: "Guide rev A · targets firmware v0.x · October 2026"
 <strong>Status.</strong> This guide describes the v1 setup flow planned in the
 repository plan. Commands under <code>cambot</code> ship with milestone M2
 and are not in this repository yet. Until then, flash the setup test in
-<code>firmware/</code>. It joins Wi-Fi and registers with the registrar on
-this computer. Do not invent <code>cambot</code> commands.
+<code>firmware/</code> with a <code>secrets.h</code> (the dev-seed build). It
+joins Wi-Fi and registers with the registrar on this computer. A release build
+(no <code>secrets.h</code>) never registers; the cambot app finds it by mDNS.
+Do not invent <code>cambot</code> commands.
 </div>
 
 ## Proven on
@@ -234,7 +236,7 @@ to confirm the camera works.
 |---|---|
 | `"sd.state": "none"` | Card not seated. Unplug the board, reseat the card, replug. |
 | `"sd.state": "unformatted"` | ⚠ With the user's OK: `cambot sd format cambot-ab12 --confirm`. This erases the card. |
-| `"time.synced": false` after 2 minutes | The network blocks NTP. Set `cambot config set time.ntp <server>`, or use the router's address. |
+| `"time_synced": false` after 2 minutes | The camera tries the NTP server from the router, then `pool.ntp.org` and `time.google.com`, then after 30 s the `Date` header of plain-HTTP connectivity checks. If none works, the network blocks both: opening the cambot app sets the camera's clock from the phone or computer (`"time_source": "companion"`). The boot log shows `time=http_fail` lines for each failed web check. |
 | Image green or tinted | Normal for the first few seconds after boot; snap again |
 | Image black or `camera=fail` | Unplug. Reseat the camera flex cable (contacts toward the board) and the module. |
 | `mdns` name does not resolve | Use the IP from S5. Windows without Bonjour, and some routers, block mDNS. |

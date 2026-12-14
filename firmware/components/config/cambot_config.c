@@ -5,21 +5,28 @@
 
 #include <string.h>
 
-#define FIELD(name, is_secret) \
-    { #name, offsetof(cambot_config_t, name), sizeof(((cambot_config_t *)0)->name), is_secret }
+#define FIELD(name, is_secret, is_seed) \
+    { #name, offsetof(cambot_config_t, name), sizeof(((cambot_config_t *)0)->name), is_secret, is_seed }
 
 static const cambot_config_field_t FIELDS[] = {
-    FIELD(wifi_ssid, false),
-    FIELD(wifi_password, true),
-    FIELD(api_token, true),
-    FIELD(registrar_url, false),
-    FIELD(tz, false),
-    FIELD(orientation, false),
-    FIELD(face_mask, false),
-    FIELD(face_model, false),
-    FIELD(openai_key, true),
-    FIELD(anthropic_key, true),
-    FIELD(jev_key, true),
+    FIELD(wifi_ssid, false, true),
+    FIELD(wifi_password, true, true),
+    FIELD(api_token, true, true),
+    FIELD(registrar_url, false, true),
+    FIELD(tz, false, true),
+    FIELD(orientation, false, true),
+    FIELD(face_mask, false, true),
+    FIELD(face_model, false, true),
+    FIELD(openai_key, true, true),
+    FIELD(anthropic_key, true, true),
+    FIELD(jev_key, true, true),
+    FIELD(name, false, false),
+    FIELD(scene, false, false),
+    FIELD(idx_active_s, false, false),
+    FIELD(idx_idle_s, false, false),
+    FIELD(idx_motion, false, false),
+    FIELD(caption_model, false, false),
+    FIELD(daily_cap, false, false),
 };
 
 #define FIELD_COUNT (sizeof FIELDS / sizeof FIELDS[0])
@@ -49,6 +56,11 @@ void cambot_config_defaults(cambot_config_t *cfg) {
     strcpy(cfg->orientation, "rotate180"); /* the case holds the sensor upside down */
     strcpy(cfg->face_mask, "on");
     strcpy(cfg->face_model, "accurate");
+    strcpy(cfg->idx_active_s, "3");
+    strcpy(cfg->idx_idle_s, "60");
+    strcpy(cfg->idx_motion, "10");
+    strcpy(cfg->caption_model, "gpt-4.1-mini");
+    strcpy(cfg->daily_cap, "5000");
 }
 
 /* Printable ASCII with no spaces: tokens, keys. */
@@ -89,6 +101,85 @@ static bool is_tz(const char *s) {
         char c = *s;
         bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' ||
                   c == '_' || c == '-' || c == '+';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Decimal digits, no sign, no leading zero (except "0"), within [lo, hi]. */
+static bool parse_uint(const char *s, long lo, long hi, long *out) {
+    long v = 0;
+    if (!*s || (s[0] == '0' && s[1])) {
+        return false;
+    }
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || v > 1000000) {
+            return false;
+        }
+        v = v * 10 + (*s - '0');
+    }
+    if (v < lo || v > hi) {
+        return false;
+    }
+    if (out) {
+        *out = v;
+    }
+    return true;
+}
+
+/* Well-formed UTF-8 with no control characters (tab and newline allowed
+ * only when multiline). */
+static bool is_text(const char *s, bool multiline) {
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        unsigned c = *p;
+        if (c < 0x80) {
+            if (c == 0x7f || (c < ' ' && !(multiline && (c == '\n' || c == '\t')))) {
+                return false;
+            }
+            p++;
+            continue;
+        }
+        int more;
+        unsigned cp;
+        if (c >= 0xc2 && c <= 0xdf) {
+            more = 1;
+            cp = c & 0x1f;
+        } else if (c >= 0xe0 && c <= 0xef) {
+            more = 2;
+            cp = c & 0x0f;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            more = 3;
+            cp = c & 0x07;
+        } else {
+            return false;
+        }
+        for (int i = 1; i <= more; i++) {
+            if ((p[i] & 0xc0) != 0x80) {
+                return false;
+            }
+            cp = (cp << 6) | (p[i] & 0x3f);
+        }
+        /* Overlong forms, surrogates, and code points past U+10FFFF. */
+        if ((more == 2 && cp < 0x800) || (more == 3 && (cp < 0x10000 || cp > 0x10ffff)) ||
+            (cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0x80 && cp <= 0x9f)) {
+            return false;
+        }
+        p += more + 1;
+    }
+    return true;
+}
+
+static bool is_model_name(const char *s) {
+    if (!*s) {
+        return false;
+    }
+    for (; *s; s++) {
+        char c = *s;
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                  c == '_' || c == ':' || c == '/' || c == '-';
         if (!ok) {
             return false;
         }
@@ -148,6 +239,31 @@ cambot_config_err_t cambot_config_check(const char *key, const char *value) {
         bool v, m;
         return cambot_orientation_parse(value, &v, &m) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
     }
+    if (strcmp(key, "name") == 0) {
+        /* Empty means "use the camera id". No leading or trailing space. */
+        if (len && (value[0] == ' ' || value[len - 1] == ' ')) {
+            return CAMBOT_CONFIG_BAD_VALUE;
+        }
+        return is_text(value, false) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "scene") == 0) {
+        return is_text(value, true) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "idx_active_s") == 0) {
+        return parse_uint(value, 1, 600, NULL) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "idx_idle_s") == 0) {
+        return parse_uint(value, 0, 86400, NULL) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "idx_motion") == 0) {
+        return parse_uint(value, 1, 1000, NULL) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "daily_cap") == 0) {
+        return parse_uint(value, 0, 100000, NULL) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
+    if (strcmp(key, "caption_model") == 0) {
+        return is_model_name(value) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
+    }
     /* api_token and the model keys: empty, or printable without spaces. */
     return is_token(value) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
 }
@@ -196,6 +312,9 @@ bool cambot_config_wifi_ready(const cambot_config_t *cfg) {
 uint32_t cambot_config_hash(const cambot_config_t *cfg) {
     uint32_t h = 2166136261u;
     for (size_t i = 0; i < FIELD_COUNT; i++) {
+        if (!FIELDS[i].seed) {
+            continue;
+        }
         const unsigned char *p = (const unsigned char *)cfg + FIELDS[i].offset;
         /* Hash up to and including the terminator so "ab"+"c" != "a"+"bc". */
         size_t n = 0;
@@ -247,4 +366,40 @@ bool cambot_orientation_parse(const char *name, bool *vflip, bool *hmirror) {
         }
     }
     return false;
+}
+
+long cambot_config_int(const cambot_config_t *cfg, const char *key) {
+    static const char *const NUMERIC[] = {"idx_active_s", "idx_idle_s", "idx_motion", "daily_cap"};
+    long v;
+    for (size_t i = 0; i < sizeof NUMERIC / sizeof NUMERIC[0]; i++) {
+        if (key && strcmp(key, NUMERIC[i]) == 0) {
+            return parse_uint(cambot_config_get(cfg, key), 0, 1000000, &v) ? v : -1;
+        }
+    }
+    return -1;
+}
+
+const char *cambot_config_key_field(const char *api_name) {
+    static const char *const MAP[][2] = {
+        {"openai", "openai_key"},
+        {"anthropic", "anthropic_key"},
+        {"jev", "jev_key"},
+    };
+    for (size_t i = 0; api_name && i < sizeof MAP / sizeof MAP[0]; i++) {
+        if (strcmp(api_name, MAP[i][0]) == 0) {
+            return MAP[i][1];
+        }
+    }
+    return NULL;
+}
+
+bool cambot_config_key_last4(const char *key, char out[5]) {
+    out[0] = '\0';
+    size_t len = key ? strlen(key) : 0;
+    if (len < 16) {
+        return false;
+    }
+    memcpy(out, key + len - 4, 4);
+    out[4] = '\0';
+    return true;
 }

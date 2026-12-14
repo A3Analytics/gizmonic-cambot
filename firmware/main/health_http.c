@@ -3,9 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <time.h>
 
 #include "auth_http.h"
+#include "cJSON.h"
 #include "cambot_health.h"
 #include "cambot_privacy.h"
 #include "cambot_recorder.h"
@@ -24,7 +26,7 @@ static bool (*is_authorized)(httpd_req_t *req);
 static void gather(cambot_health_t *h, bool detail) {
     memset(h, 0, sizeof *h);
     snprintf(h->id, sizeof h->id, "%s", id);
-    snprintf(h->name, sizeof h->name, "%s", id);
+    snprintf(h->name, sizeof h->name, "%s", cfg && cfg->name[0] ? cfg->name : id);
     snprintf(h->fw, sizeof h->fw, "%s", esp_app_get_description()->version);
     h->uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
     wifi_ap_record_t ap;
@@ -33,6 +35,7 @@ static void gather(cambot_health_t *h, bool detail) {
         h->rssi = ap.rssi;
     }
     h->time_synced = cambot_time_synced();
+    snprintf(h->time_source, sizeof h->time_source, "%s", cambot_time_source_name(cambot_time_source()));
     h->sd_present = cambot_sd_ready();
     h->sd_ok = cambot_sd_space(&h->sd_free_mb, &h->sd_total_mb);
     h->camera_ok = cambot_status_camera_ok();
@@ -102,6 +105,62 @@ static esp_err_t root_get(httpd_req_t *req) {
     return err;
 }
 
+static esp_err_t json_reply(httpd_req_t *req, const char *status, const char *body) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+/* A JSON integer in [lo, hi]; cJSON keeps numbers as doubles, which hold
+ * Unix ms exactly. */
+static bool json_int(const cJSON *item, double lo, double hi, int64_t *out) {
+    if (!cJSON_IsNumber(item)) {
+        return false;
+    }
+    double v = item->valuedouble;
+    if (!(v >= lo && v <= hi) || floor(v) != v) {
+        return false;
+    }
+    *out = (int64_t)v;
+    return true;
+}
+
+/* POST /api/v1/time {"epoch_s": 1797273005, "ms": 250}: set the clock from
+ * the companion (P-4, A-11). Applied when the clock is unset, when it came
+ * from HTTP or the companion and is more than 1 s off, or when it came from
+ * NTP and is more than 60 s off (cambot_timesync.h). */
+static esp_err_t time_post(httpd_req_t *req) {
+    if (!is_authorized(req)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    char raw[128];
+    if (!cambot_auth_read_body(req, raw, sizeof raw)) {
+        return json_reply(req, "400 Bad Request", "{\"error\":\"body\"}");
+    }
+    cJSON *body = cJSON_Parse(raw);
+    int64_t epoch_s = 0, ms = 0;
+    cJSON *ms_item = body ? cJSON_GetObjectItem(body, "ms") : NULL;
+    bool ok = cJSON_IsObject(body) && json_int(cJSON_GetObjectItem(body, "epoch_s"), 0, 1e11, &epoch_s) &&
+              (!ms_item || json_int(ms_item, 0, 999, &ms));
+    cJSON_Delete(body);
+    if (!ok) {
+        return json_reply(req, "400 Bad Request", "{\"error\":\"body\"}");
+    }
+    if (!cambot_time_plausible(epoch_s)) {
+        return json_reply(req, "400 Bad Request", "{\"error\":\"time\"}");
+    }
+    int64_t offset = 0;
+    cambot_time_verdict_t verdict = cambot_time_set_from_companion(epoch_s * 1000 + ms, &offset);
+    char out[160];
+    snprintf(out, sizeof out,
+             "{\"result\":\"%s\",\"applied\":%s,\"source\":\"%s\",\"offset_ms\":%lld}",
+             cambot_time_verdict_name(verdict), verdict == CAMBOT_TIME_APPLY ? "true" : "false",
+             cambot_time_source_name(cambot_time_source()), (long long)offset);
+    return json_reply(req, "200 OK", out);
+}
+
 void cambot_health_http_register(httpd_handle_t server, const char *camera_id, const cambot_config_t *config,
                                  bool (*authorized)(httpd_req_t *req)) {
     id = camera_id;
@@ -111,6 +170,7 @@ void cambot_health_http_register(httpd_handle_t server, const char *camera_id, c
         {.uri = "/", .method = HTTP_GET, .handler = root_get},
         {.uri = "/health", .method = HTTP_GET, .handler = health_get},
         {.uri = "/api/v1/health", .method = HTTP_GET, .handler = api_health_get},
+        {.uri = "/api/v1/time", .method = HTTP_POST, .handler = time_post},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));

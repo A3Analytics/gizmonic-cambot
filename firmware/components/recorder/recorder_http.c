@@ -9,6 +9,7 @@
 #include <strings.h>
 #include <stdbool.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "cJSON.h"
 #include "esp_camera.h"
@@ -16,6 +17,8 @@
 #include "esp_http_server.h"
 #include "mbedtls/base64.h"
 #include "cambot_clock.h"
+#include "cambot_idx.h"
+#include "cambot_noul_check.h"
 #include "cambot_privacy.h"
 #include "cambot_time.h"
 
@@ -150,8 +153,8 @@ static void read_idx_file(const char *path, frame_fn fn, void *ctx) {
         memcpy(&t_ms, raw, 8);
         memcpy(&offset, raw + 8, 4);
         memcpy(&length, raw + 12, 4);
-        if (t_ms == 0) {
-            continue;
+        if (!cambot_idx_dated(t_ms)) {
+            continue; /* recorded before the clock was set */
         }
         fn(mjpg, t_ms, offset, length, ctx);
     }
@@ -777,60 +780,6 @@ static char *read_body_limit(httpd_req_t *req, size_t limit) {
     return body;
 }
 
-static int plain_id(const char *text) {
-    size_t length;
-    if (!text || !text[0]) {
-        return 0;
-    }
-    length = strlen(text);
-    if (length > 31) {
-        return 0;
-    }
-    for (size_t i = 0; i < length; i++) {
-        char ch = text[i];
-        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' ||
-              ch == '-')) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int short_text(const char *text, size_t cap) {
-    return text && text[0] && strlen(text) < cap;
-}
-
-static int hex_color(const char *text) {
-    if (!text || text[0] != '#' || strlen(text) != 7) {
-        return 0;
-    }
-    for (int i = 1; i < 7; i++) {
-        char ch = text[i];
-        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int https_url(const char *url) {
-    size_t length;
-    if (!url || strncmp(url, "https://", 8) != 0) {
-        return 0;
-    }
-    length = strlen(url);
-    if (length < 12 || length > 299) {
-        return 0;
-    }
-    for (size_t i = 0; i < length; i++) {
-        unsigned char ch = (unsigned char)url[i];
-        if (ch <= ' ' || ch == '"' || ch == '\\') {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 static int names_include(cJSON *array, const char *name) {
     cJSON *item = NULL;
     cJSON_ArrayForEach(item, array) {
@@ -849,7 +798,7 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
     if (!cJSON_IsArray(root)) {
         return "json array required";
     }
-    if (cJSON_GetArraySize(root) > 8) {
+    if (cJSON_GetArraySize(root) > CAMBOT_NOUL_MAX) {
         return "too many nouls";
     }
     clean = cJSON_CreateArray();
@@ -874,9 +823,10 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
         name = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"));
         label = cJSON_GetStringValue(cJSON_GetObjectItem(item, "label"));
         instructions = cJSON_GetStringValue(cJSON_GetObjectItem(item, "instructions"));
-        if (!plain_id(name) || !short_text(label, 96) || !short_text(instructions, 240)) {
+        if (!cambot_noul_name_ok(name) || !cambot_noul_text_ok(label, CAMBOT_NOUL_LABEL_CAP) ||
+            !cambot_noul_text_ok(instructions, CAMBOT_NOUL_TEXT_CAP)) {
             cJSON_Delete(clean);
-            return "noul name, label, and instructions are required";
+            return "noul name (not \"test\"), label, and instructions are required";
         }
         if (names_include(clean, name)) {
             cJSON_Delete(clean);
@@ -894,7 +844,7 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
             cJSON_Delete(clean);
             return "examples must be a list";
         }
-        if (cJSON_IsArray(examples) && cJSON_GetArraySize(examples) > 4) {
+        if (cJSON_IsArray(examples) && cJSON_GetArraySize(examples) > CAMBOT_NOUL_EXAMPLE_MAX) {
             cJSON_Delete(copy);
             cJSON_Delete(clean);
             return "too many examples";
@@ -903,12 +853,12 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
             const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(example, "id"));
             const char *polarity = cJSON_GetStringValue(cJSON_GetObjectItem(example, "polarity"));
             cJSON *one;
-            if (!plain_id(id)) {
+            if (!cambot_noul_id_ok(id)) {
                 cJSON_Delete(copy);
                 cJSON_Delete(clean);
                 return "example id is invalid";
             }
-            if (!polarity || (strcmp(polarity, "yes") != 0 && strcmp(polarity, "no") != 0)) {
+            if (!cambot_noul_polarity_ok(polarity)) {
                 cJSON_Delete(copy);
                 cJSON_Delete(clean);
                 return "example polarity must be yes or no";
@@ -925,20 +875,20 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
             const char *box_instructions = cJSON_GetStringValue(cJSON_GetObjectItem(box, "instructions"));
             cJSON *copied = cJSON_CreateObject();
             int on = cJSON_IsTrue(enabled);
-            if (box_instructions && strlen(box_instructions) >= 240) {
+            if (box_instructions && strlen(box_instructions) >= CAMBOT_NOUL_TEXT_CAP) {
                 cJSON_Delete(copied);
                 cJSON_Delete(copy);
                 cJSON_Delete(clean);
                 return "box instructions are too long";
             }
-            if (on && !short_text(box_instructions, 240)) {
+            if (on && !cambot_noul_text_ok(box_instructions, CAMBOT_NOUL_TEXT_CAP)) {
                 cJSON_Delete(copied);
                 cJSON_Delete(copy);
                 cJSON_Delete(clean);
                 return "box instructions are required";
             }
             cJSON_AddBoolToObject(copied, "enabled", on);
-            cJSON_AddStringToObject(copied, "color", hex_color(color) ? color : "#16a34a");
+            cJSON_AddStringToObject(copied, "color", cambot_noul_color_ok(color) ? color : "#16a34a");
             cJSON_AddStringToObject(copied, "instructions", box_instructions ? box_instructions : "");
             cJSON_AddItemToObject(copy, "box", copied);
         }
@@ -947,7 +897,7 @@ static const char *nouls_clean(cJSON *root, cJSON **out) {
         if (url && url[0]) {
             const char *when = cJSON_GetStringValue(cJSON_GetObjectItem(alert, "when"));
             cJSON *copied;
-            if (!https_url(url)) {
+            if (!cambot_noul_url_ok(url)) {
                 cJSON_Delete(copy);
                 cJSON_Delete(clean);
                 return "alert url must be https";
@@ -994,6 +944,324 @@ static esp_err_t nouls_get(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     err = httpd_resp_sendstr(req, raw);
     free(raw);
+    return err;
+}
+
+/* ---- One noul at a time (P-1) ---- */
+
+static esp_err_t json_reply(httpd_req_t *req, const char *status, const char *body) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+/* {"error":code,"detail":detail}; detail is one of nouls_clean's fixed
+ * messages, so it needs no escaping beyond quotes. */
+static esp_err_t json_error(httpd_req_t *req, const char *status, const char *code, const char *detail) {
+    char body[192];
+    if (detail) {
+        cJSON *obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(obj, "error", code);
+        cJSON_AddStringToObject(obj, "detail", detail);
+        char *printed = obj ? cJSON_PrintUnformatted(obj) : NULL;
+        cJSON_Delete(obj);
+        snprintf(body, sizeof body, "%s", printed ? printed : "{\"error\":\"noul\"}");
+        free(printed);
+    } else {
+        snprintf(body, sizeof body, "{\"error\":\"%s\"}", code);
+    }
+    return json_reply(req, status, body);
+}
+
+/* The stored list, or an empty array when there is none. NULL when the file
+ * cannot be read or parsed. */
+static cJSON *nouls_load(void) {
+    FILE *file = fopen(CAMBOT_NOULS_JSON, "rb");
+    if (!file) {
+        return cJSON_CreateArray();
+    }
+    char *raw = malloc(32769);
+    if (!raw) {
+        fclose(file);
+        return NULL;
+    }
+    size_t got = fread(raw, 1, 32768, file);
+    fclose(file);
+    raw[got] = '\0';
+    cJSON *list = cJSON_Parse(raw);
+    free(raw);
+    if (!cJSON_IsArray(list)) {
+        cJSON_Delete(list);
+        return NULL;
+    }
+    return list;
+}
+
+/* Write a cleaned list atomically. */
+static bool nouls_write(cJSON *clean) {
+    char *printed = cJSON_PrintUnformatted(clean);
+    if (!printed) {
+        return false;
+    }
+    mkdir(CAMBOT_ROOT, 0775);
+    FILE *file = fopen(CAMBOT_NOULS_JSON ".tmp", "wb");
+    bool ok = file && fputs(printed, file) >= 0;
+    if (file) {
+        ok = fclose(file) == 0 && ok;
+    }
+    free(printed);
+    if (!ok) {
+        return false;
+    }
+    remove(CAMBOT_NOULS_JSON);
+    return rename(CAMBOT_NOULS_JSON ".tmp", CAMBOT_NOULS_JSON) == 0;
+}
+
+static int noul_index(cJSON *list, const char *name) {
+    int i = 0;
+    cJSON *item = NULL;
+    cJSON_ArrayForEach(item, list) {
+        const char *have = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"));
+        if (have && strcmp(have, name) == 0) {
+            return i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+/* "/api/v1/nouls/<name>" with nothing after the name. */
+static bool noul_name_from_uri(const httpd_req_t *req, char *name, size_t cap) {
+    const char *prefix = "/api/v1/nouls/";
+    size_t plen = strlen(prefix);
+    if (strncmp(req->uri, prefix, plen) != 0) {
+        return false;
+    }
+    const char *rest = req->uri + plen;
+    size_t len = strcspn(rest, "?");
+    if (len == 0 || len >= cap || memchr(rest, '/', len)) {
+        return false;
+    }
+    memcpy(name, rest, len);
+    name[len] = '\0';
+    return cambot_noul_id_ok(name);
+}
+
+/* Clean list, store it, and reply with the noul called name from the
+ * cleaned list. */
+static esp_err_t store_and_reply(httpd_req_t *req, cJSON *list, const char *name, const char *status) {
+    cJSON *clean = NULL;
+    const char *error = nouls_clean(list, &clean);
+    if (error) {
+        cJSON_Delete(clean);
+        return json_error(req, "400 Bad Request", "noul", error);
+    }
+    if (!nouls_write(clean)) {
+        cJSON_Delete(clean);
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    int at = noul_index(clean, name);
+    char *printed = at >= 0 ? cJSON_PrintUnformatted(cJSON_GetArrayItem(clean, at)) : NULL;
+    cJSON_Delete(clean);
+    if (!printed) {
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    esp_err_t err = json_reply(req, status, printed);
+    free(printed);
+    return err;
+}
+
+/* POST /api/v1/nouls: add one noul. */
+static esp_err_t noul_post(httpd_req_t *req) {
+    if (!authorized(req)) {
+        deny(req);
+        return ESP_OK;
+    }
+    char *raw = read_body_limit(req, 4096);
+    cJSON *item = raw ? cJSON_Parse(raw) : NULL;
+    free(raw);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"));
+    if (!cJSON_IsObject(item) || !cambot_noul_name_ok(name)) {
+        cJSON_Delete(item);
+        return json_error(req, "400 Bad Request", "noul", "noul name (not \"test\"), label, and instructions are required");
+    }
+    cJSON *list = nouls_load();
+    if (!list) {
+        cJSON_Delete(item);
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    if (noul_index(list, name) >= 0) {
+        cJSON_Delete(item);
+        cJSON_Delete(list);
+        return json_error(req, "409 Conflict", "exists", NULL);
+    }
+    if (cJSON_GetArraySize(list) >= CAMBOT_NOUL_MAX) {
+        cJSON_Delete(item);
+        cJSON_Delete(list);
+        return json_error(req, "409 Conflict", "full", NULL);
+    }
+    char saved[CAMBOT_NOUL_NAME_MAX + 1];
+    snprintf(saved, sizeof saved, "%s", name);
+    cJSON_AddItemToArray(list, item);
+    esp_err_t err = store_and_reply(req, list, saved, "201 Created");
+    cJSON_Delete(list);
+    return err;
+}
+
+static esp_err_t noul_get_one(httpd_req_t *req, const char *name) {
+    cJSON *list = nouls_load();
+    if (!list) {
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    int at = noul_index(list, name);
+    char *printed = at >= 0 ? cJSON_PrintUnformatted(cJSON_GetArrayItem(list, at)) : NULL;
+    cJSON_Delete(list);
+    if (!printed) {
+        return json_error(req, "404 Not Found", "noul", NULL);
+    }
+    esp_err_t err = json_reply(req, "200 OK", printed);
+    free(printed);
+    return err;
+}
+
+/* PUT /api/v1/nouls/<name>: replace one noul. The body's name, if any, must
+ * match the path; examples already stored stay on the card. */
+static esp_err_t noul_put_one(httpd_req_t *req, const char *name) {
+    char *raw = read_body_limit(req, 4096);
+    cJSON *item = raw ? cJSON_Parse(raw) : NULL;
+    free(raw);
+    if (!cJSON_IsObject(item)) {
+        cJSON_Delete(item);
+        return json_error(req, "400 Bad Request", "noul", "each noul must be an object");
+    }
+    const char *body_name = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"));
+    if (body_name && strcmp(body_name, name) != 0) {
+        cJSON_Delete(item);
+        return json_error(req, "400 Bad Request", "noul", "name must match the path");
+    }
+    if (!body_name) {
+        cJSON_AddStringToObject(item, "name", name);
+    }
+    cJSON *list = nouls_load();
+    if (!list) {
+        cJSON_Delete(item);
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    int at = noul_index(list, name);
+    if (at < 0) {
+        cJSON_Delete(item);
+        cJSON_Delete(list);
+        return json_error(req, "404 Not Found", "noul", NULL);
+    }
+    cJSON_ReplaceItemInArray(list, at, item);
+    esp_err_t err = store_and_reply(req, list, name, "200 OK");
+    cJSON_Delete(list);
+    return err;
+}
+
+static void remove_examples(const char *name) {
+    char dir[128];
+    snprintf(dir, sizeof dir, CAMBOT_ROOT "/nouls/%s", name);
+    DIR *d = opendir(dir);
+    if (!d) {
+        return;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(d)) != NULL) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        char file[192];
+        snprintf(file, sizeof file, "%s/%s", dir, entry->d_name);
+        unlink(file);
+    }
+    closedir(d);
+    rmdir(dir);
+}
+
+static esp_err_t noul_delete_one(httpd_req_t *req, const char *name) {
+    cJSON *list = nouls_load();
+    if (!list) {
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    int at = noul_index(list, name);
+    if (at < 0) {
+        cJSON_Delete(list);
+        return json_error(req, "404 Not Found", "noul", NULL);
+    }
+    cJSON_DeleteItemFromArray(list, at);
+    bool ok = nouls_write(list);
+    cJSON_Delete(list);
+    if (!ok) {
+        return json_error(req, "500 Internal Server Error", "store", NULL);
+    }
+    remove_examples(name);
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+/* POST /api/v1/nouls/test {"name":"tip"} or {"noul":{...}}: ask JEV about
+ * the current masked live frame. Nothing is stored and no alert fires. */
+static esp_err_t noul_test_post(httpd_req_t *req) {
+    char *raw = read_body_limit(req, 4096);
+    cJSON *body = raw ? cJSON_Parse(raw) : NULL;
+    free(raw);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(body, "name"));
+    cJSON *draft = cJSON_GetObjectItem(body, "noul");
+    cJSON *list = NULL;
+    cJSON *clean = NULL;
+    const char *error = NULL;
+    if (!cJSON_IsObject(body) || (!name == !cJSON_IsObject(draft))) {
+        cJSON_Delete(body);
+        return json_error(req, "400 Bad Request", "body", NULL);
+    }
+    if (name) {
+        list = nouls_load();
+        int at = list ? noul_index(list, name) : -1;
+        if (at < 0) {
+            cJSON_Delete(list);
+            cJSON_Delete(body);
+            return json_error(req, "404 Not Found", "noul", NULL);
+        }
+        clean = cJSON_DetachItemFromArray(list, at);
+        cJSON_Delete(list);
+    } else {
+        /* Validate the draft as a one-item list. */
+        cJSON *one = cJSON_CreateArray();
+        cJSON_AddItemToArray(one, cJSON_DetachItemFromObject(body, "noul"));
+        error = nouls_clean(one, &list);
+        cJSON_Delete(one);
+        if (error) {
+            cJSON_Delete(list);
+            cJSON_Delete(body);
+            return json_error(req, "400 Bad Request", "noul", error);
+        }
+        clean = cJSON_DetachItemFromArray(list, 0);
+        cJSON_Delete(list);
+    }
+    cJSON_Delete(body);
+    char *printed = clean ? cJSON_PrintUnformatted(clean) : NULL;
+    cJSON_Delete(clean);
+    if (!printed) {
+        return json_error(req, "500 Internal Server Error", "noul", NULL);
+    }
+    char *out = malloc(2048);
+    if (!out) {
+        free(printed);
+        return json_error(req, "503 Service Unavailable", "no_mem", NULL);
+    }
+    int status = cambot_noul_test(printed, out, 2048, 45000);
+    free(printed);
+    const char *line = status == 200   ? "200 OK"
+                       : status == 400 ? "400 Bad Request"
+                       : status == 409 ? "409 Conflict"
+                       : status == 502 ? "502 Bad Gateway"
+                       : status == 504 ? "504 Gateway Timeout"
+                       : status == 500 ? "500 Internal Server Error"
+                                       : "503 Service Unavailable";
+    esp_err_t err = json_reply(req, line, out);
+    free(out);
     return err;
 }
 
@@ -1075,7 +1343,7 @@ static int example_ids(const httpd_req_t *req, char *name, size_t name_cap, char
         return -1;
     }
     snprintf(id, id_cap, "%s", example);
-    if (!plain_id(name) || !plain_id(id)) {
+    if (!cambot_noul_id_ok(name) || !cambot_noul_id_ok(id)) {
         return -1;
     }
     return 0;
@@ -1096,6 +1364,9 @@ static esp_err_t noul_example_get(httpd_req_t *req) {
     if (!authorized(req)) {
         deny(req);
         return ESP_OK;
+    }
+    if (noul_name_from_uri(req, name, sizeof name)) {
+        return noul_get_one(req, name);
     }
     if (example_ids(req, name, sizeof name, id, sizeof id) != 0) {
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
@@ -1147,6 +1418,9 @@ static esp_err_t noul_example_put(httpd_req_t *req) {
         deny(req);
         return ESP_OK;
     }
+    if (noul_name_from_uri(req, name, sizeof name)) {
+        return noul_put_one(req, name);
+    }
     if (example_ids(req, name, sizeof name, id, sizeof id) != 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "example path is invalid");
         return ESP_OK;
@@ -1192,6 +1466,44 @@ static esp_err_t noul_example_put(httpd_req_t *req) {
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+/* DELETE /api/v1/nouls/<name> (the noul and its examples) or
+ * /api/v1/nouls/<name>/examples/<id> (one example image). */
+static esp_err_t noul_delete(httpd_req_t *req) {
+    char name[32];
+    char id[32];
+    char path[160];
+    if (!authorized(req)) {
+        deny(req);
+        return ESP_OK;
+    }
+    if (noul_name_from_uri(req, name, sizeof name)) {
+        return noul_delete_one(req, name);
+    }
+    if (example_ids(req, name, sizeof name, id, sizeof id) != 0) {
+        return json_error(req, "404 Not Found", "noul", NULL);
+    }
+    example_path(name, id, path, sizeof path);
+    if (unlink(path) != 0) {
+        return json_error(req, "404 Not Found", "example", NULL);
+    }
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+/* POST on /api/v1/nouls/<anything>: only /api/v1/nouls/test. */
+static esp_err_t noul_wild_post(httpd_req_t *req) {
+    if (!authorized(req)) {
+        deny(req);
+        return ESP_OK;
+    }
+    const char *test = "/api/v1/nouls/test";
+    size_t n = strlen(test);
+    if (strncmp(req->uri, test, n) != 0 || (req->uri[n] != '\0' && req->uri[n] != '?')) {
+        return json_error(req, "404 Not Found", "route", NULL);
+    }
+    return noul_test_post(req);
+}
+
 void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req_t *req)) {
     check_auth = authorized_fn;
     httpd_uri_t routes[] = {
@@ -1208,12 +1520,18 @@ void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req
         {.uri = "/api/v1/jev", .method = HTTP_POST, .handler = jev_post},
         {.uri = "/api/v1/nouls", .method = HTTP_GET, .handler = nouls_get},
         {.uri = "/api/v1/nouls", .method = HTTP_PUT, .handler = nouls_put},
+        {.uri = "/api/v1/nouls", .method = HTTP_POST, .handler = noul_post},
         {.uri = "/api/v1/nouls/*", .method = HTTP_GET, .handler = noul_example_get},
         {.uri = "/api/v1/nouls/*", .method = HTTP_PUT, .handler = noul_example_put},
+        {.uri = "/api/v1/nouls/*", .method = HTTP_POST, .handler = noul_wild_post},
+        {.uri = "/api/v1/nouls/*", .method = HTTP_DELETE, .handler = noul_delete},
         {.uri = "/mcp", .method = HTTP_POST, .handler = mcp_post},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
-        httpd_register_uri_handler(server, &routes[i]);
+        esp_err_t err = httpd_register_uri_handler(server, &routes[i]);
+        if (err != ESP_OK) {
+            printf("httpd=route_fail uri=%s err=%s\n", routes[i].uri, esp_err_to_name(err));
+        }
     }
     printf("httpd=routes recordings,clip,mcp\n");
 }

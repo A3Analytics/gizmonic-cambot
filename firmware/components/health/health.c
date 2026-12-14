@@ -106,8 +106,9 @@ static void put_common(out_t *o, const cambot_health_t *h) {
     } else {
         put(o, "null");
     }
-    put(o, ",\"time_synced\":%s,\"sd\":{\"present\":%s,\"ok\":%s,\"free_mb\":%lu,\"total_mb\":%lu}",
-        b(h->time_synced), b(h->sd_present), b(h->sd_ok), (unsigned long)(h->sd_ok ? h->sd_free_mb : 0),
+    put(o, ",\"time_synced\":%s,\"time_source\":", b(h->time_synced));
+    put_json_str(o, h->time_source[0] ? h->time_source : "none");
+    put(o, ",\"sd\":{\"present\":%s,\"ok\":%s,\"free_mb\":%lu,\"total_mb\":%lu}", b(h->sd_present), b(h->sd_ok), (unsigned long)(h->sd_ok ? h->sd_free_mb : 0),
         (unsigned long)(h->sd_ok ? h->sd_total_mb : 0));
     double fps = h->fps < 0 ? 0 : h->fps;
     put(o, ",\"camera_ok\":%s,\"recording\":%s,\"fps\":%.1f,\"face_mask\":%s,\"configured\":%s", b(h->camera_ok),
@@ -188,7 +189,17 @@ int cambot_health_html(const cambot_health_t *h, char *dst, size_t cap) {
         snprintf(text, sizeof text, "not connected");
     }
     row(&o, "Wi-Fi signal", text, h->have_rssi && h->rssi >= CAMBOT_HEALTH_WEAK_RSSI);
-    row(&o, "Clock", h->time_synced ? "set" : "not set yet", h->time_synced);
+    if (h->time_synced) {
+        const char *src = h->time_source;
+        snprintf(text, sizeof text, "%s",
+                 strcmp(src, "ntp") == 0         ? "set (NTP)"
+                 : strcmp(src, "http") == 0      ? "set (web server time)"
+                 : strcmp(src, "companion") == 0 ? "set (from the cambot app)"
+                                                 : "set");
+    } else {
+        snprintf(text, sizeof text, "not set yet");
+    }
+    row(&o, "Clock", text, h->time_synced);
     if (h->sd_ok) {
         snprintf(text, sizeof text, "%lu of %lu MB free", (unsigned long)h->sd_free_mb, (unsigned long)h->sd_total_mb);
     } else {

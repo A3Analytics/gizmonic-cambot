@@ -12,9 +12,11 @@
 
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
 #include "cambot_gray.h"
@@ -31,6 +33,9 @@ static time_t seg_minute = -1;
 static bool seg_unsynced;
 static uint32_t seg_frame;
 static char seg_name[40];
+/* This boot's undated segment, rec/unsynced/b<8 hex>, without extension.
+ * Empty until the first frame recorded with the clock unset. */
+static char undated_path[96];
 static uint8_t *copy_buf;
 static size_t copy_cap;
 static size_t copy_len;
@@ -255,12 +260,107 @@ static void evict_oldest(void) {
     }
 }
 
+/* ---- Re-dating this boot's undated footage ----
+ *
+ * Frames recorded before the clock was set carry ms since boot with the top
+ * bit set (cambot_idx_undated). Once any source sets the clock, the offset
+ * between Unix time and the boot clock is known, so a low-priority task
+ * rewrites those times in place and moves the files into the hour folder of
+ * the first frame as <first frame>Z-redated.{mjpg,idx}, where the API, the
+ * MCP tools and eviction find them. Frames from earlier boots that never got
+ * a clock stay in rec/unsynced and are not served. */
+
+#define REDATE_CHUNK (CAMBOT_IDX_SIZE * 256)
+
+static void redate_task(void *arg) {
+    char *base = arg;
+    int64_t offset = cambot_time_boot_offset_ms();
+    char idx_path[112], mjpg_path[112];
+    snprintf(idx_path, sizeof idx_path, "%s.idx", base);
+    snprintf(mjpg_path, sizeof mjpg_path, "%s.mjpg", base);
+    uint8_t *buf = heap_caps_malloc(REDATE_CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    FILE *idx = buf ? fopen(idx_path, "r+b") : NULL;
+    size_t frames = 0;
+    uint64_t first = 0;
+    bool ok = idx != NULL;
+    long at = 0;
+    while (ok) {
+        if (fseek(idx, at, SEEK_SET) != 0) {
+            ok = false;
+            break;
+        }
+        size_t got = fread(buf, 1, REDATE_CHUNK, idx);
+        got -= got % CAMBOT_IDX_SIZE;
+        if (got == 0) {
+            break;
+        }
+        frames += cambot_idx_redate(buf, got, offset);
+        if (first == 0) {
+            memcpy(&first, buf, sizeof first);
+        }
+        if (fseek(idx, at, SEEK_SET) != 0 || fwrite(buf, 1, got, idx) != got) {
+            ok = false;
+            break;
+        }
+        at += (long)got;
+        vTaskDelay(1); /* let the recorder at the card */
+    }
+    if (idx) {
+        fclose(idx);
+    }
+    free(buf);
+    if (ok && cambot_idx_dated(first)) {
+        time_t when = (time_t)(first / 1000);
+        struct tm utc;
+        gmtime_r(&when, &utc);
+        char day[16], hour[8], name[40], dir[160], dst[200];
+        strftime(day, sizeof day, "%Y-%m-%d", &utc);
+        strftime(hour, sizeof hour, "%H", &utc);
+        strftime(name, sizeof name, "%Y-%m-%dT%H-%M-%SZ-redated", &utc);
+        snprintf(dir, sizeof dir, CAMBOT_ROOT "/rec/%s", day);
+        mkdir(dir, 0775);
+        snprintf(dir, sizeof dir, CAMBOT_ROOT "/rec/%s/%s", day, hour);
+        mkdir(dir, 0775);
+        snprintf(dst, sizeof dst, "%s/%s.mjpg", dir, name);
+        ok = rename(mjpg_path, dst) == 0;
+        snprintf(dst, sizeof dst, "%s/%s.idx", dir, name);
+        ok = ok && rename(idx_path, dst) == 0;
+        printf("redate=%s frames=%u to=%s/%s/%s offset_ms=%lld\n", ok ? "ok" : "fail_rename", (unsigned)frames, day,
+               hour, name, (long long)offset);
+    } else {
+        printf("redate=%s frames=%u\n", ok ? "empty" : "fail", (unsigned)frames);
+    }
+    free(base);
+    vTaskDeleteWithCaps(NULL);
+}
+
+static void start_redate(void) {
+    if (!undated_path[0]) {
+        return;
+    }
+    char *base = strdup(undated_path);
+    undated_path[0] = '\0'; /* once per boot */
+    /* PSRAM stack: SD writes only, no flash writes, and internal RAM is short. */
+    if (!base || xTaskCreatePinnedToCoreWithCaps(redate_task, "redate", 4096, base, 2, NULL, tskNO_AFFINITY,
+                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        free(base);
+        printf("redate=fail err=task\n");
+    }
+}
+
 static bool open_segment(bool synced) {
     close_segment();
     char path[192];
     if (!synced) {
+        /* One file per boot, so every frame in it is timed against this
+         * boot's clock and can be re-dated once the clock is set. */
+        mkdir(CAMBOT_ROOT "/rec", 0775);
         mkdir(CAMBOT_ROOT "/rec/unsynced", 0775);
-        snprintf(path, sizeof path, CAMBOT_ROOT "/rec/unsynced/unsynced");
+        if (!undated_path[0]) {
+            snprintf(undated_path, sizeof undated_path, CAMBOT_ROOT "/rec/unsynced/b%08lx",
+                     (unsigned long)esp_random());
+        }
+        snprintf(path, sizeof path, "%s", undated_path);
         seg_unsynced = true;
         seg_minute = 0;
     } else {
@@ -306,6 +406,11 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
         minute = now - (now % 60);
     }
     if (!seg_mjpg || seg_unsynced != !synced || (synced && minute != seg_minute)) {
+        bool redate = synced && seg_unsynced;
+        if (redate) {
+            close_segment();
+            start_redate();
+        }
         if (!open_segment(synced)) {
             printf("recording=fail err=open\n");
             return false;
@@ -327,7 +432,7 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
         return false;
     }
     uint8_t raw[CAMBOT_IDX_SIZE];
-    uint64_t t_ms = synced ? (uint64_t)time(NULL) * 1000 : 0;
+    uint64_t t_ms = synced ? (uint64_t)time(NULL) * 1000 : cambot_idx_undated((uint64_t)(esp_timer_get_time() / 1000));
     if (cambot_idx_encode(raw, sizeof raw, t_ms, (uint32_t)offset, (uint32_t)len, motion_milli) < 0) {
         return false;
     }
@@ -430,7 +535,9 @@ static void recorder_task(void *arg) {
                 if (synced) {
                     int64_t now_ms = esp_timer_get_time() / 1000;
                     int64_t elapsed = have_keyframe ? now_ms - last_keyframe_ms : 0;
-                    if (cambot_keyframe_due(have_keyframe, elapsed, motion, false)) {
+                    cambot_keyframe_rule_t rule;
+                    cambot_indexer_keyframe_rule(&rule);
+                    if (cambot_keyframe_due_rule(&rule, have_keyframe, elapsed, motion, false)) {
                         have_keyframe = true;
                         last_keyframe_ms = now_ms;
                         cambot_indexer_submit(copy_buf, len, time(NULL), motion, frame_index, seg_name);

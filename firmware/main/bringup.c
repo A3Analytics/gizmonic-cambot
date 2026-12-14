@@ -1,7 +1,10 @@
-/* Setup test. Joins Wi-Fi, serves the live frame, and registers with the
- * computer running fixr/registrar/serve.py. Settings live in NVS
+/* Camera firmware entry point. Joins Wi-Fi, sets the clock, records, and
+ * serves the API the companion uses. Settings live in NVS
  * (components/config). A build may include an optional secrets.h, which is
  * not committed; its values seed NVS on first boot and whenever they change.
+ * Only such a dev-seed build still POSTs to fixr/registrar/serve.py (the FIXR
+ * bench setup uses it to find the camera); release builds find each other
+ * by mDNS (S-9) and never register.
  */
 
 #include <stdio.h>
@@ -37,6 +40,7 @@
 #include "health_http.h"
 #include "mdns_service.h"
 #include "auth_http.h"
+#include "settings_http.h"
 #include "setup_page.h"
 
 #if __has_include("secrets.h")
@@ -239,6 +243,8 @@ static void start_wifi(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &on_wifi, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &on_wifi, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    /* Before the first DHCP request, so it asks for an NTP server. */
+    cambot_time_start(config.tz);
     wifi_have_ssid = cambot_config_wifi_ready(&config);
     if (wifi_have_ssid) {
         ESP_ERROR_CHECK(wifi_apply(config.wifi_ssid, config.wifi_password));
@@ -374,6 +380,9 @@ static const cambot_improv_ops_t improv_ops = {
     .scan = improv_scan,
 };
 
+#ifdef CAMBOT_HAVE_SECRETS
+/* Dev-seed builds only: tell fixr/registrar/serve.py where the camera is.
+ * The release build has no registrar (S-9). */
 static void register_once(void) {
     char body[128];
     snprintf(body, sizeof body, "{\"id\":\"%s\",\"fw\":\"setup\",\"board\":\"foriot_s3cam\"}", camera_id);
@@ -401,7 +410,7 @@ static void register_once(void) {
 }
 
 static void register_task(void *arg) {
-    cambot_time_start(config.tz);
+    (void)arg;
     if (!config.registrar_url[0]) {
         printf("register=off (no registrar URL)\n");
         vTaskDelete(NULL);
@@ -413,6 +422,7 @@ static void register_task(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(15000));
     }
 }
+#endif
 
 static bool authorized(httpd_req_t *req) {
     return cambot_auth_authorized(req);
@@ -649,7 +659,7 @@ static void start_http(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = 80;
     cfg.stack_size = 12288;
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 56;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.lru_purge_enable = true;
     httpd_handle_t server = NULL;
@@ -668,6 +678,14 @@ static void start_http(void) {
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_get));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_post));
     cambot_health_http_register(server, camera_id, &config, authorized);
+    const cambot_settings_ops_t settings_ops = {
+        .config = &config,
+        .camera_id = camera_id,
+        .face_model_active = face_model_active,
+        .authorized = authorized,
+        .apply_orientation = apply_orientation,
+    };
+    cambot_settings_http_register(server, &settings_ops);
     cambot_http_register(server, cambot_auth_authorized);
     cambot_auth_register(server);
     printf("httpd=ok port=80\n");
@@ -740,7 +758,7 @@ void app_main(void) {
     cambot_mdns_start(camera_id, esp_app_get_description()->version, cambot_auth_configured());
     start_http();
     cambot_improv_serial_start(&improv_ops);
-    cambot_indexer_set_keys(config.openai_key, config.jev_key);
+    cambot_settings_apply_indexing(&config);
     if (camera_ok) {
         cambot_recorder_start(camera_lock);
     } else {
@@ -757,5 +775,7 @@ void app_main(void) {
            valid == ESP_OK ? "yes" : esp_err_to_name(valid));
     printf("llm openai=%s anthropic=%s jev=%s\n", config.openai_key[0] ? "set" : "missing",
            config.anthropic_key[0] ? "set" : "missing", config.jev_key[0] ? "set" : "missing");
+#ifdef CAMBOT_HAVE_SECRETS
     xTaskCreate(register_task, "register", 8192, NULL, 5, NULL);
+#endif
 }

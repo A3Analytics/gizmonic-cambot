@@ -300,9 +300,11 @@ your editor (MCP)</a></li>
 <p><strong>Status.</strong> This guide describes the v1 setup flow
 planned in the repository plan. Commands under <code>cambot</code> ship
 with milestone M2 and are not in this repository yet. Until then, flash
-the setup test in <code>firmware/</code>. It joins Wi-Fi and registers
-with the registrar on this computer. Do not invent <code>cambot</code>
-commands.</p>
+the setup test in <code>firmware/</code> with a <code>secrets.h</code>
+(the dev-seed build). It joins Wi-Fi and registers with the registrar on
+this computer. A release build (no <code>secrets.h</code>) never
+registers; the cambot app finds it by mDNS. Do not invent
+<code>cambot</code> commands.</p>
 </div>
 <h2 id="proven-on">Proven on</h2>
 <p>This guide was first carried out on the host documented in <a href="profiles/macos-arm64.json">profiles/macos-arm64.json</a>. Notes
@@ -674,10 +676,14 @@ describe it to the user to confirm the camera works.</p>
 card.</td>
 </tr>
 <tr>
-<td><code>&quot;time.synced&quot;: false</code> after 2 minutes</td>
-<td>The network blocks NTP. Set
-<code>cambot config set time.ntp &lt;server&gt;</code>, or use the
-router’s address.</td>
+<td><code>&quot;time_synced&quot;: false</code> after 2 minutes</td>
+<td>The camera tries the NTP server from the router, then
+<code>pool.ntp.org</code> and <code>time.google.com</code>, then after
+30 s the <code>Date</code> header of plain-HTTP connectivity checks. If
+none works, the network blocks both: opening the cambot app sets the
+camera’s clock from the phone or computer
+(<code>&quot;time_source&quot;: &quot;companion&quot;</code>). The boot log shows
+<code>time=http_fail</code> lines for each failed web check.</td>
 </tr>
 <tr>
 <td>Image green or tinted</td>

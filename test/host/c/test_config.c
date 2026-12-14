@@ -16,7 +16,7 @@ static int failures = 0;
 static void test_fields(void) {
     size_t count = 0;
     const cambot_config_field_t *fields = cambot_config_fields(&count);
-    CHECK(count == 11);
+    CHECK(count == 18);
     for (size_t i = 0; i < count; i++) {
         /* NVS keys are at most 15 characters. */
         CHECK(strlen(fields[i].key) <= 15);
@@ -147,6 +147,92 @@ static void test_hash(void) {
     CHECK(cambot_config_hash(&a) != cambot_config_hash(&b));
 }
 
+static void test_settings_page_fields(void) {
+    cambot_config_t cfg;
+    cambot_config_defaults(&cfg);
+    CHECK(strcmp(cfg.idx_active_s, "3") == 0 && strcmp(cfg.idx_idle_s, "60") == 0);
+    CHECK(strcmp(cfg.caption_model, "gpt-4.1-mini") == 0 && strcmp(cfg.daily_cap, "5000") == 0);
+    CHECK(cfg.name[0] == '\0' && cfg.scene[0] == '\0');
+    CHECK(cambot_config_int(&cfg, "idx_active_s") == 3);
+    CHECK(cambot_config_int(&cfg, "idx_idle_s") == 60);
+    CHECK(cambot_config_int(&cfg, "idx_motion") == 10);
+    CHECK(cambot_config_int(&cfg, "daily_cap") == 5000);
+    CHECK(cambot_config_int(&cfg, "tz") == -1);
+    CHECK(cambot_config_int(&cfg, NULL) == -1);
+
+    /* name: UTF-8 text, no control characters, no edge spaces, under 32 bytes. */
+    CHECK(cambot_config_check("name", "") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("name", "Bench 3 \xc3\xa9tag\xc3\xa8re") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("name", "Hood \"A\"") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("name", " lead") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("name", "trail ") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("name", "a\nb") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("name", "bad \xc3") == CAMBOT_CONFIG_BAD_VALUE);      /* cut short */
+    CHECK(cambot_config_check("name", "\xc0\xaf") == CAMBOT_CONFIG_BAD_VALUE);      /* overlong */
+    CHECK(cambot_config_check("name", "\xed\xa0\x80") == CAMBOT_CONFIG_BAD_VALUE); /* surrogate */
+    CHECK(cambot_config_check("name", "\xc2\x85") == CAMBOT_CONFIG_BAD_VALUE);      /* C1 control */
+    CHECK(cambot_config_check("name", "\x7f") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("name", "\xf0\x9f\x93\xb7 cam") == CAMBOT_CONFIG_OK); /* emoji */
+    CHECK(cambot_config_check("name", "0123456789012345678901234567890") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("name", "01234567890123456789012345678901") == CAMBOT_CONFIG_TOO_LONG);
+    /* scene: may span lines, at most 400 bytes. */
+    CHECK(cambot_config_check("scene", "Liquid handler deck.\nWatch the tip rack.") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("scene", "bell\a") == CAMBOT_CONFIG_BAD_VALUE);
+    char long_scene[402];
+    memset(long_scene, 'x', 401);
+    long_scene[401] = '\0';
+    CHECK(cambot_config_check("scene", long_scene) == CAMBOT_CONFIG_TOO_LONG);
+    long_scene[400] = '\0';
+    CHECK(cambot_config_check("scene", long_scene) == CAMBOT_CONFIG_OK);
+    /* Numbers: plain decimal, in range. */
+    CHECK(cambot_config_check("idx_active_s", "1") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_active_s", "600") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_active_s", "0") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_active_s", "601") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_active_s", "03") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_active_s", "-3") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_active_s", "") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_active_s", "3s") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_idle_s", "0") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_idle_s", "86400") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_idle_s", "86401") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_motion", "1000") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_motion", "1001") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("daily_cap", "0") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("daily_cap", "100000") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("daily_cap", "100001") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("daily_cap", "9999999") == CAMBOT_CONFIG_TOO_LONG);
+    CHECK(cambot_config_check("caption_model", "gpt-4.1-mini") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("caption_model", "ft:gpt-4o:org/x_1") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("caption_model", "") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("caption_model", "gpt 4") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("caption_model", "a\"b") == CAMBOT_CONFIG_BAD_VALUE);
+
+    /* The settings page fields are not seeded from secrets.h, so changing
+     * them does not make a dev build re-seed the camera. */
+    cambot_config_t a, b;
+    cambot_config_defaults(&a);
+    cambot_config_defaults(&b);
+    cambot_config_set(&b, "name", "Bench 3");
+    cambot_config_set(&b, "scene", "deck");
+    cambot_config_set(&b, "daily_cap", "10");
+    CHECK(cambot_config_hash(&a) == cambot_config_hash(&b));
+    CHECK(!cambot_config_field("name")->seed && cambot_config_field("tz")->seed);
+
+    /* Model keys: API names, and the last four only for long keys. */
+    CHECK(strcmp(cambot_config_key_field("openai"), "openai_key") == 0);
+    CHECK(strcmp(cambot_config_key_field("anthropic"), "anthropic_key") == 0);
+    CHECK(strcmp(cambot_config_key_field("jev"), "jev_key") == 0);
+    CHECK(cambot_config_key_field("openai_key") == NULL);
+    CHECK(cambot_config_key_field(NULL) == NULL);
+    char last4[5] = "zzzz";
+    CHECK(!cambot_config_key_last4("fifteen-chars-x", last4) && last4[0] == '\0');
+    CHECK(!cambot_config_key_last4("", last4) && last4[0] == '\0');
+    CHECK(!cambot_config_key_last4(NULL, last4) && last4[0] == '\0');
+    CHECK(cambot_config_key_last4("sk-proj-0123456789abWXYZ", last4) && strcmp(last4, "WXYZ") == 0);
+    CHECK(cambot_config_field("openai_key")->secret && cambot_config_field("jev_key")->secret);
+}
+
 static void test_orientation(void) {
     bool v = true, m = true;
     CHECK(cambot_orientation_parse("normal", &v, &m) && !v && !m);
@@ -193,6 +279,7 @@ int main(void) {
     test_set_and_get();
     test_validate_names_first_bad_field();
     test_hash();
+    test_settings_page_fields();
     test_orientation();
     test_face_settings();
     CHECK(strcmp(cambot_config_err_name(CAMBOT_CONFIG_TOO_LONG), "too_long") == 0);

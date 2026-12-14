@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   summary: The REST API and MCP endpoint every camera serves on port 80 (requirement T-3).
   description: |
-    What the firmware in `firmware/` serves today (13 Dec 2026). The companion
+    What the firmware in `firmware/` serves today (14 Dec 2026). The companion
     app, the LAN simulator and the dev-board contract suite (`test/contract/`)
     build against this file. Change it in the same pull request as the
     firmware.
@@ -29,12 +29,19 @@ info:
       in `X-Cambot-Privacy`.
     - Unauthenticated routes never return a picture, caption, index text, key,
       token, or any network detail other than the Wi-Fi RSSI.
+    - Model keys are write-only (P-2, X-4): no response, log line or console
+      line holds a key. Reads say whether each is set and, for keys of 16
+      characters or more, the last four.
+    - The camera does not POST to a registrar. Only a dev-seed build (one with
+      `secrets.h`) still calls `fixr/registrar/serve.py`, for the FIXR bench
+      setup (S-9).
+    - JSON error bodies from the settings, keys, time and noul routes are
+      `{"error": code}`, with `field` or `detail` where it helps. Older routes
+      still answer some errors with short `text/html` bodies.
     - "TBV" marks behavior not yet confirmed on hardware or not yet decided.
 
-    Planned, not specified here yet (requirements P-1, P-2):
-    - settings read/write for the user-editable config fields (P-1);
-    - model and webhook keys, write-only (P-2);
-    - changing the admin password while signed in.
+    Planned, not specified here yet: changing the admin password while signed
+    in; webhook keys.
 servers:
   - url: http://{host}
     variables:
@@ -90,6 +97,38 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/HealthDetail"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/time:
+    post:
+      tags: [health]
+      summary: Set the camera clock from the companion (P-4, A-11)
+      description: |
+        For networks that block NTP and plain HTTP. Send the laptop's clock.
+        Applied when the camera clock is unset (`time_source` `none`); when it
+        came from `http` or `companion` and is more than 1 s off; or when it
+        came from `ntp` and is more than 60 s off. Otherwise nothing changes.
+        A camera clock set here is replaced by NTP as soon as NTP answers.
+        Frames recorded before the clock was set are re-dated once it is.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [epoch_s]
+              properties:
+                epoch_s: {type: integer, minimum: 1767225600, maximum: 4102444799, description: Unix seconds. Earlier than 2026 or from 2100 on is refused.}
+                ms: {type: integer, minimum: 0, maximum: 999, default: 0}
+      responses:
+        "200":
+          description: Applied or not.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TimeResult"}
+        "400": {description: "`{\"error\":\"body\"}` (not the shape above) or `{\"error\":\"time\"}` (implausible time)."}
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/v1/ping:
     get:
@@ -251,12 +290,103 @@ paths:
         "200": {description: The stored list.}
         "400": {description: Invalid list.}
         "401": {$ref: "#/components/responses/Unauthorized"}
-  /api/v1/nouls/{path}:
+    post:
+      tags: [index]
+      summary: Add one watch question (P-1)
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/Noul"}}
+      responses:
+        "201":
+          description: Stored; the noul as kept (defaults filled in).
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Noul"}}
+        "400": {$ref: "#/components/responses/NoulInvalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {description: "`{\"error\":\"exists\"}` (that name is taken) or `{\"error\":\"full\"}` (8 nouls)."}
+        "500": {description: "`{\"error\":\"store\"}`: the card could not be written."}
+  /api/v1/nouls/test:
+    post:
+      tags: [index]
+      summary: Try a watch question on the current masked live frame (P-1)
+      description: |
+        Send `name` for a stored noul or `noul` for a draft (checked like
+        `POST /api/v1/nouls`, not stored). The camera asks JEV about the
+        current masked live frame with the noul's example images. No alert
+        fires and nothing is stored; the call counts toward `frames_today`.
+        It blocks the camera's web server until JEV answers (usually 2 to 10
+        s, at most 45 s), so live view pauses meanwhile. "test" is not a
+        valid noul name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [name]
+                  properties: {name: {$ref: "#/components/schemas/NoulName"}}
+                - type: object
+                  additionalProperties: false
+                  required: [noul]
+                  properties: {noul: {$ref: "#/components/schemas/Noul"}}
+      responses:
+        "200":
+          description: JEV's answer.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/NoulTestResult"}}
+        "400": {$ref: "#/components/responses/NoulInvalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"noul\"}`: no stored noul with that name."}
+        "409": {description: "`{\"error\":\"no_key\",\"key\":\"jev\"}`: set the JEV key first (`PUT /api/v1/keys/jev`)."}
+        "502": {description: "`{\"error\":\"model\"}`: JEV failed or gave no score."}
+        "503": {description: "`{\"error\":\"no_frame\"}`, `{\"error\":\"privacy\"}` (masking failed, nothing sent) or `{\"error\":\"busy\"}` (another test is running)."}
+        "504": {description: "`{\"error\":\"timeout\"}`: no answer in 45 s."}
+  /api/v1/nouls/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {$ref: "#/components/schemas/NoulName"}}
+    get:
+      tags: [index]
+      summary: One watch question
+      responses:
+        "200":
+          description: The noul.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Noul"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"noul\"}`"}
+    put:
+      tags: [index]
+      summary: Replace one watch question
+      description: The body's `name` may be left out; if present it must match the path. Stored example images stay.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/Noul"}}
+      responses:
+        "200":
+          description: The noul as kept.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Noul"}}
+        "400": {$ref: "#/components/responses/NoulInvalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"noul\"}`"}
+    delete:
+      tags: [index]
+      summary: Delete one watch question and its example images
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"noul\"}`"}
+  /api/v1/nouls/{name}/examples/{id}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {$ref: "#/components/schemas/NoulId"}}
+      - {name: id, in: path, required: true, schema: {$ref: "#/components/schemas/NoulId"}}
     get:
       tags: [index]
       summary: A watch question's example image (masked)
-      parameters:
-        - {name: path, in: path, required: true, schema: {type: string}}
       responses:
         "200": {description: JPEG, content: {image/jpeg: {schema: {type: string}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -264,8 +394,7 @@ paths:
     put:
       tags: [index]
       summary: Store an example image (JPEG under 80 KB; faces masked before storing)
-      parameters:
-        - {name: path, in: path, required: true, schema: {type: string}}
+      description: List the example in the noul's `examples` too, or the indexer will not send it.
       requestBody:
         required: true
         content:
@@ -274,6 +403,13 @@ paths:
         "200": {description: Stored.}
         "400": {description: Bad path, not a JPEG, or too large.}
         "401": {$ref: "#/components/responses/Unauthorized"}
+    delete:
+      tags: [index]
+      summary: Delete one example image (leaves the noul's `examples` list as it is)
+      responses:
+        "204": {description: Deleted.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"example\"}`"}
   /api/v1/perf:
     get:
       tags: [settings]
@@ -336,6 +472,107 @@ paths:
         "200": {$ref: "#/components/responses/Privacy"}
         "400": {description: Bad value.}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/settings:
+    get:
+      tags: [settings]
+      summary: Everything on the companion's Settings page (P-1)
+      responses:
+        "200":
+          description: The settings.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Settings"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [settings]
+      summary: Change any of the settings
+      description: |
+        Send only what changes. Every field is checked before anything
+        changes; one bad or unknown field changes nothing. Changes apply at
+        once and are kept across restarts, except `face_model` (loads at the
+        next restart) and `indexing.enabled` and `indexing.watch` (live only:
+        the camera always boots with both off, so a restart never starts
+        spending on models by itself). The same fields can still be changed
+        one at a time with `/api/v1/orientation`, `/api/v1/privacy`,
+        `/api/v1/indexing` and `/api/v1/jev`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsChange"}
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Settings"}
+        "400":
+          description: |
+            `{"error":"body"}` (not a JSON object), `{"error":"unknown","field":...}`
+            (a field this route does not take) or `{"error":"invalid","field":...}`
+            (the first bad value; `tz` also when the zone is not in `/api/v1/timezones`).
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {description: "`{\"error\":\"store\"}`: NVS write failed; nothing changed."}
+        "503": {description: "`{\"error\":\"sensor\",\"field\":\"orientation\"}`: the sensor refused the orientation; nothing changed."}
+  /api/v1/timezones:
+    get:
+      tags: [settings]
+      summary: The IANA time zones the camera knows
+      description: The camera has no zoneinfo database; it maps these names to POSIX rules. Others are refused by `POST /api/v1/settings`.
+      responses:
+        "200":
+          description: Sorted names.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [zones]
+                properties:
+                  zones: {type: array, items: {type: string}, minItems: 1}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/keys:
+    get:
+      tags: [settings]
+      summary: Which model keys are set (P-2); never the values
+      responses:
+        "200": {$ref: "#/components/responses/Keys"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/keys/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {$ref: "#/components/schemas/KeyName"}}
+    put:
+      tags: [settings]
+      summary: Set a model key
+      description: Applies at once and is kept in NVS. The value never appears in a response or log (X-4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [key]
+              properties:
+                key: {type: string, pattern: "^[!-~]{1,199}$", writeOnly: true, description: Printable ASCII without spaces.}
+      responses:
+        "200": {$ref: "#/components/responses/Keys"}
+        "400": {description: "`{\"error\":\"body\"}` or `{\"error\":\"invalid\",\"field\":\"key\"}`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"key\"}`: not openai, anthropic or jev."}
+        "500": {description: "`{\"error\":\"store\"}`"}
+    delete:
+      tags: [settings]
+      summary: Clear a model key (clearing an unset key is fine)
+      responses:
+        "200": {$ref: "#/components/responses/Keys"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"key\"}`"}
+        "500": {description: "`{\"error\":\"store\"}`"}
   /setup:
     get:
       tags: [setup]
@@ -508,6 +745,17 @@ components:
             properties:
               error: {const: rate_limited}
               retry_after: {type: integer, minimum: 1, maximum: 60}
+    Keys:
+      description: Which keys are set.
+      headers:
+        Cache-Control: {$ref: "#/components/headers/NoStore"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Keys"}
+    NoulInvalid:
+      description: '`{"error":"noul","detail":"..."}` naming the first rule broken, or `{"error":"body"}`.'
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
     Enabled:
       description: The current state.
       content:
@@ -614,6 +862,170 @@ components:
         Face masking runs on the turned image.
       enum: [normal, flip, mirror, rotate180]
       default: rotate180
+    TimeResult:
+      type: object
+      additionalProperties: false
+      required: [result, applied, source, offset_ms]
+      properties:
+        result:
+          description: "`applied`; `close` (already within 1 s of a clock set by HTTP or the companion); `ntp` (NTP set it and it is within 60 s)."
+          enum: [applied, close, ntp]
+        applied: {type: boolean}
+        source: {$ref: "#/components/schemas/TimeSource"}
+        offset_ms: {type: integer, description: The camera's clock minus the time sent, before any change.}
+    Settings:
+      type: object
+      additionalProperties: false
+      required: [id, name, tz, scene, orientation, face_mask, face_model, face_model_active, restart_needed, indexing]
+      properties:
+        id: {$ref: "#/components/schemas/CameraId"}
+        name: {$ref: "#/components/schemas/CameraName"}
+        tz: {type: string, description: "IANA zone from `/api/v1/timezones`, e.g. `America/Los_Angeles`. Default `UTC`."}
+        scene: {$ref: "#/components/schemas/Scene"}
+        orientation: {$ref: "#/components/schemas/Orientation"}
+        face_mask: {enum: ["on", "off"]}
+        face_model: {enum: [fast, accurate]}
+        face_model_active: {type: string, description: The model loaded at boot.}
+        restart_needed: {type: boolean, description: "`face_model` differs from the model loaded at boot."}
+        indexing: {$ref: "#/components/schemas/IndexingSettings"}
+    SettingsChange:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {$ref: "#/components/schemas/CameraName"}
+        tz: {type: string, maxLength: 63}
+        scene: {$ref: "#/components/schemas/Scene"}
+        orientation: {$ref: "#/components/schemas/Orientation"}
+        face_mask: {enum: ["on", "off"]}
+        face_model: {enum: [fast, accurate]}
+        indexing:
+          type: object
+          additionalProperties: false
+          properties:
+            enabled: {type: boolean}
+            watch: {type: boolean}
+            active_s: {$ref: "#/components/schemas/IndexingSettings/properties/active_s"}
+            idle_s: {$ref: "#/components/schemas/IndexingSettings/properties/idle_s"}
+            motion_min: {$ref: "#/components/schemas/IndexingSettings/properties/motion_min"}
+            caption_model: {$ref: "#/components/schemas/IndexingSettings/properties/caption_model"}
+            daily_cap: {$ref: "#/components/schemas/IndexingSettings/properties/daily_cap"}
+    CameraName:
+      description: Display name, at most 31 bytes of UTF-8, no control characters, no space at either end. Empty means the camera id.
+      type: string
+      maxLength: 31
+    Scene:
+      description: What the camera watches, in a sentence or two. Opens the caption prompt. At most 400 bytes of UTF-8; newlines allowed. Empty uses a generic prompt.
+      type: string
+      maxLength: 400
+    IndexingSettings:
+      type: object
+      additionalProperties: false
+      required: [enabled, watch, active_s, idle_s, motion_min, caption_model, daily_cap]
+      description: |
+        Requirement I-1. A frame becomes a keyframe (sent for a caption or
+        watch answer) when it moved by at least `motion_min` and `active_s`
+        passed since the last keyframe, or when `idle_s` passed with no
+        motion. Motion is the mean brightness change of a 32x24 grid against
+        the previous frame, in thousandths of full scale (TBV: the default 10
+        is not yet tuned on real benches).
+      properties:
+        enabled: {type: boolean, description: Captions with the model. Live only; boots off.}
+        watch: {type: boolean, description: JEV watch questions. Live only; boots off.}
+        active_s: {type: integer, minimum: 1, maximum: 600, default: 3}
+        idle_s: {type: integer, minimum: 0, maximum: 86400, default: 60, description: 0 means no keyframes without motion.}
+        motion_min: {type: integer, minimum: 1, maximum: 1000, default: 10}
+        caption_model: {type: string, pattern: '^[A-Za-z0-9._:/-]{1,47}$', default: gpt-4.1-mini, description: OpenAI model for captions.}
+        daily_cap:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 5000
+          description: Indexed frames per UTC day (captions, watch answers and noul tests). Reported as `model.frames_cap` in health.
+    KeyName:
+      enum: [openai, anthropic, jev]
+    KeyState:
+      type: object
+      additionalProperties: false
+      required: [set, last4]
+      properties:
+        set: {type: boolean}
+        last4:
+          type: [string, "null"]
+          pattern: "^[!-~]{4}$"
+          description: The last four characters, only for a key of 16 characters or more; else null.
+    Keys:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: object
+          additionalProperties: false
+          required: [openai, anthropic, jev]
+          properties:
+            openai: {$ref: "#/components/schemas/KeyState"}
+            anthropic: {$ref: "#/components/schemas/KeyState"}
+            jev: {$ref: "#/components/schemas/KeyState"}
+    NoulId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,31}$"
+    NoulName:
+      allOf: [{$ref: "#/components/schemas/NoulId"}]
+      not: {const: test}
+    Noul:
+      description: |
+        A watch question JEV scores on each keyframe. Byte limits: label under
+        96, instructions and box instructions under 240. Fields the camera
+        does not know are dropped when stored.
+      type: object
+      required: [label, instructions]
+      properties:
+        name: {$ref: "#/components/schemas/NoulName"}
+        label: {type: string, minLength: 1, maxLength: 95}
+        instructions: {type: string, minLength: 1, maxLength: 239}
+        examples:
+          type: array
+          maxItems: 4
+          items:
+            type: object
+            required: [id, polarity]
+            properties:
+              id: {$ref: "#/components/schemas/NoulId"}
+              polarity: {enum: ["yes", "no"]}
+        box:
+          type: object
+          properties:
+            enabled: {type: boolean}
+            color: {type: string, pattern: "^#[0-9A-Fa-f]{6}$", default: "#16a34a"}
+            instructions: {type: string, maxLength: 239, description: Required when enabled.}
+        alert:
+          type: object
+          properties:
+            when: {enum: ["yes", "no"], default: "yes"}
+            url: {type: string, pattern: '^https://[^ "\\]{4,291}$'}
+    NoulTestResult:
+      type: object
+      additionalProperties: false
+      required: [name, label, score, "yes", frame, t, boxes]
+      properties:
+        name: {$ref: "#/components/schemas/NoulName"}
+        label: {type: string}
+        score: {type: number, minimum: 0, maximum: 1}
+        "yes": {type: boolean, description: score is 0.5 or more.}
+        frame: {type: integer, minimum: 0, description: Live frame sequence number.}
+        t: {type: string, description: When asked, ISO 8601 UTC.}
+        boxes: {type: array, items: {type: object}}
+    TimeSource:
+      description: |
+        What set the clock since boot. `ntp`: an NTP server (the one the DHCP
+        lease offers, pool.ntp.org or time.google.com). `http`: no NTP answer
+        after 30 s, so the median of the `Date` headers of plain-HTTP
+        connectivity checks (Google, Apple, Microsoft), retried with backoff
+        and refreshed every 6 h. `companion`: `POST /api/v1/time`. `none`: not
+        set; frames recorded now are re-dated once a source sets the clock.
+        NTP replaces any other source as soon as it answers.
+      enum: [ntp, http, companion, none]
     Enabled:
       type: object
       required: [enabled]
@@ -653,7 +1065,7 @@ components:
       enum: [not_configured, camera_fail, wifi_down, wifi_weak, time_not_synced, no_sd, sd_error, not_recording]
     HealthFields:
       type: object
-      required: [status, problems, id, name, fw, uptime_s, rssi, time_synced, sd, camera_ok, recording, fps, face_mask, configured]
+      required: [status, problems, id, name, fw, uptime_s, rssi, time_synced, time_source, sd, camera_ok, recording, fps, face_mask, configured]
       properties:
         status:
           description: "`setup` when no password is saved, else `degraded` when `problems` is not empty, else `ok`."
@@ -664,14 +1076,15 @@ components:
         id: {$ref: "#/components/schemas/CameraId"}
         name:
           type: string
-          description: Display name. Today the mDNS instance name, which equals `id`; TBV once settings (P-1) add a name.
+          description: The display name from settings (`name`), or `id` when none is set.
         fw: {type: string}
         uptime_s: {type: integer, minimum: 0}
         rssi:
           description: Wi-Fi RSSI in dBm; null when not connected. The only network detail served without a password.
           type: [integer, "null"]
           maximum: 0
-        time_synced: {type: boolean}
+        time_synced: {type: boolean, description: Some source set the clock since boot.}
+        time_source: {$ref: "#/components/schemas/TimeSource"}
         sd:
           type: object
           additionalProperties: false

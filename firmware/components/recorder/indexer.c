@@ -13,9 +13,12 @@
 #include "esp_heap_caps.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
 #include "mbedtls/base64.h"
 #include "cambot_alert.h"
+#include "cambot_keyframe.h"
+#include "cambot_noul_check.h"
 #include "cambot_llm.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
@@ -23,8 +26,6 @@
 /* One pending keyframe: a newer frame replaces it, so JEV always scores the
  * freshest picture instead of working through a backlog. */
 #define PENDING 1
-/* About 9 hours of JEV at one frame every 1.6 s. */
-#define BUDGET_FRAMES 20000
 #define EVENTS_EVERY_S 10
 /* Newest records, kept in RAM so a question does not scan the card.
  * Scanning on the HTTP task made the camera unreachable for minutes. */
@@ -70,8 +71,19 @@ typedef struct {
 static QueueHandle_t keyframes;
 static SemaphoreHandle_t latest_lock;
 static char latest[4096];
-static const char *openai_key = "";
-static const char *jev_key = "";
+/* Copies of the model keys and the indexing settings, set from the HTTP task
+ * and read here; settings_lock guards the strings. Keys never reach a log. */
+static SemaphoreHandle_t settings_lock;
+static char openai_key[200];
+static char jev_key[200];
+static char scene_text[401];
+static char caption_model[48] = "gpt-4.1-mini";
+static volatile int budget_cap = 5000;
+static volatile int64_t rule_active_ms = 3000;
+static volatile int64_t rule_idle_ms = 60000;
+static volatile uint16_t rule_motion_min = 10;
+static QueueHandle_t noul_tests;
+static volatile bool indexer_running;
 static int frames_today;
 static char model_error[24];
 static time_t model_error_at;
@@ -83,7 +95,7 @@ static void note_model_error(const char *code) {
 
 void cambot_index_model_use(int *used, int *cap, char *last_error, size_t error_cap, int64_t *last_error_at) {
     *used = frames_today;
-    *cap = BUDGET_FRAMES;
+    *cap = budget_cap;
     snprintf(last_error, error_cap, "%s", model_error);
     *last_error_at = model_error[0] ? (int64_t)model_error_at : 0;
 }
@@ -92,14 +104,62 @@ static volatile bool index_enabled;
 static volatile bool jev_enabled;
 static alert_slot_t alert_slots[ALERT_SLOTS];
 
-static const char *CAPTION_PROMPT =
-    "General camera setup. Testing basic functionality.\n"
-    "Return only a JSON object with keys caption (string), objects (array of strings), "
-    "actions (array of strings), and robot_state (string). No markdown.";
+#define CAPTION_FORMAT                                                                                   \
+    "Return only a JSON object with keys caption (string), objects (array of strings), "                \
+    "actions (array of strings), and robot_state (string). No markdown."
+#define SCENE_DEFAULT "General camera setup. Testing basic functionality."
+
+static void settings_take(void) {
+    if (settings_lock) {
+        xSemaphoreTake(settings_lock, portMAX_DELAY);
+    }
+}
+
+static void settings_give(void) {
+    if (settings_lock) {
+        xSemaphoreGive(settings_lock);
+    }
+}
 
 void cambot_indexer_set_keys(const char *openai, const char *jev) {
-    openai_key = openai ? openai : "";
-    jev_key = jev ? jev : "";
+    if (!settings_lock) {
+        settings_lock = xSemaphoreCreateMutex(); /* first call is at boot, before the HTTP server takes requests */
+    }
+    settings_take();
+    snprintf(openai_key, sizeof openai_key, "%s", openai ? openai : "");
+    snprintf(jev_key, sizeof jev_key, "%s", jev ? jev : "");
+    settings_give();
+}
+
+/* Copy a key out under the lock; the caller wipes it after use. */
+static void copy_key(const char *key, char *out, size_t cap) {
+    settings_take();
+    snprintf(out, cap, "%s", key);
+    settings_give();
+}
+
+void cambot_indexer_configure(const cambot_index_settings_t *settings) {
+    if (!settings) {
+        return;
+    }
+    settings_take();
+    snprintf(scene_text, sizeof scene_text, "%s", settings->scene);
+    snprintf(caption_model, sizeof caption_model, "%s", settings->caption_model[0] ? settings->caption_model
+                                                                                   : "gpt-4.1-mini");
+    budget_cap = settings->daily_cap;
+    rule_active_ms = (int64_t)settings->active_s * 1000;
+    rule_idle_ms = (int64_t)settings->idle_s * 1000;
+    rule_motion_min = (uint16_t)settings->motion_min;
+    settings_give();
+    printf("index=settings active_s=%d idle_s=%d motion=%d cap=%d model=%s scene=%s\n", settings->active_s,
+           settings->idle_s, settings->motion_min, settings->daily_cap, caption_model,
+           scene_text[0] ? "set" : "default");
+}
+
+void cambot_indexer_keyframe_rule(cambot_keyframe_rule_t *rule) {
+    rule->active_ms = rule_active_ms;
+    rule->idle_ms = rule_idle_ms;
+    rule->motion_min = rule_motion_min;
 }
 
 static void load_enabled(void) {
@@ -474,37 +534,6 @@ static int fits(const char *text, size_t cap) {
     return text && text[0] && strlen(text) < cap;
 }
 
-static int plain_id(const char *text) {
-    size_t length;
-    if (!text || !text[0]) {
-        return 0;
-    }
-    length = strlen(text);
-    if (length > 31) {
-        return 0;
-    }
-    for (size_t i = 0; i < length; i++) {
-        char ch = text[i];
-        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' ||
-              ch == '-')) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int hex_color(const char *text) {
-    if (!text || text[0] != '#' || strlen(text) != 7) {
-        return 0;
-    }
-    for (int i = 1; i < 7; i++) {
-        char ch = text[i];
-        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
-            return 0;
-        }
-    }
-    return 1;
-}
 
 static int fill_question(question_t *question, cJSON *item) {
     const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(item, "name"));
@@ -517,7 +546,7 @@ static int fill_question(question_t *question, cJSON *item) {
     const char *url;
     const char *when;
     memset(question, 0, sizeof *question);
-    if (!plain_id(name) || !fits(name, sizeof question->name) || !fits(instructions, sizeof question->instructions) ||
+    if (!cambot_noul_id_ok(name) || !fits(name, sizeof question->name) || !fits(instructions, sizeof question->instructions) ||
         !fits(label, sizeof question->label)) {
         return -1;
     }
@@ -534,7 +563,7 @@ static int fill_question(question_t *question, cJSON *item) {
             }
             id = cJSON_GetStringValue(cJSON_GetObjectItem(example, "id"));
             polarity = cJSON_GetStringValue(cJSON_GetObjectItem(example, "polarity"));
-            if (!plain_id(id) || !fits(id, sizeof question->examples[0].id)) {
+            if (!cambot_noul_id_ok(id) || !fits(id, sizeof question->examples[0].id)) {
                 continue;
             }
             if (!polarity || (strcmp(polarity, "yes") != 0 && strcmp(polarity, "no") != 0)) {
@@ -552,14 +581,14 @@ static int fill_question(question_t *question, cJSON *item) {
         const char *box_instructions = cJSON_GetStringValue(cJSON_GetObjectItem(box, "instructions"));
         if (fits(box_instructions, sizeof question->box_instructions)) {
             question->box = 1;
-            snprintf(question->box_color, sizeof question->box_color, "%s", hex_color(color) ? color : "#16a34a");
+            snprintf(question->box_color, sizeof question->box_color, "%s", cambot_noul_color_ok(color) ? color : "#16a34a");
             snprintf(question->box_instructions, sizeof question->box_instructions, "%s", box_instructions);
         }
     }
     alert = cJSON_GetObjectItem(item, "alert");
     url = cJSON_IsObject(alert) ? cJSON_GetStringValue(cJSON_GetObjectItem(alert, "url")) : NULL;
     when = cJSON_IsObject(alert) ? cJSON_GetStringValue(cJSON_GetObjectItem(alert, "when")) : NULL;
-    if (url && strncmp(url, "https://", 8) == 0 && fits(url, sizeof question->alert_url)) {
+    if (cambot_noul_url_ok(url) && fits(url, sizeof question->alert_url)) {
         question->alert = 1;
         question->alert_yes = !when || strcmp(when, "no") != 0;
         snprintf(question->alert_url, sizeof question->alert_url, "%s", url);
@@ -797,7 +826,8 @@ static int box_edges(cJSON *answer, double *top, double *bottom, double *left, d
 }
 
 static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions, int count, cJSON *watch,
-                    cJSON *boxes, const char *iso) {
+                    cJSON *boxes, const char *iso, bool alerts) {
+    char key[sizeof jev_key];
     cambot_jev_asset assets[QUESTION_MAX * EXAMPLE_MAX];
     char asset_keys[QUESTION_MAX * EXAMPLE_MAX][16];
     cambot_jev_question outgoing[QUESTION_MAX];
@@ -810,13 +840,16 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
     int wrote;
     bool any = false;
     cJSON *root = NULL;
-    if (!jev_key[0] || count <= 0) {
+    copy_key(jev_key, key, sizeof key);
+    if (!key[0] || count <= 0) {
+        memset(key, 0, sizeof key);
         return false;
     }
     memset(assets, 0, sizeof assets);
     memset(outgoing, 0, sizeof outgoing);
     photo = b64_alloc(jpeg, len);
     if (!photo) {
+        memset(key, 0, sizeof key);
         return false;
     }
     body_cap = (int)strlen(photo) + 1024;
@@ -868,7 +901,7 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
         goto done;
     }
     wrote = cambot_jev_request(body, (size_t)body_cap, CAMBOT_JEV_MODEL, photo, assets, asset_count, outgoing, count);
-    if (wrote < 0 || cambot_llm_jev_post(jev_key, body, response, 8192) != ESP_OK) {
+    if (wrote < 0 || cambot_llm_jev_post(key, body, response, 8192) != ESP_OK) {
         note_model_error("watch_failed");
         goto done;
     }
@@ -889,7 +922,9 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
             score = noul->valuedouble;
             cJSON_AddNumberToObject(watch, questions[i].label, score);
             any = true;
-            maybe_alert(&questions[i], score, iso);
+            if (alerts) {
+                maybe_alert(&questions[i], score, iso);
+            }
             if (!questions[i].box || score < 0.5) {
                 continue;
             }
@@ -912,6 +947,7 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
         }
     }
 done:
+    memset(key, 0, sizeof key);
     cJSON_Delete(root);
     free(response);
     free(body);
@@ -1074,7 +1110,7 @@ static bool budget_allows(int count, time_t when) {
         budget_day = day;
         frames_today = 0;
     }
-    return frames_today + count <= BUDGET_FRAMES;
+    return frames_today + count <= budget_cap;
 }
 
 static void write_record(const keyframe_t *item, cJSON *caption, cJSON *watch, cJSON *boxes, bool have_watch) {
@@ -1091,7 +1127,11 @@ static void write_record(const keyframe_t *item, cJSON *caption, cJSON *watch, c
         cJSON_AddItemToObject(record, "actions", cJSON_DetachItemFromObject(caption, "actions"));
         cJSON_AddStringToObject(record, "robot_state",
                                 cJSON_GetStringValue(cJSON_GetObjectItem(caption, "robot_state")));
-        cJSON_AddStringToObject(record, "model", "openai/gpt-4.1-mini");
+        char model[64];
+        settings_take();
+        snprintf(model, sizeof model, "openai/%s", caption_model);
+        settings_give();
+        cJSON_AddStringToObject(record, "model", model);
     } else {
         cJSON_AddStringToObject(record, "caption", "");
         cJSON_AddArrayToObject(record, "objects");
@@ -1182,8 +1222,18 @@ static void flush_batch(keyframe_t *batch, int count) {
             continue;
         }
         cJSON *caption = NULL;
-        if (index_enabled && openai_key[0]) {
+        char key[sizeof openai_key];
+        copy_key(openai_key, key, sizeof key);
+        if (index_enabled && key[0]) {
             char response[3072];
+            char model[sizeof caption_model];
+            char *prompt = malloc(sizeof scene_text + sizeof CAPTION_FORMAT + 2);
+            settings_take();
+            snprintf(model, sizeof model, "%s", caption_model);
+            if (prompt) {
+                sprintf(prompt, "%s\n%s", scene_text[0] ? scene_text : SCENE_DEFAULT, CAPTION_FORMAT);
+            }
+            settings_give();
             for (int attempt = 0; attempt < 4 && !caption && index_enabled; attempt++) {
                 if (attempt > 0) {
                     vTaskDelay(pdMS_TO_TICKS(3000));
@@ -1191,15 +1241,17 @@ static void flush_batch(keyframe_t *batch, int count) {
                 if (!index_enabled) {
                     break;
                 }
-                if (cambot_llm_openai(openai_key, NULL, "gpt-4.1-mini", safe.jpeg, safe.len, CAPTION_PROMPT,
-                                       response, sizeof response) == ESP_OK) {
+                if (prompt && cambot_llm_openai(key, NULL, model, safe.jpeg, safe.len, prompt, response,
+                                                sizeof response) == ESP_OK) {
                     caption = parse_caption(response);
                 }
             }
+            free(prompt);
             if (!caption && index_enabled) {
                 note_model_error("caption_failed");
             }
         }
+        memset(key, 0, sizeof key);
         if (!either_index()) {
             cJSON_Delete(caption);
             cambot_privacy_done(&safe);
@@ -1212,7 +1264,7 @@ static void flush_batch(keyframe_t *batch, int count) {
         bool have_watch = false;
         stamp(batch[i].when, iso, sizeof iso, day, sizeof day, hour, sizeof hour);
         if (jev_enabled && watch && boxes) {
-            have_watch = ask_jev(safe.jpeg, safe.len, questions, question_count, watch, boxes, iso);
+            have_watch = ask_jev(safe.jpeg, safe.len, questions, question_count, watch, boxes, iso, true);
         }
         if (caption || have_watch) {
             write_record(&batch[i], caption, watch, boxes, have_watch);
@@ -1229,11 +1281,164 @@ static void flush_batch(keyframe_t *batch, int count) {
     }
 }
 
+/* ---- Testing one watch question on the live frame (P-1) ----
+ *
+ * POST /api/v1/nouls/test runs on the HTTP task but the JEV call needs the
+ * indexer task's stack, so the request is queued here and the HTTP task
+ * waits. The request is shared until both sides let go of it. */
+
+struct noul_test {
+    char json[4096];
+    char *out;
+    size_t cap;
+    int status;
+    SemaphoreHandle_t done;
+    int refs;
+};
+
+static portMUX_TYPE test_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void test_release(struct noul_test *test) {
+    taskENTER_CRITICAL(&test_mux);
+    int left = --test->refs;
+    taskEXIT_CRITICAL(&test_mux);
+    if (left == 0) {
+        vSemaphoreDelete(test->done);
+        free(test->out);
+        free(test);
+    }
+}
+
+static void test_reply(struct noul_test *test, int status, const char *json) {
+    test->status = status;
+    snprintf(test->out, test->cap, "%s", json);
+}
+
+static void run_noul_test(struct noul_test *test) {
+    question_t question;
+    cJSON *item = cJSON_Parse(test->json);
+    int ok = item && fill_question(&question, item) == 0;
+    cJSON_Delete(item);
+    if (!ok) {
+        test_reply(test, 400, "{\"error\":\"noul\"}");
+        return;
+    }
+    if (!jev_key[0]) {
+        test_reply(test, 409, "{\"error\":\"no_key\",\"key\":\"jev\"}");
+        return;
+    }
+    const size_t cap = 120 * 1024;
+    uint8_t *frame = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t len = 0;
+    uint32_t seq = 0;
+    if (!frame || !cambot_recorder_peek_jpeg_seq(frame, cap, &len, &seq) || len == 0) {
+        free(frame);
+        test_reply(test, 503, "{\"error\":\"no_frame\"}");
+        return;
+    }
+    cambot_privacy_frame_t safe;
+    if (cambot_privacy_filter(frame, len, &safe) != ESP_OK) {
+        free(frame);
+        test_reply(test, 503, "{\"error\":\"privacy\"}");
+        return;
+    }
+    free(frame);
+    cJSON *watch = cJSON_CreateObject();
+    cJSON *boxes = cJSON_CreateArray();
+    char iso[40], day[16], hour[8];
+    stamp(time(NULL), iso, sizeof iso, day, sizeof day, hour, sizeof hour);
+    bool answered = watch && boxes && ask_jev(safe.jpeg, safe.len, &question, 1, watch, boxes, iso, false);
+    cambot_privacy_done(&safe);
+    if (!answered) {
+        cJSON_Delete(watch);
+        cJSON_Delete(boxes);
+        test_reply(test, 502, "{\"error\":\"model\"}");
+        return;
+    }
+    frames_today++; /* a model call, counted like any other */
+    cJSON *reply = cJSON_CreateObject();
+    cJSON *score = cJSON_GetObjectItem(watch, question.label);
+    cJSON_AddStringToObject(reply, "name", question.name);
+    cJSON_AddStringToObject(reply, "label", question.label);
+    cJSON_AddNumberToObject(reply, "score", cJSON_IsNumber(score) ? score->valuedouble : 0);
+    cJSON_AddBoolToObject(reply, "yes", cJSON_IsNumber(score) && score->valuedouble >= 0.5);
+    cJSON_AddNumberToObject(reply, "frame", seq);
+    cJSON_AddStringToObject(reply, "t", iso);
+    cJSON_AddItemToObject(reply, "boxes", boxes);
+    cJSON_Delete(watch);
+    char *printed = cJSON_PrintUnformatted(reply);
+    cJSON_Delete(reply);
+    if (printed && strlen(printed) < test->cap) {
+        test_reply(test, 200, printed);
+    } else {
+        test_reply(test, 500, "{\"error\":\"reply\"}");
+    }
+    free(printed);
+}
+
+int cambot_noul_test(const char *noul_json, char *out, size_t cap, uint32_t wait_ms) {
+    if (!noul_json || !out || cap < 64) {
+        return 503;
+    }
+    if (!noul_tests || !indexer_running) {
+        snprintf(out, cap, "{\"error\":\"indexer\"}");
+        return 503;
+    }
+    struct noul_test *test = calloc(1, sizeof *test);
+    if (!test || strlen(noul_json) >= sizeof test->json) {
+        free(test);
+        snprintf(out, cap, "{\"error\":\"noul\"}");
+        return 400;
+    }
+    test->out = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    test->done = xSemaphoreCreateBinary();
+    if (!test->out || !test->done) {
+        if (test->done) {
+            vSemaphoreDelete(test->done);
+        }
+        free(test->out);
+        free(test);
+        snprintf(out, cap, "{\"error\":\"no_mem\"}");
+        return 503;
+    }
+    snprintf(test->json, sizeof test->json, "%s", noul_json);
+    test->cap = cap;
+    test->out[0] = '\0';
+    test->refs = 2;
+    if (xQueueSend(noul_tests, &test, 0) != pdTRUE) {
+        test->refs = 1;
+        test_release(test);
+        snprintf(out, cap, "{\"error\":\"busy\"}");
+        return 503;
+    }
+    int status;
+    if (xSemaphoreTake(test->done, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
+        status = test->status;
+        snprintf(out, cap, "%s", test->out);
+    } else {
+        status = 504;
+        snprintf(out, cap, "{\"error\":\"timeout\"}");
+    }
+    test_release(test);
+    return status;
+}
+
+static void serve_noul_tests(void) {
+    struct noul_test *test;
+    while (noul_tests && xQueueReceive(noul_tests, &test, 0) == pdTRUE) {
+        run_noul_test(test);
+        xSemaphoreGive(test->done);
+        test_release(test);
+    }
+}
+
 static void indexer_task(void *arg) {
     (void)arg;
+    indexer_running = true;
     while (1) {
         keyframe_t item;
-        if (xQueueReceive(keyframes, &item, portMAX_DELAY) != pdTRUE) {
+        serve_noul_tests();
+        if (xQueueReceive(keyframes, &item, pdMS_TO_TICKS(250)) != pdTRUE) {
             continue;
         }
         if (!either_index()) {
@@ -1289,12 +1494,26 @@ void cambot_indexer_start(void) {
     printf("index=%s jev=%s\n", index_enabled ? "started" : "stopped", jev_enabled ? "started" : "stopped");
     latest_lock = xSemaphoreCreateMutex();
     recent_lock = xSemaphoreCreateMutex();
+    if (!settings_lock) {
+        settings_lock = xSemaphoreCreateMutex();
+    }
+    noul_tests = xQueueCreate(1, sizeof(struct noul_test *));
     keyframes = xQueueCreate(PENDING, sizeof(keyframe_t));
     if (!keyframes) {
         printf("index=fail err=queue\n");
         return;
     }
-    if (xTaskCreatePinnedToCore(indexer_task, "indexer", 49152, NULL, 3, NULL, 0) != pdPASS) {
-        xTaskCreate(indexer_task, "indexer", 49152, NULL, 3, NULL);
+    /* Internal RAM first. With the face model loaded the largest internal
+     * block is often under 48 KB (31 KB measured on the dev board, December
+     * 2026), so fall back to a PSRAM stack: this task writes only to the SD
+     * card and the network, never to flash, so its stack may live in PSRAM. */
+    unsigned block = (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (xTaskCreatePinnedToCore(indexer_task, "indexer", 49152, NULL, 3, NULL, 0) == pdPASS) {
+        printf("index=task stack=internal\n");
+    } else if (xTaskCreatePinnedToCoreWithCaps(indexer_task, "indexer", 49152, NULL, 3, NULL, 0,
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) {
+        printf("index=task stack=psram internal_block=%u\n", block);
+    } else {
+        printf("index=fail err=task internal_block=%u\n", block);
     }
 }

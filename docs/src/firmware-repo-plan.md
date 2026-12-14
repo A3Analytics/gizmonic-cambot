@@ -40,7 +40,7 @@ gizmonic-cambot/
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, health routes, optional secrets.h seed
+│   ├── main/              bring-up: Wi-Fi, HTTP, setup page, health, time and settings routes, optional secrets.h seed (dev-seed builds also register)
 │   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
 │       ├── config/        settings in NVS, field table and validation
@@ -51,7 +51,7 @@ gizmonic-cambot/
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
 │       ├── privacy/       face masking on egress (build flag, section 14)
 │       ├── store/         frame index (idx) helpers
-│       └── timebase/      SNTP / sync flags
+│       └── timebase/      clock: NTP, HTTP Date fallback, companion time, time zone table (timesync.c and tz.c host tested)
 ├── host/
 │   ├── cambot_store/      card format, time queries, HTTP client helpers
 │   ├── cambot_index/      host-side indexer contract (ported on-device)
@@ -111,6 +111,8 @@ the same layout ideas; the camera is authoritative for what is on the card.
   rec/YYYY-MM-DD/HH/
     YYYY-MM-DDTHH-MM-SSZ.mjpg     concatenated JPEG frames, ~60 s
     YYYY-MM-DDTHH-MM-SSZ.idx      binary frame index (incl. motion milli)
+    YYYY-MM-DDTHH-MM-SSZ-redated.{mjpg,idx}   footage from before the clock was set, re-dated
+  rec/unsynced/b<8 hex>.{mjpg,idx}  this boot's footage while the clock is unset
   index/YYYY-MM-DD/HH.jsonl       one keyframe record per line
   events/YYYY-MM-DD.jsonl         merged events
   nouls.json                      JEV questions (+ legacy watch.json read)
@@ -123,6 +125,17 @@ motion, segment id, optional JEV `watch` map, optional boxes and alert
 metadata. Exact fields follow the host indexer contract in
 `host/cambot_index/pipeline.py` and the on-device writer in
 `firmware/components/recorder/indexer.c`.
+
+**Frame index record:** 18 bytes, little-endian: `t_ms` (u64, Unix ms),
+`offset` and `length` (u32) into the `.mjpg`, `motion_milli` (u16). Frames
+recorded before the clock is set carry milliseconds since boot with the top
+bit of `t_ms` set (older firmware wrote 0); readers skip both. Each boot
+writes its undated frames to its own `rec/unsynced/b<random>` file. When any
+source sets the clock (section 9a), a low-priority task rewrites those times
+to Unix ms and moves the pair into the hour folder of the first frame as
+`<first frame>Z-redated`, where the API, MCP tools and eviction find it.
+Undated files from boots that never got a clock stay in `rec/unsynced/`, are
+never served and are not evicted yet (TBV).
 
 **Eviction:** when free space is low, delete the oldest hour under `rec/`.
 Recording continues if indexing is paused by budget or by the registrar's Dev
@@ -206,8 +219,9 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | Method and path | Returns |
 |---|---|
 | `GET /` | Health as a small HTML page (no script) with the next step: set up the camera, or open the cambot app for live view |
-| `GET /health` | Coarse health, no token: `status` (`ok`, `degraded`, `setup`), `problems`, id, name, firmware, uptime, RSSI, time synced, SD present/ok/free, camera ok, recording and frame rate, face masking, configured |
+| `GET /health` | Coarse health, no token: `status` (`ok`, `degraded`, `setup`), `problems`, id, name, firmware, uptime, RSSI, time synced and `time_source` (`ntp`, `http`, `companion`, `none`), SD present/ok/free, camera ok, recording and frame rate, face masking, configured |
 | `GET /api/v1/health` | Everything in `/health` plus indexing and watch switches, hours of video kept, indexed frames today against the daily cap, last model error, memory (companion Health page, A-11/P-4) |
+| `POST /api/v1/time` | `{epoch_s, ms?}` from the companion's clock (P-4). Applied when the clock is unset, or more than 1 s off a clock set by HTTP or the companion, or more than 60 s off NTP. 200 `{result, applied, source, offset_ms}`; 400 `body` or `time` (before 2026 or from 2100) |
 | `GET /api/v1/ping` | Liveness, id and firmware version (`{"ok":true,"id":"cambot-ab12","fw":"..."}`) |
 | `GET /setup` | Setup page: reads the code from `#code=...`, asks for the admin password twice |
 | `POST /api/v1/setup` | `{code?, password, token_name?}` sets the admin password (10 to 64 characters, no spaces) and revokes every token. Proof is `code`, or with no code a BOOT press in the last 2 minutes. With `token_name` it also returns a first token once. 200 `{"ok":true,"id":...}`, 403 `{"error":"code"}` or `{"error":"boot"}`, 400 `{"error":"password"}`, `"name"` or `"body"` |
@@ -222,15 +236,26 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `GET /api/v1/index/latest` | Newest index record (registrar caption card) |
 | `GET`/`POST /api/v1/indexing` | GPT indexing switch |
 | `GET`/`POST /api/v1/jev` | JEV indexing switch |
-| `GET`/`PUT /api/v1/nouls` | Noul configuration |
-| `GET`/`PUT /api/v1/nouls/.../examples/...` | Example JPEGs |
+| `GET`/`PUT /api/v1/nouls` | The whole noul list (read, replace) |
+| `POST /api/v1/nouls` | Add one noul. 201, 409 `exists` or `full` (8), 400 `{"error":"noul","detail":...}` |
+| `GET`/`PUT`/`DELETE /api/v1/nouls/{name}` | One noul; delete also removes its example images |
+| `POST /api/v1/nouls/test` | `{name}` or `{noul}`: JEV scores the noul on the masked live frame, no alert, nothing stored. Blocks up to 45 s. 409 `no_key` without a JEV key |
+| `GET`/`PUT`/`DELETE /api/v1/nouls/{name}/examples/{id}` | Example JPEGs |
+| `GET`/`POST /api/v1/settings` | Settings page (P-1): name, tz, scene, orientation, face_mask, face_model, and `indexing` (enabled, watch, active_s, idle_s, motion_min, caption_model, daily_cap). POST takes any subset, checks everything first; 400 `{"error":"invalid"\|"unknown","field":...}` |
+| `GET /api/v1/timezones` | IANA zones the camera can use (`components/timebase/tz.c`) |
+| `GET /api/v1/keys` | Model keys (P-2): `set` and, for keys of 16+ characters, `last4`. Never a value |
+| `PUT`/`DELETE /api/v1/keys/{openai,anthropic,jev}` | Set `{key}` or clear a key; applies at once |
 | `GET`/`POST /api/v1/perf` | High performance mode |
 | `POST /mcp` | MCP endpoint |
-| `POST /api/register` | Registrar registration (from camera) |
+
+Dev-seed builds only (`secrets.h` present) still POST `/api/register` to
+`fixr/registrar/serve.py` every 15 s when `CAMBOT_REGISTRAR_URL` is set; the
+FIXR bench setup uses it to find the camera. Release builds never register
+(S-9); the companion finds them by mDNS.
 
 **Not implemented yet** (still in the October wishlist): live MJPEG stream
 URL, `clip.avi`, `POST /api/v1/ask`, `POST /api/v1/marks`, `GET /api/v1/events`
-poll, `GET`/`PATCH /api/v1/config`, `POST /api/v1/ota`, SoftAP and
+poll, `POST /api/v1/ota`, SoftAP and
 Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
 
 ## 9. Provisioning and configuration (today)
@@ -279,8 +304,9 @@ Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
   boots unconfigured. Never commit the copy.
 - **Flash.** ESP-IDF 5.x on the TTL UART (CH340) at 115200. Physical BOOT/RST
   steps are in `fixr/SETUP.md`.
-- **Join and register.** Firmware joins the 2.4 GHz network, serves HTTP, and
-  POSTs `/api/register` to the registrar on a timer.
+- **Join.** Firmware joins the 2.4 GHz network and serves HTTP. A dev-seed
+  build also POSTs `/api/register` to the registrar on a timer; a release
+  build does not.
 - **Host secrets.** `CAMBOT_CAMERA_PASSWORD`, `CAMBOT_WIFI_PASSWORD`,
   `CAMBOT_MODEL_KEY` via environment or `fixr/run/secrets.env`.
 
@@ -290,6 +316,35 @@ Bluetooth Improv provisioning. (mDNS `_cambot._tcp` is done; see section 14.7.)
 
 Planned: Bluetooth Improv in setup mode, SoftAP portal, factory reset,
 changing the admin password while signed in, browser flasher.
+
+## 9a. Clock (P-4)
+
+The camera needs real time for segment names, the index and the daily
+budget. Sources, in `components/timebase`:
+
+1. **NTP**: the server the DHCP lease offers (option 42) in slot 0, then
+   `pool.ntp.org` and `time.google.com` (`esp_netif_sntp` puts the public
+   servers back after each new address, because lwIP clears them when DHCP
+   offers one).
+2. **HTTP Date**: if NTP has not answered after 30 s, `HEAD` three plain-HTTP
+   connectivity checks (Google, Apple, Microsoft), add 500 ms (the header is
+   truncated to the second) and half the round trip to each `Date`, and take
+   the median. Retried after 30, 60, 120 ... up to 900 s; refreshed every 6 h
+   while HTTP is the source.
+3. **Companion**: `POST /api/v1/time` (rules in section 8).
+
+NTP replaces any other source when it answers. `/health` reports the source
+as `time_source`. Parsing, the median, the backoff and the companion rules
+are ESP-IDF-free in `timesync.c` (`test/host/test_timesync.py`).
+
+Time zone: `tz` is an IANA name. The camera has no zoneinfo database, so
+`tz.c` maps about 60 common zones to POSIX rules (checked against the host's
+zoneinfo by `test/host/test_tz.py`); `POST /api/v1/settings` refuses others.
+
+To check the fallbacks on a bench, build with
+`SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.dead-ntp"`: NTP then goes to
+an unroutable address, so only HTTP or the companion can set the clock.
+Never ship that build.
 
 ## 10. Registrar (LAN host)
 
@@ -309,15 +364,19 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 
 - **Host tests:** `pytest` over `host/cambot_*` and registrar UX
   (`test/test_registrar_ux.py`, model adapters, store/index/mcp).
-- **C helpers:** motion, idx, LLM body builders, config and the Improv codec
-  under `test/host/c/`.
+- **C helpers:** motion and keyframe rules, idx (including re-dating), LLM
+  body builders, config (settings validation), noul field rules, clock
+  decisions, the time zone table and the Improv codec under `test/host/c/`.
 - **Health builder:** `components/health` (status, problems, JSON and HTML
   for `/`, `/health` and `/api/v1/health`) is ESP-IDF-free;
   `test/host/test_health.py` runs its C test and validates its JSON against
   the OpenAPI schemas.
 - **Contract suite:** `test/contract/` checks a live camera against
-  `docs/api/camera-openapi.yaml` (ping, `/health`, `/api/v1/health`, `/`, MCP
-  `tools/list`). It runs only when `CAMBOT_HOST` is set; the password comes
+  `docs/api/camera-openapi.yaml` (ping, health, tokens, settings, keys, time,
+  nouls and the noul test, MCP `tools/list`). Every check that changes the
+  camera puts it back: settings field by field, a test key only in an empty
+  slot and cleared again, the clock only ever sent the laptop's own time,
+  and the noul list restored. It runs only when `CAMBOT_HOST` is set; the password comes
   from `CAMBOT_TOKEN` or the companion's token store and is never printed:
   `CAMBOT_HOST=cambot-ab12.local python -m pytest test/contract`.
 - **HIL:** manual scripts against a flashed board and a running registrar.
