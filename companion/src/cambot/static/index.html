@@ -95,14 +95,13 @@
 
         <div class="tl-board" id="tl-board">
           <div class="tl-legend">
-            <span><i class="key rec"></i>Recorded</span>
-            <span><i class="key motion"></i>Motion</span>
-            <span><i class="key caption"></i>Caption</span>
-            <span><i class="key yes"></i>Noul yes</span>
-            <span class="muted" id="tl-zone"></span>
+            <span class="tl-view-range" id="tl-view"></span>
+            <button class="btn btn-quiet btn-small" id="tl-whole" type="button">Whole day</button>
+            <span class="muted">Scroll to zoom · Shift+scroll to pan · drag to choose a range</span>
+            <span class="muted tl-zone" id="tl-zone"></span>
           </div>
           <div class="tl-day" id="tl-day" tabindex="0"
-               aria-label="Day timeline. Click a time to see its picture, drag to choose a range. Left and right arrows move by 10 seconds."></div>
+               aria-label="Day timeline. Scroll or press + and - to zoom, 0 for the whole day. Click a time to see its picture, drag to choose a range. Left and right arrows move by 10 seconds."></div>
           <div class="tl-tip" id="tl-tip" hidden></div>
         </div>
 

@@ -113,10 +113,13 @@ Set `CAMBOT_HOME` to use another folder.
   camera deletes its history. The schema keeps the registrar's
   `(camera_id, t)` key, so a record is kept once.
 - Timeline page (the Timeline part of requirement A-9), a tab next to Live.
-  One day at a time in this computer's time zone, an hour a row: the minutes
-  recorded, motion at each keyframe, keyframes with a caption, and keyframes
-  where a noul scored yes (0.5 or more). Hover to scrub: the time and the
-  nearest caption come from the local copy, without asking the camera.
+  One day at a time in this computer's time zone, as one horizontal strip:
+  the mouse wheel zooms in and out around the pointer (Shift+wheel pans; +, -
+  and 0 on the keyboard). Lanes stacked under one time axis show the minutes
+  recorded with motion at each keyframe, one lane per noul plotting its score
+  from 0 to 1, and a bar for each keyframe with a caption. Hover to scrub: the
+  time, caption, score or motion come from the local copy, without asking the
+  camera.
   Click a time for its recorded picture (`/api/v1/frame/<time>`, masked), step
   10 s with the buttons or the arrow keys, and see the keyframes with their
   captions and noul scores. Drag to choose a range (up to 10 minutes), then

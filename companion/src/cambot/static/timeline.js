@@ -1,11 +1,12 @@
 // Timeline page (requirement A-9): one day of a camera's history, from the
 // companion's local copy (A-12). Loaded before app.js; uses its $ and api().
 //
-// Each hour is a row. A row shows the minutes the camera recorded, motion at
-// each keyframe, keyframes with a caption, and keyframes where a noul
-// (watch question) scored yes. Hover to scrub (the caption comes from the
-// local copy, nothing is asked of the camera), click to load the recorded
-// picture, drag to choose a range to play or download.
+// One horizontal strip for the day, zoomed with the mouse wheel, with lanes
+// stacked under one time axis: the minutes the camera recorded with motion at
+// each keyframe, one lane per noul (watch question) plotting its score, and
+// the keyframes that got a caption. Hover to scrub (captions and scores come
+// from the local copy, nothing is asked of the camera), click to load the
+// recorded picture, drag to choose a range to play or download.
 //
 // Companion routes, not camera routes: the history lives in the companion.
 // (When the camera serves this bundle itself, A-14, this page needs the
@@ -17,13 +18,19 @@ const Timeline = (() => {
   const STEP_S = 10;
   const MAX_CLIP_S = 600;
   const YES = 0.5;
+  const NOUL_GAP_S = 300;  // longer than this without a score breaks the line
   const dayMs = 86400000;
 
   const tl = {
     cam: null,
     day: null,           // local midnight (Date) of the day shown
     data: null,
-    rows: [],            // [{start, end, canvas}]
+    view: null,          // {from, to} Unix seconds shown on the strip
+    lanes: [],           // [{kind, label, y, h, color}]
+    lanesH: 0,
+    laneKey: "",
+    canvas: null,
+    hoverCaption: null,
     timer: 0,
     token: 0,
     sel: null,           // {from, to} Unix seconds
@@ -57,6 +64,7 @@ const Timeline = (() => {
     const s = Math.round(b - a);
     if (s < 60) return `${s} s`;
     const m = Math.floor(s / 60);
+    if (m >= 60) return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
     return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
   };
 
@@ -87,11 +95,13 @@ const Timeline = (() => {
     });
     const board = $("tl-day");
     board.addEventListener("pointermove", onMove);
-    board.addEventListener("pointerleave", () => { tl.hover = null; $("tl-tip").hidden = true; draw(); });
+    board.addEventListener("pointerleave", () => { tl.hover = null; tl.hoverCaption = null; $("tl-tip").hidden = true; draw(); });
+    board.addEventListener("wheel", onWheel, { passive: false });
+    $("tl-whole").addEventListener("click", () => { resetView(); draw(); });
     board.addEventListener("pointerdown", onDown);
     board.addEventListener("pointerup", onUp);
     board.addEventListener("keydown", onKey);
-    window.addEventListener("resize", () => { if (tl.cam) layout(); });
+    window.addEventListener("resize", () => { if (tl.cam) draw(); });
     try {
       $("tl-zone").textContent = `Times in ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
     } catch { /* no zone name */ }
@@ -106,6 +116,7 @@ const Timeline = (() => {
       tl.sel = null;
       tl.at = null;
       tl.data = null;
+      resetView();
     }
     // Ask for a sync pass now rather than in up to a minute.
     api(`/api/cameras/${encodeURIComponent(cam.id)}/sync`, { method: "POST" }).catch(() => {});
@@ -127,6 +138,7 @@ const Timeline = (() => {
     stopClip();
     tl.sel = null;
     tl.at = null;
+    resetView();
     layout();
     load();
   }
@@ -162,7 +174,7 @@ const Timeline = (() => {
     renderSync();
     renderNotices();
     renderEmpty();
-    draw();
+    layout();
     renderDetail();
   }
 
@@ -246,131 +258,304 @@ const Timeline = (() => {
     empty.hidden = false;
   }
 
-  // ---- the day board -----------------------------------------------------
+  // ---- the strip ---------------------------------------------------------
+  // One horizontal timeline for the day, zoomed with the mouse wheel. Lanes
+  // stacked under it share its time axis: recorded minutes with motion bars,
+  // one lane per noul plotting its score, and a lane of caption bars.
+  const LANE_GAP = 6;
+  const AXIS_H = 20;
+  const MIN_VIEW_S = 120;
+  const NOUL_COLORS = ["#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#dc2626"];
+
+  function dayBounds() {
+    return { from: secs(tl.day), to: secs(addDays(tl.day, 1)) };
+  }
+
+  function resetView() {
+    tl.view = dayBounds();
+  }
+
+  function clampView(from, to) {
+    const day = dayBounds();
+    let width = Math.max(MIN_VIEW_S, Math.min(day.to - day.from, to - from));
+    if (from < day.from) from = day.from;
+    if (from + width > day.to) from = day.to - width;
+    tl.view = { from, to: from + width };
+  }
+
+  function noulLabels() {
+    const seen = new Set();
+    for (const r of tl.data ? tl.data.records : []) for (const k of Object.keys(r.nouls || {})) seen.add(k);
+    return [...seen].sort();
+  }
+
+  // Rebuild the lane labels when the set of lanes changes; the canvas stays.
   function layout() {
+    const lanes = [{ kind: "rec", label: "Recorded · motion", h: 56 }];
+    noulLabels().forEach((label, i) => lanes.push({ kind: "noul", label, h: 40, color: NOUL_COLORS[i % NOUL_COLORS.length] }));
+    lanes.push({ kind: "cap", label: "Captions", h: 26 });
+    let y = 0;
+    for (const lane of lanes) { lane.y = y; y += lane.h + LANE_GAP; }
+    tl.lanes = lanes;
+    tl.lanesH = y - LANE_GAP;
+    const key = lanes.map((l) => l.kind + l.label).join("|");
     const board = $("tl-day");
-    board.replaceChildren();
-    tl.rows = [];
-    const end = secs(addDays(tl.day, 1));
-    // Real hour starts, so a 23- or 25-hour day (DST) gets the right rows.
-    for (let t = secs(tl.day); t < end; t += 3600) {
-      const row = document.createElement("div");
-      row.className = "tl-row";
-      const label = document.createElement("span");
-      label.className = "tl-hour";
-      label.textContent = clock(t, false);
-      const canvas = document.createElement("canvas");
-      canvas.className = "tl-track";
-      row.append(label, canvas);
-      board.append(row);
-      tl.rows.push({ start: t, end: Math.min(t + 3600, end), canvas });
+    if (key !== tl.laneKey || !tl.canvas) {
+      tl.laneKey = key;
+      const labels = document.createElement("div");
+      labels.className = "tl-labels";
+      for (const lane of lanes) {
+        const el = document.createElement("div");
+        el.className = `tl-label ${lane.kind}`;
+        el.style.height = `${lane.h}px`;
+        el.style.marginBottom = `${LANE_GAP}px`;
+        el.title = lane.label;
+        const key = document.createElement("i");
+        key.className = `key ${lane.kind}`;
+        if (lane.color) key.style.background = lane.color;
+        const text = document.createElement("span");
+        text.textContent = lane.label;
+        el.append(key, text);
+        labels.append(el);
+      }
+      const canvas = tl.canvas || document.createElement("canvas");
+      canvas.className = "tl-strip";
+      tl.canvas = canvas;
+      board.replaceChildren(labels, canvas);
     }
+    tl.canvas.style.height = `${tl.lanesH + AXIS_H}px`;
     draw();
   }
 
+  function tickStep(viewS, width) {
+    const steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600];
+    for (const s of steps) if ((s / viewS) * width >= 64) return s;
+    return 21600;
+  }
+
   function draw() {
-    if (!tl.rows.length) return;
+    const cv = tl.canvas;
+    if (!cv || !tl.view) return;
+    renderView();
     const c = colors();
     const d = tl.data;
     const ratio = window.devicePixelRatio || 1;
-    const minutes = new Map((d ? d.minutes : []).map((m) => [m.t, m.frames]));
-    const records = d ? d.records : [];
-    let peak = 0.05;
-    for (const r of records) if (typeof r.motion === "number" && r.motion > peak) peak = r.motion;
+    const w = cv.clientWidth;
+    const h = cv.clientHeight;
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * ratio) || cv.height !== Math.round(h * ratio)) {
+      cv.width = Math.round(w * ratio);
+      cv.height = Math.round(h * ratio);
+    }
+    const g = cv.getContext("2d");
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const v = tl.view;
+    const pps = w / (v.to - v.from);  // pixels per second
+    const x = (t) => (t - v.from) * pps;
     const now = Date.now() / 1000;
-    let ri = 0;
-    for (const row of tl.rows) {
-      const cv = row.canvas;
-      const w = cv.clientWidth;
-      const h = cv.clientHeight;
-      if (!w || !h) continue;
-      if (cv.width !== Math.round(w * ratio)) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); }
-      const g = cv.getContext("2d");
-      g.setTransform(ratio, 0, 0, ratio, 0, 0);
-      g.clearRect(0, 0, w, h);
-      const x = (t) => ((t - row.start) / 3600) * w;
+    const nowX = Math.min(w, Math.max(0, x(now)));
+    const records = d ? d.records : [];
+    const lo = lowerBound(records, v.from - 300);
+
+    // lane backgrounds: filled up to now, an outline for what is still to come
+    for (const lane of tl.lanes) {
       g.fillStyle = c.bg;
-      g.fillRect(0, 0, w, h);
-      if (row.start > now) {  // still to come: an outline only
-        g.clearRect(0, 0, w, h);
+      g.fillRect(0, lane.y, nowX, lane.h);
+      if (nowX < w) {
         g.strokeStyle = c.border;
-        g.strokeRect(0.5, 0.5, w - 1, h - 1);
-        continue;
-      }
-      // recorded minutes
-      g.fillStyle = c.rec;
-      g.globalAlpha = 0.28;
-      for (let m = row.start - (row.start % 60); m < row.end; m += 60) {
-        if (minutes.has(m)) g.fillRect(x(m), 0, Math.max(1, w / 60 - 0.5), h);
-      }
-      g.globalAlpha = 1;
-      // motion bars, caption ticks and noul markers
-      while (ri < records.length && records[ri].t < row.start) ri++;
-      for (let i = ri; i < records.length && records[i].t < row.end; i++) {
-        const r = records[i];
-        const px = x(r.t);
-        if (typeof r.motion === "number") {
-          const bh = Math.max(1.5, Math.min(1, r.motion / peak) * (h - 6));
-          g.fillStyle = c.rec;
-          g.fillRect(px - 0.75, h - bh, 1.5, bh);
-        }
-        if (r.caption) {
-          g.fillStyle = c.muted;
-          g.fillRect(px - 1, 0, 2, 4);
-        }
-        if (Object.values(r.nouls || {}).some((s) => s >= YES)) {
-          g.fillStyle = c.warn;
-          g.beginPath();
-          g.arc(px, 6, 3, 0, Math.PI * 2);
-          g.fill();
-        }
-      }
-      // selection, preview time, hover
-      const sel = tl.drag ? norm(tl.drag.from, tl.drag.to) : tl.sel;
-      if (sel && sel.to > row.start && sel.from < row.end) {
-        const a = x(Math.max(sel.from, row.start));
-        const b = x(Math.min(sel.to, row.end));
-        g.fillStyle = c.text;
-        g.globalAlpha = 0.14;
-        g.fillRect(a, 0, Math.max(2, b - a), h);
-        g.globalAlpha = 1;
-      }
-      for (const [t, color, width] of [[tl.at, c.text, 2], [tl.hover, c.muted, 1]]) {
-        if (t !== null && t >= row.start && t < row.end) {
-          g.fillStyle = color;
-          g.fillRect(x(t) - width / 2, 0, width, h);
-        }
+        g.strokeRect(nowX + 0.5, lane.y + 0.5, w - nowX - 1, lane.h - 1);
       }
     }
+
+    // gridlines and the axis
+    const stepS = tickStep(v.to - v.from, w);
+    const offset = -new Date(v.from * 1000).getTimezoneOffset() * 60;  // ticks on local hours
+    g.font = "11px system-ui, sans-serif";
+    g.textBaseline = "top";
+    for (let t = Math.ceil((v.from + offset) / stepS) * stepS - offset; t <= v.to; t += stepS) {
+      const px = Math.round(x(t)) + 0.5;
+      g.fillStyle = c.border;
+      g.fillRect(px - 0.5, 0, 1, tl.lanesH);
+      g.fillStyle = c.muted;
+      const label = clock(t, false);
+      const tw = g.measureText(label).width;
+      g.fillText(label, Math.min(w - tw, Math.max(0, px - tw / 2)), tl.lanesH + 5);
+    }
+
+    for (const lane of tl.lanes) {
+      g.save();
+      g.beginPath();
+      g.rect(0, lane.y, w, lane.h);
+      g.clip();
+      if (lane.kind === "rec") drawRecorded(g, lane, x, c, records, lo, pps);
+      else if (lane.kind === "noul") drawNoul(g, lane, x, records, lo, w);
+      else drawCaptions(g, lane, x, c, records, lo, w);
+      g.restore();
+    }
+
+    // selection, previewed time and hover, across every lane
+    const sel = tl.drag ? norm(tl.drag.from, tl.drag.to) : tl.sel;
+    if (sel && sel.to > v.from && sel.from < v.to) {
+      const a = x(Math.max(sel.from, v.from));
+      const b = x(Math.min(sel.to, v.to));
+      g.fillStyle = c.text;
+      g.globalAlpha = 0.12;
+      g.fillRect(a, 0, Math.max(2, b - a), tl.lanesH);
+      g.globalAlpha = 1;
+    }
+    for (const [t, color, width] of [[tl.at, c.text, 2], [tl.hover, c.muted, 1]]) {
+      if (t !== null && t >= v.from && t <= v.to) {
+        g.fillStyle = color;
+        g.fillRect(x(t) - width / 2, 0, width, tl.lanesH);
+      }
+    }
+  }
+
+  function drawRecorded(g, lane, x, c, records, lo, pps) {
+    const v = tl.view;
+    const mins = tl.data ? tl.data.minutes : [];
+    g.fillStyle = c.rec;
+    g.globalAlpha = 0.28;
+    // merge back-to-back minutes into runs so there are no seams
+    let runStart = null;
+    let runEnd = null;
+    const flush = () => {
+      if (runStart !== null && runEnd > v.from && runStart < v.to) {
+        g.fillRect(x(runStart), lane.y, Math.max(1, x(runEnd) - x(runStart)), lane.h);
+      }
+    };
+    for (const m of mins) {
+      if (runEnd === m.t) { runEnd = m.t + 60; continue; }
+      flush();
+      runStart = m.t;
+      runEnd = m.t + 60;
+    }
+    flush();
+    g.globalAlpha = 1;
+    let peak = 0.05;
+    for (const r of records) if (typeof r.motion === "number" && r.motion > peak) peak = r.motion;
+    const bw = Math.max(1.5, Math.min(4, pps * 8));
+    g.fillStyle = c.rec;
+    for (let i = lo; i < records.length && records[i].t <= v.to + 60; i++) {
+      const r = records[i];
+      if (typeof r.motion !== "number") continue;
+      const bh = Math.max(1.5, Math.min(1, r.motion / peak) * (lane.h - 4));
+      g.fillRect(x(r.t) - bw / 2, lane.y + lane.h - bh, bw, bh);
+    }
+  }
+
+  // The score as a line, 0 at the bottom and 1 at the top, broken where
+  // there was no score for a while; dots once points are far enough apart.
+  function drawNoul(g, lane, x, records, lo, w) {
+    const v = tl.view;
+    const top = lane.y + 3;
+    const span = lane.h - 6;
+    const y = (s) => top + (1 - s) * span;
+    g.strokeStyle = lane.color;
+    g.globalAlpha = 0.35;
+    g.setLineDash([3, 3]);
+    g.beginPath();
+    g.moveTo(0, Math.round(y(YES)) + 0.5);
+    g.lineTo(w, Math.round(y(YES)) + 0.5);
+    g.stroke();
+    g.setLineDash([]);
+    g.globalAlpha = 1;
+    const pts = [];
+    for (let i = lo; i < records.length && records[i].t <= v.to + 300; i++) {
+      const s = (records[i].nouls || {})[lane.label];
+      if (typeof s === "number") pts.push([records[i].t, s]);
+    }
+    if (!pts.length) return;
+    const runs = [[pts[0]]];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i][0] - pts[i - 1][0] > NOUL_GAP_S) runs.push([]);
+      runs[runs.length - 1].push(pts[i]);
+    }
+    g.lineWidth = 1.5;
+    g.lineJoin = "round";
+    for (const run of runs) {
+      g.beginPath();
+      run.forEach(([t, s], i) => (i ? g.lineTo(x(t), y(s)) : g.moveTo(x(t), y(s))));
+      if (run.length === 1) g.lineTo(x(run[0][0]) + 1.5, y(run[0][1]));
+      g.strokeStyle = lane.color;
+      g.stroke();
+      // soft fill under the line
+      g.lineTo(x(run[run.length - 1][0]), y(0));
+      g.lineTo(x(run[0][0]), y(0));
+      g.closePath();
+      g.fillStyle = lane.color;
+      g.globalAlpha = 0.12;
+      g.fill();
+      g.globalAlpha = 1;
+    }
+    let minGap = Infinity;
+    for (let i = 1; i < pts.length; i++) minGap = Math.min(minGap, x(pts[i][0]) - x(pts[i - 1][0]));
+    if (minGap >= 8) {
+      g.fillStyle = lane.color;
+      for (const [t, s] of pts) { g.beginPath(); g.arc(x(t), y(s), 2.5, 0, Math.PI * 2); g.fill(); }
+    }
+    g.lineWidth = 1;
+  }
+
+  function drawCaptions(g, lane, x, c, records, lo) {
+    const v = tl.view;
+    const hot = tl.hoverCaption;
+    for (let i = lo; i < records.length && records[i].t <= v.to + 60; i++) {
+      const r = records[i];
+      if (!r.caption) continue;
+      const isHot = hot && hot.t === r.t;
+      g.fillStyle = isHot ? c.text : c.muted;
+      const bw = isHot ? 3 : 2;
+      g.fillRect(x(r.t) - bw / 2, lane.y + 3, bw, lane.h - 6);
+    }
+  }
+
+  function renderView() {
+    const v = tl.view;
+    const day = dayBounds();
+    const whole = v.from <= day.from && v.to >= day.to;
+    $("tl-view").textContent = whole ? "Whole day (scroll to zoom in)"
+      : `${clock(v.from, v.to - v.from < 1800)} – ${clock(v.to, v.to - v.from < 1800)} (${span(v.from, v.to)})`;
+    $("tl-whole").disabled = whole;
+  }
+
+  function lowerBound(recs, t) {
+    let lo = 0;
+    let hi = recs.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (recs[mid].t < t) lo = mid + 1; else hi = mid; }
+    return lo;
   }
 
   function norm(a, b) {
     return a <= b ? { from: a, to: b } : { from: b, to: a };
   }
 
-  function timeAt(event) {
-    let best = null;
-    for (const row of tl.rows) {
-      const r = row.canvas.getBoundingClientRect();
-      if (event.clientY >= r.top - 2 && event.clientY <= r.bottom + 2) {
-        const f = Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
-        best = Math.round(row.start + f * (row.end - row.start));
-        break;
-      }
-    }
-    if (best !== null) best = Math.min(best, Math.floor(Date.now() / 1000));
-    return best;
+  // Time and lane under the pointer; time is null off the strip.
+  function pointAt(event) {
+    const cv = tl.canvas;
+    if (!cv) return { t: null, lane: null };
+    const r = cv.getBoundingClientRect();
+    if (event.clientY < r.top - 2 || event.clientY > r.bottom + 2) return { t: null, lane: null };
+    const f = Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
+    const v = tl.view;
+    const t = Math.min(Math.round(v.from + f * (v.to - v.from)), Math.floor(Date.now() / 1000));
+    const y = event.clientY - r.top;
+    const lane = tl.lanes.find((l) => y >= l.y - LANE_GAP / 2 && y < l.y + l.h + LANE_GAP / 2) || null;
+    return { t, lane, f };
   }
 
-  function nearestRecord(t, within = 90) {
+  function timeAt(event) {
+    return pointAt(event).t;
+  }
+
+  function nearest(t, within, test = () => true) {
     const recs = tl.data ? tl.data.records : [];
-    let lo = 0;
-    let hi = recs.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (recs[mid].t < t) lo = mid + 1; else hi = mid; }
+    const i0 = lowerBound(recs, t);
     let best = null;
-    for (const i of [lo - 1, lo]) {
-      if (i >= 0 && i < recs.length && Math.abs(recs[i].t - t) <= within
-        && (!best || Math.abs(recs[i].t - t) < Math.abs(best.t - t))) best = recs[i];
+    for (let i = i0 - 1; i >= 0 && t - recs[i].t <= within; i--) if (test(recs[i])) { best = recs[i]; break; }
+    for (let i = i0; i < recs.length && recs[i].t - t <= within; i++) {
+      if (test(recs[i])) { if (!best || recs[i].t - t < t - best.t) best = recs[i]; break; }
     }
     return best;
   }
@@ -381,30 +566,81 @@ const Timeline = (() => {
   }
 
   function onMove(event) {
-    const t = timeAt(event);
+    const { t, lane } = pointAt(event);
     tl.hover = t;
+    tl.hoverCaption = null;
     if (tl.drag && t !== null) {
       tl.drag.to = t;
       if (Math.abs(tl.drag.to - tl.drag.from) >= 5) tl.drag.moved = true;
     }
     const tip = $("tl-tip");
     if (t === null) { tip.hidden = true; draw(); return; }
-    const rec = nearestRecord(t);
+    const perPx = (tl.view.to - tl.view.from) / tl.canvas.clientWidth;
     let text = clock(t);
     if (tl.drag && tl.drag.moved) {
       const s = norm(tl.drag.from, tl.drag.to);
       text = `${clock(s.from)} – ${clock(s.to)} (${span(s.from, s.to)})`;
-    } else if (rec && rec.caption) {
-      text += ` · ${rec.caption}`;
-    } else if (!recordedAt(t)) {
-      text += " · nothing recorded";
+    } else if (lane && lane.kind === "cap") {
+      const rec = nearest(t, Math.max(30, perPx * 8), (r) => Boolean(r.caption));
+      tl.hoverCaption = rec;
+      text = rec ? `${clock(rec.t)} · ${rec.caption}` : `${text} · no caption here`;
+    } else if (lane && lane.kind === "noul") {
+      const rec = nearest(t, Math.max(NOUL_GAP_S, perPx * 8), (r) => typeof (r.nouls || {})[lane.label] === "number");
+      text = rec ? `${clock(rec.t)} · ${lane.label} ${rec.nouls[lane.label].toFixed(2)}` : `${text} · no score`;
+    } else {
+      const rec = nearest(t, Math.max(30, perPx * 4), (r) => typeof r.motion === "number");
+      if (!recordedAt(t)) text += " · nothing recorded";
+      else if (rec) text += ` · motion ${Math.round(rec.motion * 100)}%`;
     }
     tip.textContent = text;
     const box = $("tl-board").getBoundingClientRect();
-    tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 260)}px`;
+    tip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 370)}px`;
     tip.style.top = `${event.clientY - box.top + 16}px`;
     tip.hidden = false;
     draw();
+  }
+
+  // Wheel up zooms in around the pointer, wheel down zooms out; a sideways
+  // wheel (or Shift+wheel) pans.
+  function onWheel(event) {
+    if (!tl.canvas || !tl.view) return;
+    event.preventDefault();
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+    let dx = event.deltaX * scale;
+    let dy = event.deltaY * scale;
+    if (event.shiftKey && !dx) { dx = dy; dy = 0; }
+    const r = tl.canvas.getBoundingClientRect();
+    const v = tl.view;
+    const width = v.to - v.from;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      const shift = (dx / r.width) * width;
+      clampView(v.from + shift, v.to + shift);
+    } else {
+      const f = Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
+      const anchor = v.from + f * width;
+      const next = width * Math.exp(dy * 0.002);
+      const day = dayBounds();
+      const w2 = Math.max(MIN_VIEW_S, Math.min(day.to - day.from, next));
+      clampView(anchor - f * w2, anchor - f * w2 + w2);
+    }
+    onMove(event);
+  }
+
+  function zoomBy(factor) {
+    const v = tl.view;
+    const mid = tl.at !== null && tl.at >= v.from && tl.at <= v.to ? tl.at : (v.from + v.to) / 2;
+    const f = (mid - v.from) / (v.to - v.from);
+    const w2 = (v.to - v.from) * factor;
+    clampView(mid - f * w2, mid - f * w2 + w2);
+    draw();
+  }
+
+  // Keep a time in view, panning without changing the zoom.
+  function reveal(t) {
+    const v = tl.view;
+    if (t >= v.from && t <= v.to) return;
+    const width = v.to - v.from;
+    clampView(t - width / 2, t + width / 2);
   }
 
   function onDown(event) {
@@ -436,6 +672,9 @@ const Timeline = (() => {
   }
 
   function onKey(event) {
+    if (event.key === "+" || event.key === "=") { event.preventDefault(); zoomBy(0.5); return; }
+    if (event.key === "-") { event.preventDefault(); zoomBy(2); return; }
+    if (event.key === "0") { event.preventDefault(); resetView(); draw(); return; }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -STEP_S : STEP_S);
@@ -447,6 +686,7 @@ const Timeline = (() => {
     const t = Math.max(secs(tl.day), Math.min(secs(addDays(tl.day, 1)) - 1, base + delta));
     stopClip();
     preview(t);
+    reveal(t);
     renderDetail();
     draw();
   }
@@ -503,7 +743,7 @@ const Timeline = (() => {
         body.append(chips);
       }
       btn.append(time, body);
-      btn.addEventListener("click", () => { stopClip(); preview(r.t); renderDetail(); draw(); });
+      btn.addEventListener("click", () => { stopClip(); preview(r.t); reveal(r.t); renderDetail(); draw(); });
       li.append(btn);
       list.append(li);
     }
