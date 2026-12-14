@@ -19,7 +19,7 @@ from cambot import relocate
 from cambot.relocate import Relocator
 from cambot.store import Camera, CameraStore, host_is_address, normalize_host
 
-from test_companion import JPEG, TOKEN, FakeCamera, call, companion, fake_camera  # noqa: F401
+from test_companion import JPEG, PASSWORD, TOKEN, FakeCamera, call, companion, fake_camera  # noqa: F401
 
 
 relocate_find_on_network = relocate.find_on_network  # conftest stubs it out
@@ -276,6 +276,7 @@ def test_request_runs_in_background_and_rate_limits(tmp_path):
 
 def test_companion_follows_camera_to_new_address(companion, fake_camera, monkeypatch):  # noqa: F811
     # Saved at an address where nothing answers any more; mDNS knows the new one.
+    FakeCamera.tokens[TOKEN] = 1
     companion.store.save(Camera("cambot-ab12", "127.0.0.1:9", "Bench", "t", "cambot-ab12.local"), TOKEN)
     asked = []
 
@@ -306,6 +307,7 @@ def test_companion_follows_camera_to_new_address(companion, fake_camera, monkeyp
 
 
 def test_live_view_failure_starts_lookup(companion, monkeypatch):  # noqa: F811
+    FakeCamera.tokens[TOKEN] = 1
     companion.store.save(Camera("cambot-ab12", "127.0.0.1:9", "Bench", "t", "cambot-ab12.local"), TOKEN)
     started = []
     monkeypatch.setattr(companion.relocator, "request", lambda camera_id: started.append(camera_id))
@@ -315,7 +317,7 @@ def test_live_view_failure_starts_lookup(companion, monkeypatch):  # noqa: F811
 
 
 def test_added_camera_remembers_mdns_name(companion, fake_camera):  # noqa: F811
-    status, _, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": TOKEN})
+    status, _, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
     assert status == 200
     assert companion.store.get("cambot-ab12").mdns == "cambot-ab12.local"
     assert '"mdns": "cambot-ab12.local"' in companion.store.cameras_path.read_text()

@@ -19,7 +19,7 @@
 #include "cambot_privacy.h"
 #include "cambot_time.h"
 
-static const char *bearer;
+static bool (*check_auth)(httpd_req_t *req);
 static bool camera_ok = true;
 
 void cambot_status_set_camera_ok(bool ok) {
@@ -31,25 +31,7 @@ bool cambot_status_camera_ok(void) {
 }
 
 static bool authorized(httpd_req_t *req) {
-    if (!bearer || bearer[0] == '\0') {
-        return false;
-    }
-    char expected[192];
-    int length = snprintf(expected, sizeof expected, "Bearer %s", bearer);
-    if (length < 0 || length >= (int)sizeof expected) {
-        return false;
-    }
-    size_t got_len = httpd_req_get_hdr_value_len(req, "Authorization");
-    if (got_len != (size_t)length || got_len >= sizeof expected) {
-        memset(expected, 0, sizeof expected);
-        return false;
-    }
-    char got[192];
-    bool ok = httpd_req_get_hdr_value_str(req, "Authorization", got, sizeof got) == ESP_OK &&
-              memcmp(got, expected, (size_t)length) == 0;
-    memset(expected, 0, sizeof expected);
-    memset(got, 0, sizeof got);
-    return ok;
+    return check_auth && check_auth(req);
 }
 
 static void deny(httpd_req_t *req) {
@@ -1210,8 +1192,8 @@ static esp_err_t noul_example_put(httpd_req_t *req) {
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
-void cambot_http_register(httpd_handle_t server, const char *token) {
-    bearer = token;
+void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req_t *req)) {
+    check_auth = authorized_fn;
     httpd_uri_t routes[] = {
         {.uri = "/api/v1/status", .method = HTTP_GET, .handler = status_get},
         {.uri = "/api/v1/recordings", .method = HTTP_GET, .handler = recordings_get},

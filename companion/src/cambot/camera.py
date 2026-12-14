@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -88,10 +89,63 @@ def ping(host: str, timeout: float = 3.0) -> dict:
     return data
 
 
-def check_token(host: str, token: str) -> None:
-    """Raise CameraError unless the token opens /api/v1/status."""
-    resp = request(host, "/api/v1/status", token=token)
-    if resp.status in (401, 403):
+TOKEN_PREFIX = "cbt_"
+
+
+def is_token(value: str) -> bool:
+    """True for a camera API token; False for a password saved by older versions."""
+    return value.startswith(TOKEN_PREFIX)
+
+
+def token_name() -> str:
+    """The name this computer's tokens get on the camera, e.g. "cambot on bench-mac"."""
+    host = socket.gethostname().split(".")[0]
+    host = re.sub(r'[^\x20-\x7e]|["\\]', "", host) or "this computer"
+    return ("cambot on " + host)[:31]
+
+
+def create_token(host: str, password: str, name: str | None = None) -> str:
+    """Log in with the camera password and return a new named API token.
+
+    Raises CameraError with status 401 (wrong password), 429 (too many tries),
+    409 (no room) or 502 (firmware without tokens, or another answer).
+    The password and token never appear in an error message.
+    """
+    body = json.dumps({"password": password, "name": name or token_name()}).encode()
+    resp = request(host, "/api/v1/tokens", method="POST", body=body, content_type="application/json")
+    try:
+        data = json.loads(resp.body) if resp.body else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if resp.status == 201 and is_token(str(data.get("token", ""))):
+        return str(data["token"])
+    if resp.status in (404, 405):
+        raise CameraError("This camera's firmware is too old for this app. Update the firmware, then add it again.")
+    if resp.status == 401:
         raise CameraError("The camera did not accept that password.", status=401)
+    if resp.status == 429:
+        wait = data.get("retry_after")
+        when = f" Wait {int(wait)} seconds and try again." if isinstance(wait, int) else " Wait a little and try again."
+        raise CameraError("Too many wrong passwords." + when, status=429)
+    if resp.status == 409 and data.get("error") == "full":
+        raise CameraError(
+            "The camera has no room for another token. Revoke one it no longer needs, then try again.", status=409
+        )
+    raise CameraError(f"The camera answered HTTP {resp.status} when asked for a token.")
+
+
+def revoke_current_token(host: str, token: str) -> None:
+    """Best effort: revoke the token used for this call (when replacing it)."""
+    resp = request(host, "/api/v1/tokens", token=token, timeout=4.0)
     if resp.status != 200:
-        raise CameraError(f"The camera answered HTTP {resp.status} to a status request.")
+        return
+    try:
+        tokens = json.loads(resp.body).get("tokens", [])
+    except (ValueError, AttributeError):
+        return
+    for item in tokens:
+        if isinstance(item, dict) and item.get("current") is True and isinstance(item.get("id"), int):
+            request(host, f"/api/v1/tokens/{item['id']}", token=token, method="DELETE", timeout=4.0)
+            return

@@ -11,8 +11,18 @@ info:
 
     Conventions:
     - Plain HTTP on the LAN. Every route except `/`, `/health`, `/api/v1/ping`,
-      `/setup` and `POST /api/v1/setup` needs `Authorization: Bearer <camera
-      password>`. With no password saved, every protected route answers 401.
+      `/setup`, `POST /api/v1/setup` and `POST /api/v1/tokens` needs
+      `Authorization: Bearer <API token>` (X-1). Tokens are made with the
+      admin password (`POST /api/v1/tokens`) or at setup. The admin password
+      is used only there and is never accepted as a Bearer value. With no
+      password saved, every protected route answers 401.
+    - The admin password is kept only as PBKDF2-HMAC-SHA256 (10,000
+      iterations, random 16-byte salt) and tokens only as SHA-256 (X-3).
+      Token values appear once, in the response that creates them, and never
+      in logs or the serial console (X-4).
+    - Wrong passwords at login are rate limited for the whole camera (X-2): 5 free failures, then 1 s, 2 s, 4 s
+      ... up to 60 s between attempts; a success or 15 quiet minutes clears
+      the count. Early attempts answer 429 with `Retry-After`.
     - A 401 body is the text `unauthorized\n`. Other errors from
       `httpd_resp_send_err` are short `text/html` bodies (ESP-IDF default).
     - Every picture that leaves the camera has passed face masking, and says so
@@ -21,11 +31,10 @@ info:
       token, or any network detail other than the Wi-Fi RSSI.
     - "TBV" marks behavior not yet confirmed on hardware or not yet decided.
 
-    Planned, not specified here yet (requirements P-1 to P-3):
+    Planned, not specified here yet (requirements P-1, P-2):
     - settings read/write for the user-editable config fields (P-1);
     - model and webhook keys, write-only (P-2);
-    - setup-code exchange for a camera password and per-client tokens, and
-      token rotation (P-3).
+    - changing the admin password while signed in.
 servers:
   - url: http://{host}
     variables:
@@ -338,8 +347,13 @@ paths:
   /api/v1/setup:
     post:
       tags: [setup]
-      summary: Set the camera password with the one-time setup code
-      description: The code lasts 30 minutes and 5 wrong tries. The password needs at least 12 characters.
+      summary: Set the admin password with the setup code or a BOOT press (P-3)
+      description: |
+        Proof of setup is either `code`, the one-time code Improv setup hands
+        out (30 minutes, 5 wrong tries), or, with no `code`, a press of the
+        camera's BOOT button in the last 2 minutes. Either is used up by a
+        successful call. Setting the password revokes every token. With
+        `token_name`, a first token is made and returned once.
       security: []
       requestBody:
         required: true
@@ -347,23 +361,88 @@ paths:
           application/json:
             schema:
               type: object
-              required: [code, password]
+              required: [password]
               properties:
                 code: {type: string, minLength: 12, maxLength: 12}
-                password: {type: string, minLength: 12, writeOnly: true}
+                password: {$ref: "#/components/schemas/Password"}
+                token_name: {$ref: "#/components/schemas/TokenName"}
       responses:
         "200":
           description: Saved.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [ok, id]
                 properties:
                   ok: {const: true}
                   id: {$ref: "#/components/schemas/CameraId"}
-        "400": {description: "`{\"error\":\"body\"}` or `{\"error\":\"password\"}`"}
-        "403": {description: "`{\"error\":\"code\"}`: wrong, expired or used code."}
+                  token: {$ref: "#/components/schemas/TokenValue"}
+                  token_id: {type: integer, minimum: 1}
+                  created: {$ref: "#/components/schemas/Created"}
+        "400": {description: "`{\"error\":\"body\"}`, `{\"error\":\"password\"}` or `{\"error\":\"name\"}`"}
+        "403": {description: "`{\"error\":\"code\"}`: wrong, expired or used code; `{\"error\":\"boot\"}`: no code and no recent BOOT press."}
+        "500": {description: "`{\"error\":\"store\"}`: NVS write failed; nothing changed."}
+  /api/v1/tokens:
+    get:
+      tags: [setup]
+      summary: List API tokens (names and times, never values)
+      responses:
+        "200":
+          description: Every token; `current` marks the one this request used.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TokenList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [setup]
+      summary: Log in with the admin password and make a named token (X-1)
+      description: |
+        The token value is in this response only; the camera keeps its
+        SHA-256. At most 8 tokens; revoke one to make room. Rate limited (X-2).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, name]
+              properties:
+                password: {$ref: "#/components/schemas/Password"}
+                name: {$ref: "#/components/schemas/TokenName"}
+      responses:
+        "201":
+          description: Made.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/NoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NewToken"}
+        "400": {description: "`{\"error\":\"body\"}` or `{\"error\":\"name\"}`"}
+        "401":
+          description: Wrong password. Counts toward the rate limit.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409": {description: "`{\"error\":\"full\"}` (8 tokens) or `{\"error\":\"not_configured\"}` (no password yet)."}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /api/v1/tokens/{id}:
+    delete:
+      tags: [setup]
+      summary: Revoke a token
+      description: Any valid token may revoke any token, including itself.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        "204": {description: Revoked. Requests with it now answer 401.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: "`{\"error\":\"token\"}`: no token with that id."}
   /mcp:
     post:
       tags: [mcp]
@@ -393,7 +472,9 @@ components:
     bearer:
       type: http
       scheme: bearer
-      description: The camera password set during setup (`api_token` in NVS).
+      description: |
+        An API token (`cbt_` and 32 hex digits) from `POST /api/v1/tokens` or
+        setup. The admin password is not accepted here.
   headers:
     NoStore:
       schema: {const: no-store}
@@ -410,9 +491,23 @@ components:
       schema: {enum: [cached, live]}
   responses:
     Unauthorized:
-      description: Missing or wrong Bearer token, or no password saved.
+      description: Missing, wrong or revoked Bearer token, or no password saved.
       content:
         text/plain: {schema: {const: "unauthorized\n"}}
+    RateLimited:
+      description: Too many wrong passwords; try again after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          schema: {type: string, pattern: "^[0-9]+$"}
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [error, retry_after]
+            properties:
+              error: {const: rate_limited}
+              retry_after: {type: integer, minimum: 1, maximum: 60}
     Enabled:
       description: The current state.
       content:
@@ -463,6 +558,54 @@ components:
     CameraId:
       type: string
       pattern: "^cambot-[0-9a-f]{4}$"
+    Password:
+      description: The admin password. 10 to 64 printable ASCII characters, no spaces (X-3).
+      type: string
+      pattern: "^[!-~]{10,64}$"
+      writeOnly: true
+    TokenName:
+      description: Which client holds the token, e.g. `cambot on bench-mac`. No `"` or `\`.
+      type: string
+      pattern: '^[ !#-\[\]-~]{1,31}$'
+    TokenValue:
+      type: string
+      pattern: "^cbt_[0-9a-f]{32}$"
+    Created:
+      description: Unix seconds when the token was made; null if the clock was not set yet.
+      type: [integer, "null"]
+      minimum: 0
+    Token:
+      type: object
+      additionalProperties: false
+      required: [id, name, created, current]
+      properties:
+        id: {type: integer, minimum: 1}
+        name: {$ref: "#/components/schemas/TokenName"}
+        created: {$ref: "#/components/schemas/Created"}
+        current: {type: boolean, description: This request used this token.}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+    TokenList:
+      type: object
+      additionalProperties: false
+      required: [tokens]
+      properties:
+        tokens:
+          type: array
+          maxItems: 8
+          items: {$ref: "#/components/schemas/Token"}
+    NewToken:
+      type: object
+      additionalProperties: false
+      required: [id, name, created, token]
+      properties:
+        id: {type: integer, minimum: 1}
+        name: {$ref: "#/components/schemas/TokenName"}
+        created: {$ref: "#/components/schemas/Created"}
+        token: {$ref: "#/components/schemas/TokenValue"}
     Orientation:
       enum: [normal, flip, mirror, rotate180]
     Enabled:

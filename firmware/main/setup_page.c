@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "cJSON.h"
-#include "cambot_config_nvs.h"
+#include "auth_http.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "mdns_service.h"
@@ -14,7 +14,6 @@
 #define CODE_LEN 12
 #define CODE_TTL_US (30LL * 60 * 1000000)
 #define MAX_TRIES 5
-#define MIN_PASSWORD 12
 
 static cambot_config_t *config;
 static const char *camera_id;
@@ -64,61 +63,80 @@ static esp_err_t reply(httpd_req_t *req, const char *status, const char *body) {
     return httpd_resp_sendstr(req, body);
 }
 
+/* POST /api/v1/setup {"code"?, "password", "token_name"?}: the setup code,
+ * or a BOOT press in the last two minutes without a code, sets the admin
+ * password (P-3). Every token is revoked; with token_name a first token is
+ * made and returned once. */
 static esp_err_t setup_post(httpd_req_t *req) {
     char body[256];
-    if (req->content_len <= 0 || req->content_len >= sizeof body) {
+    if (!cambot_auth_read_body(req, body, sizeof body)) {
         return reply(req, "400 Bad Request", "{\"error\":\"body\"}");
     }
-    int got = 0;
-    while (got < req->content_len) {
-        int r = httpd_req_recv(req, body + got, req->content_len - got);
-        if (r <= 0) {
-            return reply(req, "400 Bad Request", "{\"error\":\"body\"}");
-        }
-        got += r;
-    }
-    body[got] = '\0';
     cJSON *json = cJSON_Parse(body);
     memset(body, 0, sizeof body);
     const cJSON *c = cJSON_GetObjectItem(json, "code");
     const cJSON *p = cJSON_GetObjectItem(json, "password");
-    if (!cJSON_IsString(c) || !cJSON_IsString(p)) {
+    const cJSON *n = cJSON_GetObjectItem(json, "token_name");
+    if ((c && !cJSON_IsString(c)) || !cJSON_IsString(p) || (n && !cJSON_IsString(n))) {
         cJSON_Delete(json);
         return reply(req, "400 Bad Request", "{\"error\":\"body\"}");
     }
 
     xSemaphoreTake(lock, portMAX_DELAY);
-    bool live = code[0] && esp_timer_get_time() < code_expires && tries_left > 0;
-    bool match = live && code_matches(c->valuestring);
-    if (live && !match && --tries_left == 0) {
-        code[0] = '\0';
-        printf("setup=code_cancelled (too many wrong tries)\n");
+    bool match;
+    if (c) {
+        bool live = code[0] && esp_timer_get_time() < code_expires && tries_left > 0;
+        match = live && code_matches(c->valuestring);
+        if (live && !match && --tries_left == 0) {
+            code[0] = '\0';
+            printf("setup=code_cancelled (too many wrong tries)\n");
+        }
+    } else {
+        match = cambot_auth_boot_recent();
     }
     if (!match) {
         xSemaphoreGive(lock);
         cJSON_Delete(json);
-        return reply(req, "403 Forbidden", "{\"error\":\"code\"}");
+        return reply(req, "403 Forbidden", c ? "{\"error\":\"code\"}" : "{\"error\":\"boot\"}");
     }
 
-    const char *password = p->valuestring;
-    cambot_config_t trial = *config;
-    bool ok = strlen(password) >= MIN_PASSWORD && cambot_config_set(&trial, "api_token", password) == CAMBOT_CONFIG_OK;
-    if (ok) {
-        memcpy(config->api_token, trial.api_token, sizeof config->api_token);
-        ok = cambot_config_save(config) == ESP_OK;
-        code[0] = '\0'; /* used */
+    char token[CAMBOT_AUTH_TOKEN_CAP] = "";
+    uint32_t token_id = 0, created = 0;
+    cambot_auth_err_t err = cambot_auth_setup(p->valuestring, n ? n->valuestring : NULL, token, &token_id, &created);
+    if (err == CAMBOT_AUTH_OK) {
+        if (c) {
+            code[0] = '\0'; /* used */
+        } else {
+            cambot_auth_boot_consume();
+        }
     }
-    memset(&trial, 0, sizeof trial);
     xSemaphoreGive(lock);
+    memset(p->valuestring, 0, strlen(p->valuestring));
     cJSON_Delete(json);
-    if (!ok) {
+    if (err == CAMBOT_AUTH_BAD_NAME) {
+        return reply(req, "400 Bad Request", "{\"error\":\"name\"}");
+    }
+    if (err == CAMBOT_AUTH_FAILED) {
+        return reply(req, "500 Internal Server Error", "{\"error\":\"store\"}");
+    }
+    if (err != CAMBOT_AUTH_OK) {
         return reply(req, "400 Bad Request", "{\"error\":\"password\"}");
     }
-    cambot_mdns_set_configured(true);
-    printf("setup=password_set\n");
-    char out[96];
-    snprintf(out, sizeof out, "{\"ok\":true,\"id\":\"%s\"}", camera_id);
-    return reply(req, "200 OK", out);
+    printf("setup=password_set via=%s\n", c ? "code" : "boot");
+    char out[192];
+    if (token[0]) {
+        char when[16];
+        snprintf(when, sizeof when, created ? "%u" : "null", (unsigned)created);
+        snprintf(out, sizeof out,
+                 "{\"ok\":true,\"id\":\"%s\",\"token\":\"%s\",\"token_id\":%u,\"created\":%s}", camera_id,
+                 token, (unsigned)token_id, when);
+    } else {
+        snprintf(out, sizeof out, "{\"ok\":true,\"id\":\"%s\"}", camera_id);
+    }
+    esp_err_t sent = reply(req, "200 OK", out);
+    memset(out, 0, sizeof out);
+    memset(token, 0, sizeof token);
+    return sent;
 }
 
 static const char PAGE[] =
@@ -135,7 +153,7 @@ static const char PAGE[] =
     "to the camera and to connect tools to it.</p>"
     "<label for=p1>Camera password</label><input id=p1 type=password autocomplete=new-password>"
     "<label for=p2>Type it again</label><input id=p2 type=password autocomplete=new-password>"
-    "<p class=muted>At least 12 characters, no spaces. Save it in your password manager.</p>"
+    "<p class=muted>10 to 64 characters, no spaces. Save it in your password manager.</p>"
     "<button id=go>Save password</button><p id=msg role=status></p></div>"
     "<script>"
     "const code=new URLSearchParams(location.hash.slice(1)).get('code');"
@@ -147,7 +165,7 @@ static const char PAGE[] =
     "document.getElementById('go').onclick=async()=>{"
     "const a=document.getElementById('p1').value,b=document.getElementById('p2').value;"
     "msg.className='err';"
-    "if(a.length<12||/\\s/.test(a)){msg.textContent='Use at least 12 characters and no spaces.';return}"
+    "if(a.length<10||a.length>64||/\\s/.test(a)){msg.textContent='Use 10 to 64 characters and no spaces.';return}"
     "if(a!==b){msg.textContent='The two passwords do not match.';return}"
     "msg.className='';msg.textContent='Saving\\u2026';"
     "try{const r=await fetch('/api/v1/setup',{method:'POST',headers:{'Content-Type':'application/json'},"
@@ -156,7 +174,7 @@ static const char PAGE[] =
     "and recording.</p>';return}"
     "const j=await r.json().catch(()=>({}));msg.className='err';"
     "msg.textContent=j.error==='code'?'This link has expired or was already used. Run Wi-Fi setup again "
-    "to get a new link.':'The camera did not accept that password. Use 12 to 79 characters, no spaces.'"
+    "to get a new link.':'The camera did not accept that password. Use 10 to 64 characters, no spaces.'"
     "}catch(e){msg.className='err';msg.textContent='Could not reach the camera. Check that this computer "
     "is on the same network.'}};"
     "</script></body></html>";

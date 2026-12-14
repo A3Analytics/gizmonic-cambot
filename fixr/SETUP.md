@@ -195,8 +195,8 @@ python firmware/tools/improv_wifi.py --ssid "<SSID from user>"
 
 It prints `Joined. The camera saved the network.` and a one-time link,
 `http://<ip>/setup#code=...`. Give the link to the user to open in a browser
-on the same network, where they choose the camera password (12 or more
-characters). Do not log the link anywhere else: it works once, for 30
+on the same network, where they choose the camera's admin password (10 to 64
+characters, no spaces). Do not log the link anywhere else: it works once, for 30
 minutes. If the network does not join within 30 seconds, the script prints
 `could not join that network`, nothing is saved, and the camera keeps its old
 network. `--info` shows the camera's state and prints a fresh link. Without
@@ -344,7 +344,11 @@ It prints an entry for `.cursor/mcp.json` (project) or `~/.cursor/mcp.json`
 ```
 
 The token is referenced through an environment variable, so it is never written
-into the file. Export `CAMBOT_TOKEN` from the keychain with
+into the file. `CAMBOT_TOKEN` is an API token (`cbt_...`) made for this editor,
+not the camera password: the camera never accepts its password as a Bearer
+value. Until `cambot token export` ships, make one with
+`POST /api/v1/tokens` (`{"password": ..., "name": "Cursor on <host>"}`),
+sending the password from stdin or a hidden prompt, never the command line. Export `CAMBOT_TOKEN` from the keychain with
 `cambot token export cambot-ab12` in the shell that launches the editor.
 
 **Expect:** the editor lists tools such as `search_index`, `inspect_window` and

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "auth_http.h"
 #include "cambot_health.h"
 #include "cambot_privacy.h"
 #include "cambot_recorder.h"
@@ -45,7 +46,7 @@ static void gather(cambot_health_t *h, bool detail) {
     }
     h->recording = h->camera_ok && h->sd_ok && frames > 0;
     h->face_mask = cambot_privacy_enabled();
-    h->configured = cfg->api_token[0] != '\0';
+    h->configured = cambot_auth_configured();
     if (!detail) {
         return;
     }

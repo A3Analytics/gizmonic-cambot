@@ -19,18 +19,23 @@ import pytest
 from cambot.server import camera_path_allowed, make_server
 from cambot.store import Camera, CameraStore, normalize_host
 
-TOKEN = "fake-camera-token"
+PASSWORD = "fake-camera-password"
+TOKEN = "cbt_" + "0123456789abcdef" * 2
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
 
 
 class FakeCamera(BaseHTTPRequestHandler):
     seen: list[tuple[str, str, str]] = []
+    tokens: dict[str, int] = {}  # value -> id
+    has_tokens = True  # False: firmware from before /api/v1/tokens
+    limited = False
 
     def log_message(self, *args):
         pass
 
     def _authed(self) -> bool:
-        return self.headers.get("Authorization") == f"Bearer {TOKEN}"
+        value = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        return value in FakeCamera.tokens
 
     def _send(self, status, body, ctype="application/json", extra=None):
         self.send_response(status)
@@ -49,6 +54,10 @@ class FakeCamera(BaseHTTPRequestHandler):
             return self._send(401, b"unauthorized\n", "text/plain")
         if self.path == "/api/v1/status":
             return self._send(200, b'{"ok":true}')
+        if self.path == "/api/v1/tokens" and FakeCamera.has_tokens:
+            me = FakeCamera.tokens[self.headers["Authorization"].removeprefix("Bearer ")]
+            items = [{"id": i, "name": "n", "created": None, "current": i == me} for i in FakeCamera.tokens.values()]
+            return self._send(200, json.dumps({"tokens": items}).encode())
         if self.path == "/api/v1/frame.jpg":
             return self._send(200, JPEG, "image/jpeg", {"X-Cambot-Privacy": "masked", "X-Secret": "x"})
         return self._send(404, b'{"error":"nope"}')
@@ -57,9 +66,34 @@ class FakeCamera(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
         FakeCamera.seen.append(("POST", self.path, body.decode()))
+        if self.path == "/api/v1/tokens" and not FakeCamera.has_tokens:
+            return self._send(404, b"Nothing matches the given URI", "text/plain")
+        if self.path == "/api/v1/tokens":
+            if FakeCamera.limited:
+                return self._send(429, b'{"error":"rate_limited","retry_after":4}')
+            data = json.loads(body)
+            if data.get("password") != PASSWORD:
+                return self._send(401, b'{"error":"password"}')
+            value = TOKEN if TOKEN not in FakeCamera.tokens else "cbt_" + f"{len(FakeCamera.tokens):032x}"
+            FakeCamera.tokens[value] = len(FakeCamera.tokens) + 1
+            reply = {"id": FakeCamera.tokens[value], "name": data["name"], "created": None, "token": value}
+            return self._send(201, json.dumps(reply).encode())
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
         return self._send(200, body)
+
+    def do_DELETE(self):
+        FakeCamera.seen.append(("DELETE", self.path, ""))
+        if not self._authed():
+            return self._send(401, b"unauthorized\n", "text/plain")
+        wanted = int(self.path.rsplit("/", 1)[1])
+        for value, i in list(FakeCamera.tokens.items()):
+            if i == wanted:
+                del FakeCamera.tokens[value]
+                self.send_response(204)
+                self.end_headers()
+                return
+        return self._send(404, b'{"error":"token"}')
 
 
 @pytest.fixture
@@ -67,6 +101,9 @@ def fake_camera():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeCamera)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     FakeCamera.seen = []
+    FakeCamera.tokens = {}
+    FakeCamera.has_tokens = True
+    FakeCamera.limited = False
     yield f"127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
     srv.server_close()
@@ -173,9 +210,15 @@ def test_add_camera_wrong_password(companion, fake_camera):
 
 
 def test_add_camera_and_live_frame(companion, fake_camera):
-    status, body, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": TOKEN})
+    status, body, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
     assert status == 200, body
     assert json.loads(body)["id"] == "cambot-ab12"
+
+    # The token is saved, never the password; its name says which computer.
+    assert companion.store.token("cambot-ab12") == TOKEN
+    assert PASSWORD not in companion.store.tokens_path.read_text()
+    login = next(json.loads(b) for m, p, b in FakeCamera.seen if p == "/api/v1/tokens")
+    assert login["name"].startswith("cambot on ") and len(login["name"]) <= 31
 
     status, body, _ = call(companion, "/api/cameras")
     cams = json.loads(body)["cameras"]
@@ -191,7 +234,7 @@ def test_add_camera_and_live_frame(companion, fake_camera):
 
 
 def test_proxy_post_and_refusals(companion, fake_camera):
-    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": TOKEN})
+    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
     status, body, _ = call(companion, "/cam/cambot-ab12/mcp", "POST", {"jsonrpc": "2.0", "id": 1})
     assert status == 200 and json.loads(body)["id"] == 1
 
@@ -210,7 +253,42 @@ def test_unreachable_camera_reports_cleanly(companion):
 
 
 def test_forget_camera(companion, fake_camera):
-    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": TOKEN})
+    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
     status, _, _ = call(companion, "/api/cameras/cambot-ab12", "DELETE")
     assert status == 200
     assert companion.store.token("cambot-ab12") == ""
+
+
+def test_add_camera_rate_limited(companion, fake_camera):
+    FakeCamera.limited = True
+    status, body, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    assert status == 429
+    assert "Wait 4 seconds" in json.loads(body)["error"]
+    assert companion.store.list() == []
+
+
+def test_adding_again_revokes_the_old_token(companion, fake_camera):
+    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    first = companion.store.token("cambot-ab12")
+    status, _, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    assert status == 200
+    second = companion.store.token("cambot-ab12")
+    assert second != first and second.startswith("cbt_")
+    assert list(FakeCamera.tokens) == [second]
+
+
+def test_saved_password_is_swapped_for_a_token(companion, fake_camera):
+    # A camera saved by an older companion holds the password itself.
+    companion.store.save(Camera("cambot-ab12", fake_camera, "Bench", "t"), PASSWORD)
+    status, body, _ = call(companion, "/cam/cambot-ab12/api/v1/frame.jpg")
+    assert status == 200 and body == JPEG
+    assert companion.store.token("cambot-ab12") == TOKEN
+    assert ("GET", "/api/v1/frame.jpg", f"Bearer {TOKEN}") in FakeCamera.seen
+
+
+def test_firmware_without_tokens_is_refused(companion, fake_camera):
+    FakeCamera.has_tokens = False
+    status, body, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    assert status == 502
+    assert "too old" in json.loads(body)["error"]
+    assert companion.store.list() == []

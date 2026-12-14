@@ -36,6 +36,7 @@
 #include "esp_app_desc.h"
 #include "health_http.h"
 #include "mdns_service.h"
+#include "auth_http.h"
 #include "setup_page.h"
 
 #if __has_include("secrets.h")
@@ -414,23 +415,7 @@ static void register_task(void *arg) {
 }
 
 static bool authorized(httpd_req_t *req) {
-    if (!config.api_token[0]) {
-        return false; /* no token saved: deny everything */
-    }
-    char expected[96];
-    int n = snprintf(expected, sizeof expected, "Bearer %s", config.api_token);
-    if (n < 0 || n >= (int)sizeof expected) {
-        return false;
-    }
-    size_t len = httpd_req_get_hdr_value_len(req, "Authorization");
-    if (len != (size_t)n || len >= sizeof expected) {
-        return false;
-    }
-    char got[96];
-    if (httpd_req_get_hdr_value_str(req, "Authorization", got, sizeof got) != ESP_OK) {
-        return false;
-    }
-    return memcmp(got, expected, (size_t)n) == 0;
+    return cambot_auth_authorized(req);
 }
 
 static esp_err_t ping_get(httpd_req_t *req) {
@@ -683,7 +668,8 @@ static void start_http(void) {
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_get));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &priv_post));
     cambot_health_http_register(server, camera_id, &config, authorized);
-    cambot_http_register(server, config.api_token);
+    cambot_http_register(server, cambot_auth_authorized);
+    cambot_auth_register(server);
     printf("httpd=ok port=80\n");
 }
 
@@ -721,6 +707,7 @@ void app_main(void) {
 
     start_nvs();
     load_config();
+    cambot_auth_start(&config);
     /* Before anything can send a frame. The model loads once, when masking
      * starts; face_model changes apply at the next restart. */
     snprintf(face_model_active, sizeof face_model_active, "%s", config.face_model);
@@ -750,7 +737,7 @@ void app_main(void) {
     wifi_events = xEventGroupCreate();
     cambot_setup_init(&config, camera_id);
     start_wifi();
-    cambot_mdns_start(camera_id, esp_app_get_description()->version, config.api_token[0] != 0);
+    cambot_mdns_start(camera_id, esp_app_get_description()->version, cambot_auth_configured());
     start_http();
     cambot_improv_serial_start(&improv_ops);
     cambot_indexer_set_keys(config.openai_key, config.jev_key);

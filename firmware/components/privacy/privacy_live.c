@@ -205,15 +205,18 @@ static bool live_init(void) {
         printf("live=fail err=queue\n");
         return false;
     }
+    /* Set before the task starts: it may run at once and read the queue. */
+    mutex = m;
+    queue = q;
     /* Stack in PSRAM, like the privacy worker: this task never writes flash. */
     if (xTaskCreateWithCaps(live_task, "live", LIVE_STACK, NULL, LIVE_PRIO, NULL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) !=
             pdPASS &&
         xTaskCreate(live_task, "live", LIVE_STACK, NULL, LIVE_PRIO, NULL) != pdPASS) {
         printf("live=fail err=task\n");
+        mutex = NULL;
+        queue = NULL;
         return false;
     }
-    mutex = m;
-    queue = q;
     return true;
 }
 
