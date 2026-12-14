@@ -26,7 +26,7 @@ def write3mf(path, items):
     ns = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02'
     ET.register_namespace('', ns)
     root = ET.Element('model', {'unit': 'millimeter', '{http://www.w3.org/XML/1998/namespace}lang': 'en-US', 'xmlns': ns})
-    ET.SubElement(root, 'metadata', {'name': 'Title'}).text = 'Cambot PETG prototype - test fit required'
+    ET.SubElement(root, 'metadata', {'name': 'Title'}).text = 'Witness v7 M3-hinge-case'
     res = ET.SubElement(root, 'resources')
     build = ET.SubElement(root, 'build')
     for i, (name, m, xy) in enumerate(items, 1):

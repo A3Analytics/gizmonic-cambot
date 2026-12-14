@@ -59,15 +59,19 @@ the TTL port at **115200** baud.
 ## 3D-printed mount
 
 The printable kit in [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/)
-is a PETG drop-in housing, retainer, modular arm rods, and a dual-magnet foot
+contains an M3 screw case with a solid-hold-down cover, modular arm rods, and a dual-magnet foot
 that sticks to steel. Print the three plate 3MFs (or the individual part files),
 assemble with the hardware below, and aim the camera. Full print settings,
 assembly steps, and generators are in that kit’s README.
+
+The case/cover revision has no sacrificial landing strip. Its enlarged pilots and
+longer hold-down need test-fitting; see the kit README for print-orientation limits.
 
 ### Bill of materials (one assembled mount)
 
 | Qty | Part | Notes |
 |---:|---|---|
+| 4 | M3 × 10 mm screws | Case cover; form threads by hand in printed pilots |
 | 1 | FORIOT ESP32-S3-CAM (OV3660, N16R8) | Board above |
 | 1 | microSD card, 8–128 GB | High-endurance recommended |
 | 1 | USB-C data cable | Charge-only cables fail setup |
@@ -88,7 +92,7 @@ Reference magnet: [Radial Magnet 22 mm rubber-coated assembly (SKU 9763)](https:
 | [`fixr/SETUP.md`](fixr/SETUP.md) | Install a camera (person or coding agent) |
 | [`fixr/`](fixr/README.md) | Host profiles, secrets env names, LAN registrar (being replaced by the companion) |
 | [`firmware/`](firmware/) | ESP-IDF bring-up image |
-| [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/README.md) | PETG case, arms, magnet foot |
+| [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/README.md) | M3 case/cover, arms, magnet foot |
 | [`docs/`](docs/) | White paper, mechanical spec, software plan |
 
 | Document | Read it for |

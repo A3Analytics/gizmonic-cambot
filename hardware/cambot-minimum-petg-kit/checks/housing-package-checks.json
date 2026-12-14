@@ -8,18 +8,18 @@
   ],
   "files": [
     {
-      "file": "housing_v3.3mf",
+      "file": "case_v7_M3.3mf",
       "objects": 1,
       "status": "pass"
     },
     {
-      "file": "plate_housing_v3_and_short_retainer.3mf",
+      "file": "cover_v7_solid_10mm.3mf",
+      "objects": 1,
+      "status": "pass"
+    },
+    {
+      "file": "plate_case_and_cover_v7_solid_10mm.3mf",
       "objects": 2,
-      "status": "pass"
-    },
-    {
-      "file": "retainer_v3_short.3mf",
-      "objects": 1,
       "status": "pass"
     }
   ]
