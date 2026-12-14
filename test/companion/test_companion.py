@@ -21,6 +21,8 @@ from cambot.store import Camera, CameraStore, normalize_host
 
 PASSWORD = "fake-camera-password"
 TOKEN = "cbt_" + "0123456789abcdef" * 2
+SETUP_CODE = "ABCDEFGHJK23"
+NEW_PASSWORD = "new-camera-pass!"
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
 
 
@@ -29,6 +31,16 @@ class FakeCamera(BaseHTTPRequestHandler):
     tokens: dict[str, int] = {}  # value -> id
     has_tokens = True  # False: firmware from before /api/v1/tokens
     limited = False
+    # First-run setup (A-5). A fresh fixture is an already configured camera.
+    configured = True
+    has_setup = True  # False: firmware from before /api/v1/setup
+    setup_code = SETUP_CODE
+    boot_pressed = False
+    setup_limited = False  # answer 429 with only a Retry-After header
+    setup_gives_token = True
+    has_settings = False  # the settings API (P-1) is not in the firmware yet
+    settings: dict = {}
+    password = PASSWORD
 
     def log_message(self, *args):
         pass
@@ -50,6 +62,9 @@ class FakeCamera(BaseHTTPRequestHandler):
         FakeCamera.seen.append(("GET", self.path, self.headers.get("Authorization", "")))
         if self.path == "/api/v1/ping":
             return self._send(200, b'{"ok":true,"id":"cambot-ab12","fw":"test"}')
+        if self.path == "/health":
+            return self._send(200, json.dumps({"status": "ok" if FakeCamera.configured else "setup",
+                                               "id": "cambot-ab12", "configured": FakeCamera.configured}).encode())
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
         if self.path == "/api/v1/status":
@@ -68,11 +83,15 @@ class FakeCamera(BaseHTTPRequestHandler):
         FakeCamera.seen.append(("POST", self.path, body.decode()))
         if self.path == "/api/v1/tokens" and not FakeCamera.has_tokens:
             return self._send(404, b"Nothing matches the given URI", "text/plain")
+        if self.path == "/api/v1/setup":
+            return self._setup(json.loads(body))
+        if self.path == "/api/v1/tokens" and not FakeCamera.configured:
+            return self._send(409, b'{"error":"not_configured"}')
         if self.path == "/api/v1/tokens":
             if FakeCamera.limited:
                 return self._send(429, b'{"error":"rate_limited","retry_after":4}')
             data = json.loads(body)
-            if data.get("password") != PASSWORD:
+            if data.get("password") != FakeCamera.password:
                 return self._send(401, b'{"error":"password"}')
             value = TOKEN if TOKEN not in FakeCamera.tokens else "cbt_" + f"{len(FakeCamera.tokens):032x}"
             FakeCamera.tokens[value] = len(FakeCamera.tokens) + 1
@@ -81,6 +100,47 @@ class FakeCamera(BaseHTTPRequestHandler):
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
         return self._send(200, body)
+
+    def _new_token(self):
+        value = TOKEN if TOKEN not in FakeCamera.tokens else "cbt_" + f"{len(FakeCamera.tokens):032x}"
+        FakeCamera.tokens[value] = len(FakeCamera.tokens) + 1
+        return value
+
+    def _setup(self, data):
+        # Like setup_page.c: the code, or a recent BOOT press without one.
+        if not FakeCamera.has_setup:
+            return self._send(404, b"Nothing matches the given URI", "text/plain")
+        if FakeCamera.setup_limited:
+            self.send_response(429)
+            self.send_header("Retry-After", "7")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if "code" in data:
+            if data["code"] != FakeCamera.setup_code:
+                return self._send(403, b'{"error":"code"}')
+        elif not FakeCamera.boot_pressed:
+            return self._send(403, b'{"error":"boot"}')
+        if not isinstance(data.get("password"), str) or not 10 <= len(data["password"]) <= 64:
+            return self._send(400, b'{"error":"password"}')
+        FakeCamera.configured = True
+        FakeCamera.password = data["password"]
+        FakeCamera.tokens = {}
+        reply = {"ok": True, "id": "cambot-ab12"}
+        if FakeCamera.setup_gives_token and data.get("token_name"):
+            reply.update(token=self._new_token(), token_id=1, created=None)
+        return self._send(200, json.dumps(reply).encode())
+
+    def do_PUT(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length)
+        FakeCamera.seen.append(("PUT", self.path, body.decode()))
+        if not self._authed():
+            return self._send(401, b"unauthorized\n", "text/plain")
+        if self.path == "/api/v1/settings" and FakeCamera.has_settings:
+            FakeCamera.settings.update(json.loads(body))
+            return self._send(200, json.dumps(FakeCamera.settings).encode())
+        return self._send(404, b"Nothing matches the given URI", "text/plain")
 
     def do_DELETE(self):
         FakeCamera.seen.append(("DELETE", self.path, ""))
@@ -104,6 +164,15 @@ def fake_camera():
     FakeCamera.tokens = {}
     FakeCamera.has_tokens = True
     FakeCamera.limited = False
+    FakeCamera.configured = True
+    FakeCamera.has_setup = True
+    FakeCamera.setup_code = SETUP_CODE
+    FakeCamera.boot_pressed = False
+    FakeCamera.setup_limited = False
+    FakeCamera.setup_gives_token = True
+    FakeCamera.has_settings = False
+    FakeCamera.settings = {}
+    FakeCamera.password = PASSWORD
     yield f"127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
     srv.server_close()
@@ -292,3 +361,201 @@ def test_firmware_without_tokens_is_refused(companion, fake_camera):
     assert status == 502
     assert "too old" in json.loads(body)["error"]
     assert companion.store.list() == []
+
+
+
+# ---- first-run setup (A-5) -----------------------------------------------
+
+@pytest.fixture
+def new_camera(fake_camera):
+    """The fake camera with no admin password yet, as after Improv Wi-Fi setup."""
+    FakeCamera.configured = False
+    return fake_camera
+
+
+def setup_calls():
+    return [json.loads(b) for m, p, b in FakeCamera.seen if m == "POST" and p == "/api/v1/setup"]
+
+
+def assert_no_secrets(companion, *texts):
+    saved = companion.store.cameras_path.read_text() if companion.store.cameras_path.exists() else ""
+    saved += companion.store.tokens_path.read_text() if companion.store.tokens_path.exists() else ""
+    for secret in (NEW_PASSWORD, SETUP_CODE):
+        assert secret not in saved
+        for text in texts:
+            assert secret not in (text.decode() if isinstance(text, bytes) else text)
+
+
+@pytest.mark.parametrize("raw", [
+    "ABCDEFGHJK23",
+    " abcd-efgh-jk23 ",
+    "http://192.168.1.42/setup#code=ABCDEFGHJK23",
+    "code=abcdefghjk23",
+])
+def test_parse_setup_code(raw):
+    from cambot.camera import parse_setup_code
+    assert parse_setup_code(raw) == SETUP_CODE
+
+
+@pytest.mark.parametrize("raw", ["", "ABCDEFGHJK2", "ABCDEFGHJK230", "ABCDEFGHJK10", "http://x/setup"])
+def test_parse_setup_code_rejects(raw):
+    from cambot.camera import parse_setup_code
+    with pytest.raises(ValueError) as info:
+        parse_setup_code(raw)
+    assert raw.strip() not in str(info.value) or not raw.strip()
+
+
+@pytest.mark.parametrize("password,ok", [
+    ("0123456789", True), ("x" * 64, True), ("short", False), ("x" * 65, False),
+    ("has a space1", False), ("café-café-x", False),
+])
+def test_password_rules_match_firmware(password, ok):
+    from cambot.camera import password_problem
+    assert (password_problem(password) == "") is ok
+
+
+def test_setup_with_link_saves_token(companion, new_camera):
+    link = f"http://{new_camera}/setup#code={SETUP_CODE.lower()}"
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": link, "password": NEW_PASSWORD})
+    assert status == 200, body
+    data = json.loads(body)
+    assert data["id"] == "cambot-ab12" and data["setup"] is True
+    assert companion.store.token("cambot-ab12") == TOKEN
+    sent = setup_calls()
+    assert sent == [{"password": NEW_PASSWORD, "code": SETUP_CODE, "token_name": sent[0]["token_name"]}]
+    assert sent[0]["token_name"].startswith("cambot on ")
+    assert FakeCamera.configured
+    assert_no_secrets(companion, body)
+
+    # The token works through the proxy, as for a camera added by password.
+    status, frame, _ = call(companion, "/cam/cambot-ab12/api/v1/frame.jpg")
+    assert status == 200 and frame == JPEG
+
+
+def test_setup_with_boot_press(companion, new_camera):
+    FakeCamera.boot_pressed = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "boot": True, "password": NEW_PASSWORD})
+    assert status == 200, body
+    assert "code" not in setup_calls()[0]
+    assert companion.store.token("cambot-ab12") == TOKEN
+
+
+def test_setup_without_boot_press(companion, new_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "boot": True, "password": NEW_PASSWORD})
+    assert status == 403
+    data = json.loads(body)
+    assert data["code"] == "boot" and "BOOT" in data["error"]
+    assert companion.store.list() == []
+
+
+def test_setup_wrong_or_expired_code(companion, new_camera):
+    FakeCamera.setup_code = "ZZZZZZZZZZZZ"  # the camera's code expired or was replaced
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 403
+    data = json.loads(body)
+    assert data["code"] == "code" and "30 minutes" in data["error"]
+    assert companion.store.list() == []
+    assert_no_secrets(companion, body)
+
+
+def test_setup_rate_limited_uses_retry_after(companion, new_camera):
+    FakeCamera.setup_limited = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 429
+    data = json.loads(body)
+    assert data["code"] == "rate_limited" and "Wait 7 seconds" in data["error"]
+
+
+def test_setup_refuses_configured_camera(companion, fake_camera):
+    # Setup on a camera with a password would reset it and revoke every token.
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 409
+    assert json.loads(body)["code"] == "configured"
+    assert setup_calls() == []
+
+
+@pytest.mark.parametrize("password", ["short", "has spaces in it", "x" * 65])
+def test_setup_checks_password_before_calling_camera(companion, new_camera, password):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": SETUP_CODE, "password": password})
+    assert status == 400 and json.loads(body)["code"] == "password"
+    assert password not in body.decode()
+    assert FakeCamera.seen == []
+
+
+def test_setup_checks_code_format(companion, new_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": "not-a-code", "password": NEW_PASSWORD})
+    assert status == 400 and json.loads(body)["code"] == "code_format"
+    assert FakeCamera.seen == []
+
+
+def test_setup_on_old_firmware(companion, new_camera):
+    FakeCamera.has_setup = False
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 502 and json.loads(body)["code"] == "old_firmware"
+
+
+def test_setup_without_returned_token_logs_in(companion, new_camera):
+    FakeCamera.setup_gives_token = False
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": new_camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 200, body
+    assert companion.store.token("cambot-ab12") == TOKEN
+
+
+def test_add_unconfigured_camera_points_to_setup(companion, new_camera):
+    status, body, _ = call(companion, "/api/cameras", "POST", {"host": new_camera, "password": PASSWORD})
+    assert status == 409
+    assert json.loads(body)["code"] == "not_configured"
+
+
+def setup_done(companion, camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": camera, "code": SETUP_CODE, "password": NEW_PASSWORD})
+    assert status == 200, body
+
+
+def test_details_before_settings_api(companion, new_camera):
+    setup_done(companion, new_camera)
+    status, body, _ = call(companion, "/api/cameras/cambot-ab12/details", "POST",
+                           {"name": "Bench OT-2", "tz": "Europe/London"})
+    assert status == 200, body
+    assert json.loads(body)["camera"] == "later"
+    assert companion.store.get("cambot-ab12").name == "Bench OT-2"
+
+
+def test_details_with_settings_api(companion, new_camera):
+    FakeCamera.has_settings = True
+    setup_done(companion, new_camera)
+    status, body, _ = call(companion, "/api/cameras/cambot-ab12/details", "POST",
+                           {"name": "Bench OT-2", "tz": "America/New_York"})
+    assert status == 200 and json.loads(body)["camera"] == "saved"
+    assert FakeCamera.settings == {"name": "Bench OT-2", "tz": "America/New_York"}
+    assert ("PUT", "/api/v1/settings", json.dumps(FakeCamera.settings)) in FakeCamera.seen
+
+
+@pytest.mark.parametrize("payload", [{"tz": "not a zone"}, {"tz": "../etc"}, {"name": "x" * 65}])
+def test_details_rejects_bad_values(companion, new_camera, payload):
+    setup_done(companion, new_camera)
+    status, _, _ = call(companion, "/api/cameras/cambot-ab12/details", "POST", payload)
+    assert status == 400
+
+
+def test_discover_marks_new_cameras(companion, new_camera, monkeypatch):
+    from cambot import discovery
+    monkeypatch.setattr(discovery, "available", lambda: True)
+    monkeypatch.setattr(discovery, "browse", lambda: [
+        {"name": "cambot-ab12", "host": new_camera, "id": "cambot-ab12", "fw": "", "configured": None},
+        {"name": "cambot-cd34", "host": "127.0.0.1:9", "id": "cambot-cd34", "fw": "", "configured": True},
+    ])
+    status, body, _ = call(companion, "/api/discover")
+    found = {c["id"]: c["configured"] for c in json.loads(body)["cameras"]}
+    assert found == {"cambot-ab12": False, "cambot-cd34": True}

@@ -27,7 +27,10 @@
         <h1>Add your first camera</h1>
         <p>Your camera needs to be on the same network as this computer. Use the
           address the setup page showed you, or pick it from the list if it was found.</p>
-        <button class="btn btn-primary" id="add-camera-empty" type="button">Add camera</button>
+        <div class="empty-actions">
+          <button class="btn btn-primary" id="add-camera-empty" type="button">Add camera</button>
+          <button class="btn" id="setup-camera-empty" type="button">Set up a new camera</button>
+        </div>
       </section>
 
       <section class="live" id="live" hidden>
@@ -87,10 +90,89 @@
         <input id="add-password" name="password" type="password" autocomplete="off" required>
       </label>
       <p class="form-error" id="add-error" role="alert" hidden></p>
+      <p class="form-switch" id="add-needs-setup" hidden>
+        <button class="btn btn-small" id="add-to-setup" type="button">Set up this camera</button>
+      </p>
 
       <div class="dialog-actions">
+        <button class="btn btn-quiet dialog-aside" id="add-new" type="button">New camera? Set it up</button>
         <button class="btn btn-quiet" id="add-cancel" type="button">Cancel</button>
         <button class="btn btn-primary" id="add-submit" type="submit">Add camera</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="setup-dialog">
+    <form id="setup-form" novalidate>
+      <h2>Set up a new camera</h2>
+      <p class="dialog-lead">Choose the admin password for a camera that has just joined Wi-Fi.
+        This computer stays signed in to it.</p>
+
+      <label class="field">
+        <span>Address</span>
+        <input id="setup-host" name="host" placeholder="192.168.1.42 or cambot-ab12.local"
+               autocomplete="off" spellcheck="false">
+      </label>
+
+      <fieldset class="proof">
+        <legend>Show you are next to the camera</legend>
+        <label class="radio">
+          <input type="radio" name="proof" value="code" id="proof-code" checked>
+          <span>Setup code or link</span>
+        </label>
+        <input class="proof-input" id="setup-code" aria-label="Setup code or link"
+               placeholder="http://…/setup#code=… or the 12-character code"
+               autocomplete="off" spellcheck="false">
+        <label class="radio">
+          <input type="radio" name="proof" value="boot" id="proof-boot">
+          <span>I pressed BOOT on the camera</span>
+        </label>
+        <p class="hint" id="boot-hint" hidden>Press and release the BOOT button (not RST), then
+          set the password within 2 minutes.</p>
+      </fieldset>
+
+      <label class="field">
+        <span>Admin password</span>
+        <input id="setup-password" type="password" autocomplete="new-password"
+               aria-describedby="password-rules">
+      </label>
+      <label class="field">
+        <span>Password again</span>
+        <input id="setup-confirm" type="password" autocomplete="new-password">
+      </label>
+      <p class="hint" id="password-rules">10 to 64 characters, no spaces. Keep it safe: you need it
+        to add this camera on another computer. The app does not save it.</p>
+      <p class="form-error" id="setup-error" role="alert" hidden></p>
+      <p class="form-switch" id="setup-is-configured" hidden>
+        <button class="btn btn-small" id="setup-to-add" type="button">Add it with its password</button>
+      </p>
+
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="setup-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="setup-submit" type="submit">Set up camera</button>
+      </div>
+    </form>
+
+    <form id="details-form" novalidate hidden>
+      <h2>Camera set up</h2>
+      <p class="dialog-lead"><span id="details-id"></span> has its password, and this computer is
+        signed in. Optionally, name it and set its time zone.</p>
+      <label class="field">
+        <span>Name</span>
+        <input id="details-name" maxlength="64" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Time zone</span>
+        <input id="details-tz" list="tz-list" autocomplete="off" spellcheck="false">
+        <datalist id="tz-list"></datalist>
+      </label>
+      <p class="hint later"><b>Later step:</b> the camera takes its name and time zone from the app
+        once its firmware has the settings API. Until then the name is kept in this app only.</p>
+      <p class="form-error" id="details-error" role="alert" hidden></p>
+      <p class="form-notice" id="details-notice" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="details-skip" type="button">Skip</button>
+        <button class="btn btn-primary" id="details-submit" type="submit">Save</button>
       </div>
     </form>
   </dialog>

@@ -28,7 +28,10 @@ async function api(path, options = {}) {
   let data = null;
   try { data = await resp.json(); } catch { /* not JSON */ }
   if (!resp.ok) {
-    throw new Error((data && data.error) || `Request failed (HTTP ${resp.status}).`);
+    const err = new Error((data && data.error) || `Request failed (HTTP ${resp.status}).`);
+    err.code = (data && data.code) || "";
+    err.status = resp.status;
+    throw err;
   }
   return data;
 }
@@ -234,9 +237,11 @@ function updateAge() {
 // ---- add / forget ------------------------------------------------------
 
 function openAdd(host = "") {
+  if ($("setup-dialog").open) closeSetup();
   $("add-host").value = host;
   $("add-password").value = "";
   $("add-error").hidden = true;
+  $("add-needs-setup").hidden = true;
   $("add-dialog").showModal();
   (host ? $("add-password") : $("add-host")).focus();
   scan();
@@ -260,9 +265,11 @@ async function scan() {
     }
     const fresh = data.cameras.filter((c) => !c.saved);
     if (!fresh.length) {
-      note("No new cameras found. Enter the address the setup page showed.");
+      note("No new cameras found. Enter the camera's address below.");
       return;
     }
+    // New cameras first: they are the ones that need something done.
+    fresh.sort((a, b) => Number(a.configured !== false) - Number(b.configured !== false));
     list.replaceChildren();
     for (const cam of fresh) {
       const li = document.createElement("li");
@@ -271,10 +278,22 @@ async function scan() {
       btn.className = "found-item";
       const name = document.createElement("span");
       name.textContent = cam.name;
+      const meta = document.createElement("span");
+      meta.className = "found-meta";
       const host = document.createElement("small");
       host.textContent = cam.host;
-      btn.append(name, host);
+      meta.append(host);
+      const isNew = cam.configured === false;
+      if (isNew) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = "New, needs setup";
+        meta.prepend(tag);
+        btn.title = "Set up this camera";
+      }
+      btn.append(name, meta);
       btn.addEventListener("click", () => {
+        if (isNew) return openSetup(cam.host);
         $("add-host").value = cam.host;
         $("add-password").focus();
       });
@@ -309,9 +328,187 @@ async function submitAdd(event) {
   } catch (err) {
     error.textContent = err.message;
     error.hidden = false;
+    $("add-needs-setup").hidden = err.code !== "not_configured";
   } finally {
     button.disabled = false;
     button.textContent = "Add camera";
+  }
+}
+
+// ---- first-run setup (A-5) ----------------------------------------------
+//
+// The setup code and password live only in the form fields. They are sent
+// once to /api/cameras/setup and the fields are cleared; nothing is logged or
+// kept in localStorage.
+
+const CODE_RE = /^[A-HJ-NP-Z2-9]{12}$/;
+const PASSWORD_RE = /^[!-~]{10,64}$/;
+
+function laptopTimeZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+
+// "http://10.0.0.7/setup#code=ABCD..." or the bare code -> {code, host}.
+function parseSetupInput(raw) {
+  const value = raw.trim();
+  let host = "";
+  let code = value;
+  const m = value.match(/code=([^&\s]*)/);
+  if (m) code = m[1];
+  if (value.includes("://")) {
+    try { host = new URL(value).host; } catch { /* not a URL */ }
+  }
+  code = code.replace(/[\s-]/g, "").toUpperCase();
+  return { code, host };
+}
+
+function setupProof() {
+  return $("proof-boot").checked ? "boot" : "code";
+}
+
+function showProof() {
+  const boot = setupProof() === "boot";
+  $("setup-code").disabled = boot;
+  $("boot-hint").hidden = !boot;
+}
+
+function clearSecrets() {
+  for (const id of ["setup-code", "setup-password", "setup-confirm"]) $(id).value = "";
+}
+
+function openSetup(host = "") {
+  if ($("add-dialog").open) $("add-dialog").close();
+  clearSecrets();
+  $("setup-host").value = host;
+  $("proof-code").checked = true;
+  showProof();
+  $("setup-error").hidden = true;
+  $("setup-is-configured").hidden = true;
+  $("setup-form").hidden = false;
+  $("details-form").hidden = true;
+  $("setup-dialog").showModal();
+  (host ? $("setup-code") : $("setup-host")).focus();
+}
+
+function closeSetup() {
+  clearSecrets();
+  $("setup-dialog").close();
+}
+
+function onCodeInput() {
+  const { host } = parseSetupInput($("setup-code").value);
+  if (host && !$("setup-host").value.trim()) $("setup-host").value = host;
+}
+
+function setupProblem() {
+  if (!$("setup-host").value.trim()) return "Enter the camera's address.";
+  if (setupProof() === "code") {
+    const { code } = parseSetupInput($("setup-code").value);
+    if (!code) return "Paste the setup link or type the setup code, or choose the BOOT button.";
+    if (!CODE_RE.test(code)) return "That is not a setup code. It has 12 letters and digits; paste the whole setup link if you have it.";
+  }
+  const pw = $("setup-password").value;
+  if (pw.includes(" ")) return "The password cannot contain spaces.";
+  if (pw.length < 10 || pw.length > 64) return "The password needs 10 to 64 characters.";
+  if (!PASSWORD_RE.test(pw)) return "Use only letters, digits and punctuation that can be typed on a US keyboard.";
+  if (pw !== $("setup-confirm").value) return "The two passwords are not the same.";
+  return "";
+}
+
+async function submitSetup(event) {
+  event.preventDefault();
+  const error = $("setup-error");
+  const button = $("setup-submit");
+  error.hidden = true;
+  $("setup-is-configured").hidden = true;
+  const problem = setupProblem();
+  if (problem) {
+    error.textContent = problem;
+    error.hidden = false;
+    return;
+  }
+  const body = { host: $("setup-host").value, password: $("setup-password").value };
+  if (setupProof() === "boot") body.boot = true;
+  else body.code = parseSetupInput($("setup-code").value).code;
+  button.disabled = true;
+  button.textContent = "Setting up…";
+  try {
+    const cam = await api("/api/cameras/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    clearSecrets();
+    state.selected = cam.id;
+    localStorage.setItem("cambot.selected", cam.id);
+    showDetails(cam);
+    loadCameras();
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+    $("setup-is-configured").hidden = err.code !== "configured";
+    if (err.code === "password") $("setup-password").focus();
+    else if (err.code === "code" || err.code === "code_format") $("setup-code").focus();
+  } finally {
+    body.password = "";
+    button.disabled = false;
+    button.textContent = "Set up camera";
+  }
+}
+
+function showDetails(cam) {
+  $("setup-form").hidden = true;
+  $("details-form").hidden = false;
+  $("details-form").dataset.id = cam.id;
+  $("details-id").textContent = cam.id;
+  $("details-name").value = cam.name || cam.id;
+  $("details-tz").value = laptopTimeZone();
+  $("details-error").hidden = true;
+  $("details-notice").hidden = true;
+  $("details-submit").textContent = "Save";
+  $("details-submit").dataset.done = "";
+  $("details-skip").hidden = false;
+  const list = $("tz-list");
+  if (!list.childElementCount && Intl.supportedValuesOf) {
+    for (const zone of Intl.supportedValuesOf("timeZone")) {
+      const opt = document.createElement("option");
+      opt.value = zone;
+      list.append(opt);
+    }
+  }
+  $("details-name").focus();
+}
+
+async function submitDetails(event) {
+  event.preventDefault();
+  const button = $("details-submit");
+  if (button.dataset.done) return closeSetup();
+  const error = $("details-error");
+  const notice = $("details-notice");
+  error.hidden = true;
+  notice.hidden = true;
+  button.disabled = true;
+  try {
+    const id = $("details-form").dataset.id;
+    const result = await api(`/api/cameras/${encodeURIComponent(id)}/details`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("details-name").value, tz: $("details-tz").value }),
+    });
+    await loadCameras();
+    if (result.camera === "saved" || result.camera === "unchanged") return closeSetup();
+    notice.textContent = result.camera === "later"
+      ? "Name saved in this app. This camera\u2019s firmware cannot take settings from the app yet, so its time zone was not changed."
+      : `Name saved in this app. The camera did not take the settings: ${result.message}`;
+    notice.hidden = false;
+    button.textContent = "Done";
+    button.dataset.done = "1";
+    $("details-skip").hidden = true;
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -335,6 +532,18 @@ function init() {
   $("add-cancel").addEventListener("click", () => $("add-dialog").close());
   $("rescan").addEventListener("click", scan);
   $("add-form").addEventListener("submit", submitAdd);
+  $("add-new").addEventListener("click", () => openSetup($("add-host").value.trim()));
+  $("add-to-setup").addEventListener("click", () => openSetup($("add-host").value.trim()));
+  $("setup-camera-empty").addEventListener("click", () => openSetup());
+  $("setup-form").addEventListener("submit", submitSetup);
+  $("setup-cancel").addEventListener("click", closeSetup);
+  $("setup-to-add").addEventListener("click", () => openAdd($("setup-host").value.trim()));
+  $("setup-code").addEventListener("input", onCodeInput);
+  $("proof-code").addEventListener("change", showProof);
+  $("proof-boot").addEventListener("change", showProof);
+  $("details-form").addEventListener("submit", submitDetails);
+  $("details-skip").addEventListener("click", closeSetup);
+  $("setup-dialog").addEventListener("close", clearSecrets);
   $("forget-camera").addEventListener("click", forget);
   $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });

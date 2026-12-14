@@ -196,6 +196,18 @@ class CameraStore:
                     return True
             return False
 
+    def rename(self, camera_id: str, name: str) -> bool:
+        """Change the name shown for a camera. False if it is not saved."""
+        with self._lock:
+            data = self._read(self.cameras_path)
+            cams = data.get("cameras", [])
+            for item in cams:
+                if isinstance(item, dict) and item.get("id") == camera_id:
+                    item["name"] = name
+                    self._write(self.cameras_path, {"cameras": cams})
+                    return True
+            return False
+
     def remove(self, camera_id: str) -> bool:
         with self._lock:
             data = self._read(self.cameras_path)

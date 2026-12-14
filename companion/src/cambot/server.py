@@ -7,6 +7,9 @@ Routes
                                     that does not answer is looked up again
                                     by mDNS in the background (relocate.py)
   POST /api/cameras                 add a camera: {"host", "password"}
+  POST /api/cameras/setup           set up a new camera: {"host", "password",
+                                    "code"} or {"host", "password", "boot": true}
+  POST /api/cameras/<id>/details    after setup: {"name", "tz"}
   DELETE /api/cameras/<id>          forget a camera and its token
   GET  /api/discover                cameras advertising _cambot._tcp
   *    /cam/<id>/api/v1/..., /mcp   forwarded to the camera with its token
@@ -38,6 +41,11 @@ CLIENT_HEADER = "X-Cambot-Client"
 MAX_BODY = 256 * 1024
 _CAM_ROUTE = re.compile(r"^/cam/([A-Za-z0-9_-]{1,64})(/.*)$")
 _STATIC_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
+_TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
+_NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
+# Camera errors the UI can act on keep their status; anything else is 502.
+_PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
 
 def camera_path_allowed(path: str) -> bool:
@@ -84,8 +92,19 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, data) -> None:
         self._send(status, json.dumps(data).encode(), "application/json")
 
-    def _error(self, status: int, message: str) -> None:
-        self._json(status, {"error": message})
+    def _error(self, status: int, message: str, code: str = "") -> None:
+        self._json(status, {"error": message, "code": code} if code else {"error": message})
+
+    def _camera_error(self, exc: camera.CameraError) -> None:
+        self._error(_PASS_STATUS.get(exc.status, 502), str(exc), exc.code)
+
+    def _json_body(self) -> dict | None:
+        raw = self._body()
+        try:
+            data = json.loads(raw or b"")
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     def _body(self) -> bytes | None:
         try:
@@ -139,6 +158,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._list_cameras()
         if path == "/api/cameras" and method == "POST":
             return self._add_camera()
+        if path == "/api/cameras/setup" and method == "POST":
+            return self._setup_camera()
+        d = _DETAILS_ROUTE.match(path)
+        if d and method == "POST":
+            return self._camera_details(d.group(1))
         if path.startswith("/api/cameras/") and method == "DELETE":
             camera_id = path[len("/api/cameras/"):]
             if not valid_camera_id(camera_id) or not self.server.store.remove(camera_id):
@@ -187,12 +211,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"cameras": out})
 
     def _add_camera(self) -> None:
-        raw = self._body()
-        try:
-            data = json.loads(raw or b"")
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
+        data = self._json_body()
+        if data is None:
             return self._error(400, "Send JSON with host and password.")
         try:
             host = normalize_host(str(data.get("host", "")))
@@ -205,9 +225,47 @@ class Handler(BaseHTTPRequestHandler):
             info = camera.ping(host)
             credential = camera.create_token(host, password)
         except camera.CameraError as exc:
-            status = {401: 400, 429: 429, 409: 409}.get(exc.status, 502)
-            return self._error(status, str(exc))
-        camera_id = str(info["id"])
+            return self._camera_error(exc)
+        self._save_camera(host, str(info["id"]), credential, str(info.get("fw", "")), data.get("name"))
+
+    def _setup_camera(self) -> None:
+        """First-run setup (A-5): set the admin password with the setup code
+        or a BOOT press, and keep the token the camera returns. The password
+        and code are only passed on to the camera; they are never saved or
+        put in a message."""
+        data = self._json_body()
+        if data is None:
+            return self._error(400, "Send JSON with host, password and code.")
+        try:
+            host = normalize_host(str(data.get("host", "")))
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        password = str(data.get("password", ""))
+        problem = camera.password_problem(password)
+        if problem:
+            return self._error(400, problem, "password")
+        code: str | None = None
+        if data.get("boot") is not True:
+            try:
+                code = camera.parse_setup_code(str(data.get("code", "")))
+            except ValueError as exc:
+                return self._error(400, str(exc), "code_format")
+        try:
+            info = camera.ping(host)
+            if camera.is_configured(host) is True:
+                # The camera would take a code or BOOT press and replace the
+                # password, revoking every token. That is a reset, not setup.
+                return self._error(
+                    409, "This camera is already set up. Add it with its admin password instead.", "configured")
+            camera_id, token = camera.setup(host, password, code)
+        except camera.CameraError as exc:
+            return self._camera_error(exc)
+        if camera_id and camera_id != str(info["id"]):
+            return self._error(502, "The camera answered setup with a different id.")
+        self._save_camera(host, str(info["id"]), token, str(info.get("fw", "")), None, setup=True)
+
+    def _save_camera(self, host: str, camera_id: str, credential: str, fw: str,
+                     name, setup: bool = False) -> None:
         if not valid_camera_id(camera_id):
             return self._error(502, "The camera sent an id this app cannot use.")
         existing = self.server.store.get(camera_id)
@@ -215,18 +273,48 @@ class Handler(BaseHTTPRequestHandler):
         cam = Camera(
             id=camera_id,
             host=host,
-            name=str(data.get("name") or (existing.name if existing else camera_id))[:64],
+            name=str(name or (existing.name if existing else camera_id))[:64],
             added=existing.added if existing else now_iso(),
             mdns=mdns_name(camera_id),
         )
         self.server.store.save(cam, credential)
-        if old and old != credential and camera.is_token(old):
+        if old and old != credential and camera.is_token(old) and not setup:
             try:  # the token this computer had before; keep the camera's list short
                 camera.revoke_current_token(host, old)
             except camera.CameraError:
                 pass
-        self._json(200, {"id": cam.id, "name": cam.name, "host": cam.host, "online": True,
-                         "fw": str(info.get("fw", ""))})
+        out = {"id": cam.id, "name": cam.name, "host": cam.host, "online": True, "fw": fw}
+        if setup:
+            out["setup"] = True
+        self._json(200, out)
+
+    def _camera_details(self, camera_id: str) -> None:
+        """Name and time zone after setup. The name is kept here; both go to
+        the camera once its firmware has the settings API (P-1)."""
+        cam = self.server.store.get(camera_id)
+        if cam is None:
+            return self._error(404, "No such camera.")
+        data = self._json_body()
+        if data is None:
+            return self._error(400, "Send JSON with name and tz.")
+        name = str(data.get("name", "")).strip()
+        tz = str(data.get("tz", "")).strip()
+        if name and not _NAME.match(name):
+            return self._error(400, "Use a name of 1 to 64 characters.", "name")
+        if tz and not _TZ.match(tz):
+            return self._error(400, "Use an IANA time zone such as Europe/London or America/New_York.", "tz")
+        if name:
+            self.server.store.rename(camera_id, name)
+        values = {k: v for k, v in (("name", name), ("tz", tz)) if v}
+        result, message = "unchanged", ""
+        if values:
+            try:
+                saved = camera.write_settings(cam.host, self._credential(cam), values)
+                result = "saved" if saved else "later"
+            except camera.CameraError as exc:
+                result, message = "error", str(exc)
+        self._json(200, {"id": camera_id, "name": name or cam.name, "tz": tz, "camera": result,
+                         "message": message})
 
     def _credential(self, cam: Camera) -> str:
         """The saved token. A password saved by an older companion is swapped
@@ -252,6 +340,13 @@ class Handler(BaseHTTPRequestHandler):
         saved = {c.id for c in self.server.store.list()}
         for item in found:
             item["saved"] = item.get("id") in saved
+        # Cameras whose TXT record does not say: ask /health (no password).
+        unknown = [item for item in found if item.get("configured") is None]
+        if unknown:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                states = pool.map(lambda item: camera.is_configured(item["host"], timeout=1.5), unknown)
+                for item, value in zip(unknown, states):
+                    item["configured"] = value
         self._json(200, {"available": True, "cameras": found})
 
     def _proxy(self, method: str, camera_id: str, path: str, query: str) -> None:

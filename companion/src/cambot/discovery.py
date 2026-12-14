@@ -70,7 +70,8 @@ def _parse(info) -> dict | None:
         "host": _with_port(host, info.port),
         "id": props.get("id", ""),
         "fw": props.get("fw", ""),
-        "configured": props.get("configured", "") == "1",
+        # None when the camera does not say; the server asks /health then.
+        "configured": {"1": True, "0": False}.get(props.get("configured", "")),
     }
 
 

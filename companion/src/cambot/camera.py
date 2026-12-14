@@ -10,16 +10,17 @@ import urllib.request
 from dataclasses import dataclass, field
 
 # Headers from the camera that the UI needs, passed through by the proxy.
-PASS_HEADERS = ("Content-Type", "X-Cambot-Privacy", "X-Cambot-Preview", "Content-Disposition")
+PASS_HEADERS = ("Content-Type", "X-Cambot-Privacy", "X-Cambot-Preview", "Content-Disposition", "Retry-After")
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
 class CameraError(Exception):
     """A camera call failed. The message is safe to show to the user."""
 
-    def __init__(self, message: str, status: int = 502) -> None:
+    def __init__(self, message: str, status: int = 502, code: str = "") -> None:
         super().__init__(message)
         self.status = status
+        self.code = code  # a short machine-readable reason for the UI, or ""
 
 
 @dataclass
@@ -129,6 +130,10 @@ def create_token(host: str, password: str, name: str | None = None) -> str:
         wait = data.get("retry_after")
         when = f" Wait {int(wait)} seconds and try again." if isinstance(wait, int) else " Wait a little and try again."
         raise CameraError("Too many wrong passwords." + when, status=429)
+    if resp.status == 409 and data.get("error") == "not_configured":
+        raise CameraError(
+            "This camera is new and has no password yet. Set it up first.", status=409, code="not_configured"
+        )
     if resp.status == 409 and data.get("error") == "full":
         raise CameraError(
             "The camera has no room for another token. Revoke one it no longer needs, then try again.", status=409
@@ -149,3 +154,145 @@ def revoke_current_token(host: str, token: str) -> None:
         if isinstance(item, dict) and item.get("current") is True and isinstance(item.get("id"), int):
             request(host, f"/api/v1/tokens/{item['id']}", token=token, method="DELETE", timeout=4.0)
             return
+
+
+def health(host: str, timeout: float = 3.0) -> dict:
+    """Unauthenticated `/health`. Raises CameraError if it is not JSON."""
+    resp = request(host, "/health", timeout=timeout)
+    try:
+        data = json.loads(resp.body) if resp.status == 200 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise CameraError(f"{host} did not report its health (HTTP {resp.status}).")
+    return data
+
+
+def is_configured(host: str, timeout: float = 3.0) -> bool | None:
+    """True if the camera has an admin password, False if it is new, None if unknown."""
+    try:
+        value = health(host, timeout).get("configured")
+    except CameraError:
+        return None
+    return value if isinstance(value, bool) else None
+
+
+# ---- first-run setup (requirement A-5, API P-3) ---------------------------
+
+# The code alphabet the firmware uses: no 0/O or 1/I (setup_page.c).
+_SETUP_CODE = re.compile(r"^[A-HJ-NP-Z2-9]{12}$")
+_PASSWORD = re.compile(r"^[!-~]{10,64}$")
+
+
+def parse_setup_code(raw: str) -> str:
+    """Return the 12-character setup code from a code or a pasted setup link.
+
+    Accepts `http://<ip>/setup#code=XXXXXXXXXXXX`, `code=...`, or the code
+    alone, in any case, with spaces or dashes. Raises ValueError (with a
+    message that never repeats the input) when it is not a code.
+    """
+    value = raw.strip()
+    m = re.search(r"code=([^&\s]*)", value)
+    if m:
+        value = m.group(1)
+    value = re.sub(r"[\s-]", "", value).upper()
+    if not _SETUP_CODE.match(value):
+        raise ValueError(
+            "That is not a setup code. It has 12 letters and digits; paste the whole setup link if you have it."
+        )
+    return value
+
+
+def password_problem(password: str) -> str:
+    """Why the firmware would refuse this admin password, or "" if it is fine."""
+    if " " in password:
+        return "The password cannot contain spaces."
+    if not 10 <= len(password) <= 64:
+        return "The password needs 10 to 64 characters."
+    if not _PASSWORD.match(password):
+        return "Use only letters, digits and punctuation that can be typed on a US keyboard."
+    return ""
+
+
+def _retry_after(resp: Response, data: dict) -> int | None:
+    for value in (resp.headers.get("Retry-After"), data.get("retry_after")):
+        try:
+            seconds = int(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if seconds > 0:
+            return seconds
+    return None
+
+
+def setup(host: str, password: str, code: str | None = None, name: str | None = None) -> tuple[str, str]:
+    """Set the admin password on a new camera and get its first token.
+
+    Proof is the setup code, or (code None) a BOOT press on the camera in
+    the last 2 minutes. Returns (camera id, token). Raises CameraError with
+    a short `code` for the UI: code, boot, rate_limited, password,
+    old_firmware, or none. The password and code never appear in a message.
+    """
+    payload = {"password": password, "token_name": name or token_name()}
+    if code is not None:
+        payload["code"] = code
+    resp = request(host, "/api/v1/setup", method="POST", body=json.dumps(payload).encode(),
+                   content_type="application/json")
+    payload.clear()
+    try:
+        data = json.loads(resp.body) if resp.body else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    error = data.get("error")
+    if resp.status == 200 and data.get("ok") is True:
+        camera_id = str(data.get("id", ""))
+        token = str(data.get("token", ""))
+        if not is_token(token):
+            # Firmware that sets the password but makes no token: log in once.
+            token = create_token(host, password, name)
+        return camera_id, token
+    if resp.status in (404, 405):
+        raise CameraError(
+            "This camera's firmware has no setup from the app. Update the firmware, "
+            "or finish setup on the camera's own /setup page.", status=502, code="old_firmware")
+    if resp.status == 403 and error == "boot":
+        raise CameraError(
+            "The camera has not seen a BOOT press in the last 2 minutes. Press and release BOOT "
+            "on the camera (not RST), then try again within 2 minutes.", status=403, code="boot")
+    if resp.status == 403:
+        raise CameraError(
+            "The camera did not accept that setup code. It may be mistyped, more than 30 minutes "
+            "old, already used, or cancelled after 5 wrong tries. Run Wi-Fi setup again for a new "
+            "link, or use the BOOT button instead.", status=403, code="code")
+    if resp.status == 429:
+        wait = _retry_after(resp, data)
+        when = f"Wait {wait} seconds and try again." if wait else "Wait a little and try again."
+        raise CameraError("Too many tries. " + when, status=429, code="rate_limited")
+    if resp.status == 400 and error == "password":
+        raise CameraError("The camera refused that password. It needs 10 to 64 characters and no spaces.",
+                          status=400, code="password")
+    if resp.status == 500:
+        raise CameraError("The camera could not save the password. Nothing changed; try again.")
+    raise CameraError(f"The camera answered HTTP {resp.status} to setup.")
+
+
+# ---- camera settings after setup ------------------------------------------
+
+def write_settings(host: str, token: str, values: dict) -> bool:
+    """Save name and time zone on the camera. False if the firmware has no settings API yet.
+
+    The settings API (requirement P-1) is not in docs/api/camera-openapi.yaml
+    yet. This assumes `PUT /api/v1/settings` with a JSON object of the fields
+    to change, answering 200; adjust it here when the spec lands.
+    """
+    resp = request(host, "/api/v1/settings", token=token, method="PUT",
+                   body=json.dumps(values).encode(), content_type="application/json")
+    if resp.status in (404, 405, 501):
+        return False
+    if resp.status in (200, 204):
+        return True
+    if resp.status == 401:
+        raise CameraError("The camera did not accept this computer's token.", status=401)
+    raise CameraError(f"The camera answered HTTP {resp.status} when saving settings.", status=resp.status)
