@@ -32,8 +32,8 @@ or when mDNS is blocked on the network, add cameras by IP address.
 
 ## Where things are kept
 
-Saved cameras are in `cameras.json` and their API tokens in `tokens.json`
-(readable only by you) under:
+Saved cameras are in `cameras.json`, their API tokens in `tokens.json`
+(readable only by you), and the index history in `history.sqlite`, under:
 
 | OS | Folder |
 |---|---|
@@ -94,8 +94,51 @@ Set `CAMBOT_HOME` to use another folder.
   masking sees upright faces. A vertical flip alone leaves the picture
   mirror-imaged.
 
+- Index history (requirement A-12). While `cambot` runs, a background thread
+  per saved camera copies what the camera recorded and indexed into
+  `history.sqlite`: the minutes with frames (`GET /api/v1/recordings`; the
+  camera keeps only 12 hours since its last boot in RAM) and every index
+  record (keyframe: time, motion, caption, objects, noul scores), walked from
+  the card with the MCP tool `read_index_page`. The walk's cursor is saved
+  after each page, so a restart resumes where it stopped, and at the end the
+  camera parks the cursor after the last line, so later passes copy only new
+  records. It runs gently: a pass a minute (on opening the Timeline, at
+  once), at most 20 pages of 40 records a pass with a pause between pages,
+  and the card is not walked again while indexing and watch questions are
+  both off (every 10 minutes at most). A camera that does not answer is
+  retried less often, up to every 5 minutes, and its saved history still
+  shows. Recordings are copied only while the camera clock is synced.
+  Firmware without `/api/v1/health` or without the MCP tool falls back to
+  `/status`, `/indexing`, `/jev` and `GET /api/v1/index/latest`. Forgetting a
+  camera deletes its history. The schema keeps the registrar's
+  `(camera_id, t)` key, so a record is kept once.
+- Timeline page (the Timeline part of requirement A-9), a tab next to Live.
+  One day at a time in this computer's time zone, as one horizontal strip:
+  the mouse wheel zooms in and out around the pointer (Shift+wheel pans; +, -
+  and 0 on the keyboard). Lanes stacked under one time axis show the minutes
+  recorded with motion at each keyframe, one lane per noul plotting its score
+  from 0 to 1, and a bar for each keyframe with a caption. Hover to scrub: the
+  time, caption, score or motion come from the local copy, without asking the
+  camera.
+  Click a time for its recorded picture (`/api/v1/frame/<time>`, masked), step
+  10 s with the buttons or the arrow keys, and see the keyframes with their
+  captions and noul scores. Drag to choose a range (up to 10 minutes), then
+  **Play** it in the page or **Download clip** as `.mjpg` (opens in VLC, or
+  `ffplay -f mjpeg file.mjpg`). It says when there are no recordings yet,
+  when the camera clock is not set, when indexing is off (recorded minutes
+  still show, but no captions, scores or motion), and when the camera is not
+  answering.
+  - The camera sends `clip.mjpg` as JPEGs back to back with no multipart
+    boundaries, which a browser cannot play. The companion re-frames it as
+    `multipart/x-mixed-replace` for an `<img>`, at about the recorded frame
+    rate, through a short-lived `/clip/<ticket>` URL (an `<img>` or a
+    download link cannot send the client header).
+  - A recorded picture or clip makes the camera scan its card on its only
+    HTTP task, so the companion sends one at a time per camera and waits up
+    to 30 s for it.
+
 Next, in the order of the plan: model keys for setup, Scene page and nouls,
-settings, health, index history, timeline, ask.
+settings, health, ask.
 
 ## Design rules
 
@@ -119,3 +162,15 @@ companion/.venv/bin/python -m pytest test/companion
 `test/companion/test_companion.py` runs the server against a fake camera on
 127.0.0.1. Set `FakeCamera.configured = False` (the `new_camera` fixture)
 for a camera that still needs setup.
+
+`test/companion/test_history.py` covers the history sync and the Timeline
+routes against `test/companion/fake_history_camera.py`, a fake camera with
+recorded minutes, index files paged like the firmware, recorded frames and
+clips. Run that fake on its own to try the UI. It saves no camera for you:
+in a scratch `CAMBOT_HOME`, add `cambot-f00d` at `127.0.0.1:8901` to
+`cameras.json` and its test token (`TOKEN` in that file) to `tokens.json`.
+
+```bash
+python test/companion/fake_history_camera.py --port 8901   # a busy morning
+python test/companion/fake_history_camera.py --port 8901 --no-clock --indexing-off --empty
+```

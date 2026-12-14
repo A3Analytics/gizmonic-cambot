@@ -1,0 +1,433 @@
+"""Index history sync (A-12) and the Timeline routes (A-9), against a fake
+camera with recordings and index pages (fake_history_camera.py)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import fake_history_camera as fake  # noqa: E402
+
+from cambot import camera, sync  # noqa: E402
+from cambot.history import History, iso, noul_scores, parse_record  # noqa: E402
+from cambot.server import make_server  # noqa: E402
+from cambot.store import Camera, CameraStore  # noqa: E402
+from cambot.sync import Syncer  # noqa: E402
+
+CAM = fake.CAMERA_ID
+HOUR = 3600
+
+
+@pytest.fixture
+def cam_srv():
+    fake.reset()
+    srv = fake.start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.fixture
+def store(tmp_path, cam_srv):
+    st = CameraStore(tmp_path)
+    st.save(Camera(CAM, f"127.0.0.1:{cam_srv.server_address[1]}", "Bench", "t"), fake.TOKEN)
+    return st
+
+
+@pytest.fixture
+def hist(tmp_path):
+    h = History(tmp_path / "history.sqlite")
+    yield h
+    h.close()
+
+
+def syncer(store, hist, **kw):
+    kw.setdefault("page_pause", 0)
+    return Syncer(store, hist, **kw)
+
+
+def mcp_cursors():
+    return [what.split(" ", 1)[1] for kind, what in fake.FakeHistoryCamera.seen if kind == "MCP"]
+
+
+def gets(prefix):
+    return [p for kind, p in fake.FakeHistoryCamera.seen if kind == "GET" and p.startswith(prefix)]
+
+
+# ---- records ---------------------------------------------------------------
+
+def test_parse_record_keeps_timeline_fields():
+    rec = parse_record(json.dumps({"t": "2026-12-14T10:00:05.000Z", "motion": 0.2, "caption": "A bench.",
+                                   "watch": {"Door open?": 0.8, "bad": "x", "nested": {"score": 0.3}}}))
+    assert rec["ts"] == pytest.approx(1797242405.0)
+    assert rec["motion"] == 0.2 and rec["caption"] == "A bench."
+    assert json.loads(rec["watch"]) == {"Door open?": 0.8, "nested": 0.3}
+
+
+@pytest.mark.parametrize("line", ['{"t":"1970-01-01T00:01:00Z"}', '{"caption":"no time"}', "not json", "[1]",
+                                  '{"t":"yesterday"}'])
+def test_parse_record_drops_unusable(line):
+    assert parse_record(line) is None
+
+
+def test_noul_scores_clamps():
+    assert noul_scores({"a": 1.5, "b": -1, "c": True}) == {"a": 1.0, "b": 0.0}
+
+
+def test_records_kept_once(hist):
+    line = json.dumps({"t": iso(time.time()), "motion": 0.1})
+    assert hist.add_records(CAM, [line, line]) == 1
+    assert hist.add_records(CAM, [line]) == 0
+    assert hist.counts(CAM)["records"] == 1
+
+
+def test_minutes_grow_not_shrink(hist):
+    m = iso(time.time() // 60 * 60)
+    hist.add_minutes(CAM, [{"minute": m, "frames": 10}])
+    hist.add_minutes(CAM, [{"minute": m, "frames": 300}, {"minute": m, "frames": 5}, {"minute": "bad"}])
+    assert [r["frames"] for r in hist.minutes(CAM, 0, time.time() + 60)] == [300]
+
+
+def test_records_thinned_keep_captions(hist):
+    now = time.time() // 60 * 60
+    lines = [json.dumps({"t": iso(now - i), "motion": 0.1, "caption": "x" if i % 10 == 0 else ""})
+             for i in range(300)]
+    hist.add_records(CAM, lines)
+    out, thinned = hist.records(CAM, now - 400, now + 1, limit=100)
+    assert thinned and len(out) == 100
+    assert sum(1 for r in out if r["caption"]) == 30
+    assert [r["t"] for r in out] == sorted(r["t"] for r in out)
+
+
+# ---- sync ------------------------------------------------------------------
+
+def test_first_sync_copies_minutes_and_index(store, hist):
+    fake.demo_day(fake.FakeHistoryCamera.history)
+    s = syncer(store, hist)
+    delay = None
+    for _ in range(10):
+        delay = s.sync_once(CAM)
+        if hist.sync_state(CAM)["backfill_done"]:
+            break
+    state = hist.sync_state(CAM)
+    assert state["backfill_done"] and state["online"] and state["time_synced"] and state["indexing"]
+    assert delay == s.interval
+    on_camera = sum(bytes(b).count(b"\n") for b in fake.FakeHistoryCamera.history.files.values())
+    counts = hist.counts(CAM)
+    assert counts["records"] == on_camera > 100
+    assert counts["minutes"] == len(fake.FakeHistoryCamera.history.minutes)
+    assert counts["captions"] > 0 and counts["scored"] > 0
+    assert gets("/api/v1/recordings?from=-720m&to=now")
+
+
+def test_sync_is_incremental(store, hist):
+    cam = fake.FakeHistoryCamera.history
+    now = time.time()
+    for i in range(50):
+        cam.add_record(now - 3000 + i * 10)
+    s = syncer(store, hist)
+    s.sync_once(CAM)
+    assert hist.counts(CAM)["records"] == 50
+    parked = hist.sync_state(CAM)["cursor"]
+    assert parked.endswith(".jsonl:" + str(len(next(iter(cam.files.values())))))
+    fake.FakeHistoryCamera.seen = []
+    cam.add_record(now - 100, caption="New thing.")
+    cam.add_record(now - 50)
+    hist.update_sync(CAM, recordings_at=time.time() - 120)
+    s.sync_once(CAM)
+    assert hist.counts(CAM)["records"] == 52
+    # It asked from the parked cursor, not from the start, and only for the last few minutes.
+    assert mcp_cursors()[0] == parked
+    assert gets("/api/v1/recordings?from=-")[0].startswith("/api/v1/recordings?from=-5m&")
+
+
+def test_sync_resumes_after_restart(store, tmp_path, monkeypatch):
+    cam = fake.FakeHistoryCamera.history
+    now = time.time()
+    for i in range(200):  # 5 pages
+        cam.add_record(now - 4 * HOUR + i * 60)
+    monkeypatch.setattr(sync, "PAGES_PER_PASS", 2)
+    h1 = History(tmp_path / "history.sqlite")
+    assert syncer(store, h1).sync_once(CAM) == sync.CATCH_UP_S  # not done: come back soon
+    assert h1.counts(CAM)["records"] == 80
+    cursor = h1.sync_state(CAM)["cursor"]
+    h1.close()
+
+    fake.FakeHistoryCamera.seen = []
+    h2 = History(tmp_path / "history.sqlite")  # the companion restarted
+    s2 = syncer(store, h2)
+    s2.sync_once(CAM)
+    assert mcp_cursors()[0] == cursor
+    s2.sync_once(CAM)
+    assert h2.sync_state(CAM)["backfill_done"]
+    assert h2.counts(CAM)["records"] == 200
+    h2.close()
+
+
+def test_offline_camera_keeps_history(store, hist, cam_srv):
+    fake.demo_day(fake.FakeHistoryCamera.history)
+    s = syncer(store, hist)
+    while not hist.sync_state(CAM)["backfill_done"]:
+        s.sync_once(CAM)
+    kept = hist.counts(CAM)["records"]
+    cam_srv.shutdown()
+    cam_srv.server_close()
+    first = s.sync_once(CAM)
+    second = s.sync_once(CAM)
+    state = hist.sync_state(CAM)
+    assert state["online"] is False and "did not answer" in state["last_error"]
+    assert first == s.interval and second == 2 * s.interval  # backs off
+    assert s.sync_once(CAM) <= s.max_backoff
+    assert hist.counts(CAM)["records"] == kept
+
+
+def test_indexing_off_uses_recordings_only(store, hist):
+    fake.reset(indexing=False)
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 600, now)
+    s = syncer(store, hist)
+    assert s.sync_once(CAM) == s.interval
+    state = hist.sync_state(CAM)
+    assert state["indexing"] is False and state["watch"] is False and state["last_error"] == ""
+    assert state["backfill_done"]  # "index page failed" with no cursor: nothing indexed yet
+    assert hist.counts(CAM)["minutes"] == 10 and hist.counts(CAM)["records"] == 0
+    fake.FakeHistoryCamera.seen = []
+    s.sync_once(CAM)
+    assert mcp_cursors() == []  # indexing off and walked: no card walk every pass
+
+
+def test_clock_not_synced_skips_recordings(store, hist):
+    fake.reset(time_synced=False)
+    fake.FakeHistoryCamera.history.record_minutes(time.time() - 600, time.time())
+    syncer(store, hist).sync_once(CAM)
+    assert hist.sync_state(CAM)["time_synced"] is False
+    assert gets("/api/v1/recordings") == []
+    assert hist.counts(CAM)["minutes"] == 0
+
+
+def test_older_firmware_routes(store, hist):
+    cam = fake.FakeHistoryCamera.history
+    cam.add_record(time.time() - 30, caption="Latest.")
+    fake.FakeHistoryCamera.has_health = False
+    fake.FakeHistoryCamera.has_mcp_pages = False
+    s = syncer(store, hist)
+    s.sync_once(CAM)
+    state = hist.sync_state(CAM)
+    assert state["indexing"] is True and state["index_api"] == "latest"
+    assert gets("/api/v1/status") and gets("/api/v1/index/latest")
+    assert hist.counts(CAM)["records"] == 1
+
+
+def test_bad_cursor_walks_again(store, hist):
+    fake.FakeHistoryCamera.history.add_record(time.time() - 30)
+    hist.update_sync(CAM, cursor="not-a-cursor", backfill_done=1)
+    s = syncer(store, hist)
+    for _ in range(sync.CURSOR_RESET_AFTER):
+        s.sync_once(CAM)
+    assert hist.sync_state(CAM)["cursor"] == "" and not hist.sync_state(CAM)["backfill_done"]
+    s.sync_once(CAM)
+    assert hist.counts(CAM)["records"] == 1
+
+
+def test_revoked_token(store, hist):
+    store.save(store.get(CAM), "cbt_" + "0" * 32)
+    s = syncer(store, hist)
+    assert s.sync_once(CAM) == s.max_backoff
+    assert "token" in hist.sync_state(CAM)["last_error"]
+
+
+def test_password_saved_by_old_companion_is_not_used(store, hist):
+    store.save(store.get(CAM), "a-camera-password")
+    syncer(store, hist).sync_once(CAM)
+    assert fake.FakeHistoryCamera.seen == []
+    assert "token" in hist.sync_state(CAM)["last_error"]
+
+
+def test_workers_follow_saved_cameras(store, hist):
+    fake.FakeHistoryCamera.history.add_record(time.time() - 30)
+    s = syncer(store, hist, interval=0.2)
+    s.start(reconcile_every=0.05)
+    try:
+        deadline = time.time() + 5
+        while hist.counts(CAM)["records"] == 0 and time.time() < deadline:
+            time.sleep(0.05)
+        assert hist.counts(CAM)["records"] == 1
+        assert s.nudge(CAM)
+        store.remove(CAM)
+        s.reconcile()
+        assert not s.nudge(CAM)
+    finally:
+        s.stop()
+
+
+# ---- server routes ---------------------------------------------------------
+
+@pytest.fixture
+def companion(store):
+    srv = make_server(0, store)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def call(srv, path, method="GET", body=None, client=True, host=None):
+    port = srv.server_address[1]
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    if client:
+        req.add_header("X-Cambot-Client", "1")
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    if host:
+        req.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read(), resp.headers
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), exc.headers
+
+
+def synced(companion):
+    s = Syncer(companion.store, companion.history, page_pause=0)
+    while not companion.history.sync_state(CAM)["backfill_done"]:
+        s.sync_once(CAM)
+
+
+def test_timeline_route(companion):
+    fake.demo_day(fake.FakeHistoryCamera.history)
+    synced(companion)
+    now = time.time()
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/timeline?from={now - 6 * HOUR}&to={now + 60}")
+    assert status == 200
+    data = json.loads(body)
+    assert data["minutes"] and data["records"] and not data["thinned"]
+    assert data["sync"]["indexing"] is True and data["sync"]["caught_up"] is True
+    assert data["sync"]["online"] is True and data["sync"]["error"] == ""
+    first = data["records"][0]
+    assert set(first) >= {"t", "motion", "caption", "nouls"}
+    assert any(r["nouls"] for r in data["records"]) and any(r["caption"] for r in data["records"])
+    assert data["history"]["records"] == len(data["records"])
+    assert data["minutes"][0] == {"t": data["minutes"][0]["t"], "frames": 300}
+
+
+def test_timeline_route_empty_and_errors(companion):
+    now = int(time.time())
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/timeline?from={now - HOUR}&to={now}")
+    data = json.loads(body)
+    assert status == 200 and data["minutes"] == [] and data["records"] == []
+    assert data["sync"]["last_try"] is None  # never synced: the UI says so
+    for query in ("", f"from={now}&to={now - 1}", "from=x&to=y", f"from={now - 9 * 86400}&to={now}",
+                  "from=nan&to=nan"):
+        assert call(companion, f"/api/cameras/{CAM}/timeline?{query}")[0] == 400
+    assert call(companion, f"/api/cameras/cambot-none/timeline?from=1&to=2")[0] == 404
+    assert call(companion, f"/api/cameras/{CAM}/timeline?from=1&to=2", client=False)[0] == 403
+    assert call(companion, f"/api/cameras/{CAM}/timeline?from=1&to=2", method="POST", body={})[0] == 405
+
+
+def test_sync_now_route(companion):
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/sync", method="POST", body={})
+    assert status == 200 and json.loads(body) == {"queued": False}  # tests run without the sync threads
+
+
+def test_frame_route(companion):
+    cam = fake.FakeHistoryCamera.history
+    now = time.time() // 60 * 60
+    cam.record_minutes(now - 300, now)
+    status, body, headers = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
+    assert status == 200 and body == fake.TINY_JPEG
+    assert headers["Content-Type"] == "image/jpeg" and headers["X-Cambot-Privacy"] == "clear"
+    assert gets("/api/v1/frame/")[-1] == f"/api/v1/frame/{iso(now - 100)}"
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 5 * HOUR}")
+    assert status == 404 and json.loads(body)["code"] == "no_frame"
+    assert call(companion, f"/api/cameras/{CAM}/frame?t=soon")[0] == 400
+
+
+def test_frame_route_one_at_a_time(companion):
+    lock = companion.camera_lock(CAM)
+    lock.acquire()
+    try:
+        status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={time.time()}")
+    finally:
+        lock.release()
+    assert status == 409 and json.loads(body)["code"] == "busy"
+
+
+def clip(companion, start, end, download=False):
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/clip", method="POST",
+                           body={"from": start, "to": end, "download": download})
+    assert status == 200, body
+    url = json.loads(body)["url"]
+    assert url.startswith("/clip/")
+    return url
+
+
+def test_clip_play_is_multipart(companion):
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    companion.history.add_minutes(CAM, [{"minute": iso(now - 120), "frames": 4000}])  # fast pacing
+    url = clip(companion, now - 120, now - 60)
+    status, body, headers = call(companion, url, client=False)  # an <img> cannot send the header
+    assert status == 200
+    assert headers["Content-Type"] == "multipart/x-mixed-replace; boundary=cambotframe"
+    parts = body.split(b"--cambotframe\r\n")[1:]
+    assert len(parts) == 5  # 4 a minute, both ends included
+    assert all(b"Content-Type: image/jpeg" in p and fake.TINY_JPEG in p for p in parts)
+    assert body.endswith(b"--cambotframe--\r\n")
+    assert gets("/api/v1/clip.mjpg")[-1] == f"/api/v1/clip.mjpg?from={iso(now - 120)}&to={iso(now - 60)}"
+
+
+def test_clip_download(companion):
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    url = clip(companion, now - 120, now - 60, download=True)
+    status, body, headers = call(companion, url, client=False)
+    assert status == 200 and body == fake.TINY_JPEG * 5
+    assert headers["Content-Disposition"].startswith(f'attachment; filename="{CAM}-')
+    assert headers["Content-Disposition"].endswith('.mjpg"')
+
+
+def test_clip_limits(companion):
+    now = time.time()
+    for body in ({"from": now, "to": now - 1}, {"from": "a", "to": "b"}, {"from": now - 601, "to": now}):
+        assert call(companion, f"/api/cameras/{CAM}/clip", method="POST", body=body)[0] == 400
+    assert call(companion, "/clip/" + "x" * 32, client=False)[0] == 404
+    url = clip(companion, now - 60, now)
+    assert call(companion, url, client=False, host="evil.example:80")[0] == 403
+    companion.clip_tickets[url.rsplit("/", 1)[1]]["expires"] = 0
+    assert call(companion, url, client=False)[0] == 404
+
+
+def test_forget_removes_history(companion):
+    companion.history.add_records(CAM, [json.dumps({"t": iso(time.time()), "motion": 0.1})])
+    assert call(companion, f"/api/cameras/{CAM}", method="DELETE")[0] == 200
+    assert companion.history.counts(CAM)["records"] == 0
+
+
+def test_ui_has_timeline(companion):
+    status, body, _ = call(companion, "/", client=False)
+    assert b'id="timeline"' in body and b"/static/timeline.js" in body
+    status, body, _ = call(companion, "/static/timeline.js", client=False)
+    assert status == 200 and b"const Timeline" in body
+
+
+# ---- clip framing ----------------------------------------------------------
+
+def test_jpeg_splitter_across_chunks():
+    a = b"\xff\xd8" + b"A" * 50 + b"\xff\xd9"
+    b = b"\xff\xd8" + b"\xff\x00B" * 20 + b"\xff\xd9"
+    stream = b"junk" + a + b + a
+    split = camera.JpegSplitter()
+    out = []
+    for i in range(0, len(stream), 7):
+        out += split.feed(stream[i:i + 7])
+    out += split.finish()
+    assert out == [a, b, a]

@@ -10,8 +10,16 @@ Routes
   POST /api/cameras/setup           set up a new camera: {"host", "password",
                                     "code"} or {"host", "password", "boot": true}
   POST /api/cameras/<id>/details    after setup: {"name", "tz"}
-  DELETE /api/cameras/<id>          forget a camera and its token
+  DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
+  GET  /api/cameras/<id>/timeline?from=&to=
+                                    history between two Unix times: recorded
+                                    minutes, index records, sync state (A-9, A-12)
+  POST /api/cameras/<id>/sync       run a history sync pass soon
+  GET  /api/cameras/<id>/frame?t=   the recorded frame nearest a Unix time
+  POST /api/cameras/<id>/clip       {"from", "to", "download"}: a short-lived
+                                    /clip/<ticket> URL for an <img> or a link
+  GET  /clip/<ticket>               the clip, played (multipart) or downloaded
   *    /cam/<id>/api/v1/..., /mcp   forwarded to the camera with its token
 
 The UI calls camera routes as `<base>/api/v1/...`, where base is `/cam/<id>`
@@ -25,16 +33,22 @@ header without a CORS preflight, which this server never approves).
 
 from __future__ import annotations
 
+import http.client
 import json
 import mimetypes
 import re
+import secrets
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from cambot import __version__, camera, discovery
+from cambot.history import History, iso
 from cambot.relocate import Relocator
+from cambot.sync import Syncer
 from cambot.store import Camera, CameraStore, mdns_name, normalize_host, now_iso, valid_camera_id
 
 CLIENT_HEADER = "X-Cambot-Client"
@@ -44,6 +58,12 @@ _STATIC_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 _DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
 _TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
+_HISTORY_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/(timeline|sync|frame|clip)$")
+_CLIP_ROUTE = re.compile(r"^/clip/([A-Za-z0-9_-]{20,64})$")
+MAX_TIMELINE_S = 8 * 86400   # one request covers at most this much history
+MAX_CLIP_S = 10 * 60         # the camera streams a clip on its only HTTP task
+CLIP_TICKET_S = 120.0
+CLIP_BOUNDARY = "cambotframe"
 # Camera errors the UI can act on keep their status; anything else is 502.
 _PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
@@ -57,10 +77,28 @@ def camera_path_allowed(path: str) -> bool:
 class CompanionServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, store: CameraStore) -> None:
+    def __init__(self, port: int, store: CameraStore, history: History | None = None,
+                 sync: bool = False) -> None:
         self.store = store
         self.relocator = Relocator(store)
+        self.history = history or History(store.root / "history.sqlite")
+        self.syncer = Syncer(store, self.history)
+        self.clip_tickets: dict[str, dict] = {}
+        self.camera_locks: dict[str, threading.Lock] = {}
+        self._locks_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
+        if sync:
+            self.syncer.start()
+
+    def camera_lock(self, camera_id: str) -> threading.Lock:
+        """One recorded-video request (frame or clip) per camera at a time:
+        both scan the card on the camera's only HTTP task."""
+        with self._locks_lock:
+            return self.camera_locks.setdefault(camera_id, threading.Lock())
+
+    def server_close(self) -> None:
+        self.syncer.stop()
+        super().server_close()
 
     @property
     def allowed_hosts(self) -> set[str]:
@@ -147,6 +185,9 @@ class Handler(BaseHTTPRequestHandler):
         api = path.startswith("/api/") or path.startswith("/cam/")
         if not self._guard(api):
             return
+        c = _CLIP_ROUTE.match(path)
+        if c and method == "GET":
+            return self._clip_stream(c.group(1))
         m = _CAM_ROUTE.match(path)
         if m:
             return self._proxy(method, m.group(1), m.group(2), parts.query)
@@ -163,10 +204,24 @@ class Handler(BaseHTTPRequestHandler):
         d = _DETAILS_ROUTE.match(path)
         if d and method == "POST":
             return self._camera_details(d.group(1))
+        h = _HISTORY_ROUTE.match(path)
+        if h:
+            route = (method, h.group(2))
+            query = parse_qs(parts.query)
+            if route == ("GET", "timeline"):
+                return self._timeline(h.group(1), query)
+            if route == ("POST", "sync"):
+                return self._sync_now(h.group(1))
+            if route == ("GET", "frame"):
+                return self._frame_at(h.group(1), query)
+            if route == ("POST", "clip"):
+                return self._clip_ticket(h.group(1))
+            return self._error(405, "Method not allowed.")
         if path.startswith("/api/cameras/") and method == "DELETE":
             camera_id = path[len("/api/cameras/"):]
             if not valid_camera_id(camera_id) or not self.server.store.remove(camera_id):
                 return self._error(404, "No such camera.")
+            self.server.history.forget(camera_id)
             return self._json(200, {"ok": True})
         if path == "/api/discover" and method == "GET":
             return self._discover()
@@ -349,6 +404,176 @@ class Handler(BaseHTTPRequestHandler):
                     item["configured"] = value
         self._json(200, {"available": True, "cameras": found})
 
+    # ---- history and timeline (A-9, A-12) --------------------------------
+    @staticmethod
+    def _number(query: dict, key: str) -> float | None:
+        try:
+            value = float(query.get(key, [""])[0])
+        except ValueError:
+            return None
+        return value if value == value and abs(value) < 1e11 else None  # not NaN, sane range
+
+    def _timeline(self, camera_id: str, query: dict) -> None:
+        if self.server.store.get(camera_id) is None:
+            return self._error(404, "No such camera.")
+        start, end = self._number(query, "from"), self._number(query, "to")
+        if start is None or end is None or end <= start:
+            return self._error(400, "Give from and to as Unix seconds, from before to.")
+        if end - start > MAX_TIMELINE_S:
+            return self._error(400, "Ask for at most 8 days at a time.")
+        history = self.server.history
+        records, thinned = history.records(camera_id, start, end)
+        sync = history.sync_state(camera_id)
+        self._json(200, {
+            "from": start,
+            "to": end,
+            "now": time.time(),
+            "minutes": history.minutes(camera_id, start, end),
+            "records": records,
+            "thinned": thinned,
+            "history": history.counts(camera_id),
+            "sync": {
+                "running": self.server.syncer.busy(camera_id),
+                "last_ok": sync["last_ok"],
+                "last_try": sync["last_try"],
+                "error": sync["last_error"],
+                "online": sync["online"],
+                "time_synced": sync["time_synced"],
+                "indexing": sync["indexing"],
+                "watch": sync["watch"],
+                "recording": sync["recording"],
+                "hours_kept": sync["hours_kept"],
+                "caught_up": sync["backfill_done"],
+            },
+        })
+
+    def _sync_now(self, camera_id: str) -> None:
+        if self.server.store.get(camera_id) is None:
+            return self._error(404, "No such camera.")
+        self._json(200, {"queued": self.server.syncer.nudge(camera_id)})
+
+    def _frame_at(self, camera_id: str, query: dict) -> None:
+        """The recorded frame nearest a time. The camera scans its card for
+        it, so only one runs per camera; a second waits briefly, then gives up."""
+        cam = self.server.store.get(camera_id)
+        if cam is None:
+            return self._error(404, "No such camera.")
+        when = self._number(query, "t")
+        if when is None:
+            return self._error(400, "Give t as Unix seconds.")
+        lock = self.server.camera_lock(camera_id)
+        if not lock.acquire(timeout=2.0):
+            return self._error(409, "The camera is still busy with the last picture or clip.", "busy")
+        try:
+            resp = camera.request(cam.host, f"/api/v1/frame/{iso(when)}", token=self._credential(cam),
+                                  timeout=30.0)
+        except camera.CameraError as exc:
+            return self._error(502, str(exc))
+        finally:
+            lock.release()
+        if resp.status == 404:
+            return self._error(404, "The camera has no picture near that time.", "no_frame")
+        if resp.status == 401:
+            return self._error(401, "The camera no longer accepts this computer's token.")
+        if resp.status != 200 or not resp.body.startswith(b"\xff\xd8"):
+            return self._error(502, f"The camera answered HTTP {resp.status} for that picture.")
+        extra = {"X-Cambot-Privacy": resp.headers["X-Cambot-Privacy"]} if "X-Cambot-Privacy" in resp.headers else {}
+        self._send(200, resp.body, "image/jpeg", extra)
+
+    def _clip_ticket(self, camera_id: str) -> None:
+        cam = self.server.store.get(camera_id)
+        if cam is None:
+            return self._error(404, "No such camera.")
+        data = self._json_body()
+        if data is None:
+            return self._error(400, "Send JSON with from and to.")
+        try:
+            start, end = float(data.get("from")), float(data.get("to"))
+        except (TypeError, ValueError):
+            return self._error(400, "Give from and to as Unix seconds.")
+        if not (end > start) or start < 0 or end > 1e11:
+            return self._error(400, "Choose a range with an end after its start.")
+        if end - start > MAX_CLIP_S:
+            return self._error(400, "Choose at most 10 minutes for a clip.", "too_long")
+        now = time.time()
+        tickets = self.server.clip_tickets
+        for key in [k for k, v in tickets.items() if v["expires"] < now]:
+            tickets.pop(key, None)
+        ticket = secrets.token_urlsafe(24)
+        frames = sum(m["frames"] for m in self.server.history.minutes(camera_id, start, end))
+        tickets[ticket] = {"camera": camera_id, "from": int(start), "to": int(end) + (end % 1 > 0),
+                           "download": bool(data.get("download")), "expires": now + CLIP_TICKET_S,
+                           "frames": frames}
+        self._json(200, {"url": f"/clip/{ticket}"})
+
+    def _clip_stream(self, ticket: str) -> None:
+        """Stream a clip from the camera. Play: multipart/x-mixed-replace that
+        an <img> shows, paced to about the recorded frame rate. Download: the
+        masked JPEGs back to back (.mjpg, plays in VLC or `ffplay -f mjpeg`)."""
+        info = self.server.clip_tickets.get(ticket)
+        if not info or info["expires"] < time.time():
+            return self._error(404, "That clip link has expired. Choose the range again.")
+        cam = self.server.store.get(info["camera"])
+        if cam is None:
+            return self._error(404, "No such camera.")
+        lock = self.server.camera_lock(cam.id)
+        if not lock.acquire(timeout=2.0):
+            return self._error(409, "The camera is still busy with another picture or clip.")
+        try:
+            path = f"/api/v1/clip.mjpg?from={iso(info['from'])}&to={iso(info['to'])}"
+            try:
+                upstream = camera.open_stream(cam.host, path, self._credential(cam), timeout=30.0)
+            except camera.CameraError as exc:
+                return self._error(exc.status if exc.status in (400, 401) else 502, str(exc))
+            with upstream:
+                self._relay_clip(upstream, info, cam.id)
+        finally:
+            lock.release()
+
+    def _relay_clip(self, upstream, info: dict, camera_id: str) -> None:
+        download = info["download"]
+        self.send_response(200)
+        if download:
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(info["from"]))
+            self.send_header("Content-Type", "video/x-motion-jpeg")
+            self.send_header("Content-Disposition", f'attachment; filename="{camera_id}-{stamp}.mjpg"')
+        else:
+            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={CLIP_BOUNDARY}")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        # Play at about the recorded rate; the camera may be slower (it masks every frame).
+        span = max(1, info["to"] - info["from"])
+        gap = span / info["frames"] if info["frames"] else 0.0
+        gap = min(gap, 2.0)
+        splitter = camera.JpegSplitter()
+        next_at = time.monotonic()
+        try:
+            while True:
+                chunk = upstream.read(16384)
+                frames = splitter.feed(chunk) if chunk else splitter.finish()
+                for jpeg in frames:
+                    if download:
+                        self.wfile.write(jpeg)
+                        continue
+                    wait = next_at - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
+                    next_at = max(next_at, time.monotonic()) + gap
+                    self.wfile.write(
+                        f"--{CLIP_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n".encode()
+                        + jpeg + b"\r\n")
+                    self.wfile.flush()
+                if not chunk:
+                    break
+            if not download:
+                self.wfile.write(f"--{CLIP_BOUNDARY}--\r\n".encode())
+        except (OSError, TimeoutError, http.client.HTTPException):
+            pass  # the viewer closed the page, or the camera stopped sending
+
+
     def _proxy(self, method: str, camera_id: str, path: str, query: str) -> None:
         if method not in ("GET", "POST", "PUT"):
             return self._error(405, "Method not allowed.")
@@ -382,5 +607,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(resp.status, resp.body, ctype, headers)
 
 
-def make_server(port: int = 8766, store: CameraStore | None = None) -> CompanionServer:
-    return CompanionServer(port, store or CameraStore())
+def make_server(port: int = 8766, store: CameraStore | None = None, sync: bool = False) -> CompanionServer:
+    """sync=True starts the background history sync (the `cambot` command does)."""
+    return CompanionServer(port, store or CameraStore(), sync=sync)
