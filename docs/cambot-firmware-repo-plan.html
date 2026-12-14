@@ -299,6 +299,8 @@ Registrar (LAN host)</a></li>
 the device</a></li>
 <li><a href="#releases-r-3" id="toc-releases-r-3">15. Releases
 (R-3)</a></li>
+<li><a href="#inference-from-outside-the-camera-post-mvp" id="toc-inference-from-outside-the-camera-post-mvp">16. Inference from
+outside the camera (post-MVP)</a></li>
 </ul>
 </nav>
 <h2 id="goals">1. Goals</h2>
@@ -306,7 +308,9 @@ the device</a></li>
 <li>Record continuously to microSD in a rolling buffer, and never lose
 recording because of indexing, queries or network trouble.</li>
 <li>Build a semantic index of activity on the device with cloud (or LAN)
-vision models, within a hard daily budget.</li>
+vision models, within a hard daily budget. Post-MVP, agents outside the
+camera can run that inference instead and write it back (section
+16).</li>
 <li>Answer natural-language questions from a LAN host that keeps an
 index history, and expose search/inspect tools on the camera through
 REST and MCP.</li>
@@ -451,7 +455,9 @@ actions, robot state, motion, segment id, optional JEV
 <code>watch</code> map, optional boxes and alert metadata. Exact fields
 follow the host indexer contract in
 <code>host/cambot_index/pipeline.py</code> and the on-device writer in
-<code>firmware/components/recorder/indexer.c</code>.</p>
+<code>firmware/components/recorder/indexer.c</code>. A planned MVP
+change writes a record for every keyframe, with or without a model, and
+leaves out fields no model produced (section 16.2).</p>
 <p><strong>Frame index record:</strong> 18 bytes, little-endian:
 <code>t_ms</code> (u64, Unix ms), <code>offset</code> and
 <code>length</code> (u32) into the <code>.mjpg</code>,
@@ -998,6 +1004,13 @@ ESPDet-Pico 416 by default (section 14.7)</td>
 <td>Face masking at rest: deferred rewrite of card segments (section
 14.5)</td>
 <td>Planned</td>
+</tr>
+<tr>
+<td>M7</td>
+<td>Inference from outside the camera: annotation log, two-way sync, MCP
+write tools (section 16). Record-format preparation is in the MVP
+(16.6)</td>
+<td>Post-MVP</td>
 </tr>
 <tr>
 <td>Later</td>
@@ -1770,5 +1783,231 @@ side; the relative path in the manifest needs no change. Checked locally
 on a build of this tree: the merged image holds each part byte-for-byte
 at its offset, and <code>esptool image_info</code> reads the tag as the
 app version. Not yet flashed to a board from a release.</p>
+<h2 id="inference-from-outside-the-camera-post-mvp">16. Inference from
+outside the camera (post-MVP)</h2>
+<p>Requirements I-5 to I-8 in <code>mvp-requirements.md</code>. The MVP
+ships only the preparation in 16.6; the rest is milestone M7.</p>
+<h3 id="why">16.1 Why</h3>
+<p>Indexing on the camera needs a model key on the camera and spends
+that key on every keyframe. Many owners would rather run no inference on
+the camera and use the agent they already have (Cursor, Claude Code, a
+script) when they need an answer, or run all inference on a remote
+machine in batch. The camera keeps recording, choosing keyframes by
+motion and masking every frame that leaves it. Agents fetch the frames,
+run their own models, and write the results back so every client sees
+them.</p>
+<h3 id="keyframe-records-mvp-i-5-and-i-6">16.2 Keyframe records (MVP,
+I-5 and I-6)</h3>
+<p>The camera writes one record per keyframe, whatever the indexing
+state. A record with no model output:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;t&quot;</span><span class="fu">:</span><span class="st">&quot;2026-12-14T15:02:11.000Z&quot;</span><span class="fu">,</span><span class="dt">&quot;seg&quot;</span><span class="fu">:</span><span class="st">&quot;2026-12-14T15-02-00Z&quot;</span><span class="fu">,</span><span class="dt">&quot;frame&quot;</span><span class="fu">:</span><span class="dv">341</span><span class="fu">,</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;motion&quot;</span><span class="fu">:</span><span class="fl">0.042</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;camera&quot;</span><span class="fu">,</span><span class="dt">&quot;skip&quot;</span><span class="fu">:</span><span class="st">&quot;off&quot;</span><span class="fu">}</span></span></code></pre></div>
+<p>With captions and noul scores:</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;t&quot;</span><span class="fu">:</span><span class="st">&quot;…&quot;</span><span class="fu">,</span><span class="dt">&quot;seg&quot;</span><span class="fu">:</span><span class="st">&quot;…&quot;</span><span class="fu">,</span><span class="dt">&quot;frame&quot;</span><span class="fu">:</span><span class="dv">341</span><span class="fu">,</span><span class="dt">&quot;motion&quot;</span><span class="fu">:</span><span class="fl">0.042</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;camera&quot;</span><span class="fu">,</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;caption&quot;</span><span class="fu">:</span><span class="st">&quot;…&quot;</span><span class="fu">,</span><span class="dt">&quot;objects&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="er">…</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;actions&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="er">…</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;robot_state&quot;</span><span class="fu">:</span><span class="st">&quot;…&quot;</span><span class="fu">,</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;model&quot;</span><span class="fu">:</span><span class="st">&quot;openai/gpt-4.1-mini&quot;</span><span class="fu">,</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;tip_attached&quot;</span><span class="fu">:</span><span class="fl">0.91</span><span class="fu">},</span><span class="dt">&quot;boxes&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="er">…</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;watch_model&quot;</span><span class="fu">:</span><span class="st">&quot;typesafe/…&quot;</span><span class="fu">,</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;verified&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
+<p>Rules:</p>
+<ul>
+<li>A field no model produced is left out, never written as
+<code>&quot;&quot;</code> or <code>[]</code>.</li>
+<li><code>model</code> appears only with <code>caption</code>;
+<code>watch_model</code> only with <code>watch</code>.</li>
+<li><code>skip</code> appears only when no model ran for that record:
+<code>off</code> (indexing switched off), <code>no_key</code>,
+<code>budget</code> (I-4), <code>schedule</code> (I-3) or
+<code>error</code> (a model call failed; the last error is on Health).
+If captions ran and JEV did not, there is no <code>skip</code>; the
+missing <code>watch</code> says so.</li>
+<li><code>seg</code> plus <code>frame</code> identifies the keyframe for
+the life of the segment, and <code>t</code> stays unique per camera (the
+companion’s key).</li>
+<li>Readers treat a missing field as “not produced”. Old records with
+empty strings still load.</li>
+</ul>
+<h3 id="annotations-m7">16.3 Annotations (M7)</h3>
+<p>Any inference result from anyone other than the camera’s own indexer
+is an annotation, stored apart from the keyframe record:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>ULID made by the writer. Unique across cameras and writers</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td><code>{&quot;t&quot;: …, &quot;seg&quot;: …, &quot;frame&quot;: …}</code> for a keyframe, or
+<code>{&quot;from&quot;: …, &quot;to&quot;: …}</code> for a time range</td>
+</tr>
+<tr>
+<td><code>kind</code></td>
+<td><code>caption</code>, <code>noul</code>, <code>boxes</code>,
+<code>tags</code>, <code>note</code>, …</td>
+</tr>
+<tr>
+<td><code>source</code></td>
+<td><code>camera</code>, <code>companion</code>, or the name of the
+token that wrote it</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>Model that produced it, free text</td>
+</tr>
+<tr>
+<td><code>body</code></td>
+<td>JSON, at most 4 KB</td>
+</tr>
+<tr>
+<td><code>created_at</code></td>
+<td>Writer’s time, for display only</td>
+</tr>
+<tr>
+<td><code>supersedes</code></td>
+<td>Optional <code>id</code> this replaces</td>
+</tr>
+<tr>
+<td><code>deleted</code></td>
+<td>Optional <code>true</code>: a tombstone for
+<code>supersedes</code></td>
+</tr>
+</tbody>
+</table>
+<p>Annotations are never edited. A correction is a new annotation that
+<code>supersedes</code> the old one; a deletion is a tombstone. The
+current view of a keyframe is the newest annotation of each kind that
+nothing supersedes. Merging two copies is a union by <code>id</code>, so
+writers never conflict and sending the same annotation twice is
+harmless.</p>
+<p>The camera’s own captions can stay in the keyframe record; readers
+show them as annotations with <code>source: camera</code>.</p>
+<h3 id="storage-and-sync-m7">16.4 Storage and sync (M7)</h3>
+<p>On the card, <code>annot/YYYY-MM-DD.jsonl</code>, appended in the
+order the camera accepts them. The camera gives each accepted annotation
+a sequence number <code>seq</code> that only rises (the last value is
+kept in NVS). Annotations are small and are kept after their video is
+evicted, so old answers stay searchable though their frames are
+gone.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Route / tool</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/v1/annotations?since_seq=N&amp;limit=…</code></td>
+<td>Annotations accepted after <code>N</code>, oldest first, with
+<code>next_seq</code>. Catches a late annotation on an old keyframe,
+which a time cursor misses</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/annotations</code></td>
+<td>A batch of up to 50. Returns the <code>seq</code> given to each. A
+repeated <code>id</code> returns its existing <code>seq</code> if the
+camera can find it cheaply; otherwise it is stored again and readers
+drop repeats by <code>id</code></td>
+</tr>
+<tr>
+<td>MCP <code>list_keyframes</code></td>
+<td>Keyframes in a range, optionally only those without a given
+<code>kind</code> (the to-do list for an agent)</td>
+</tr>
+<tr>
+<td>MCP <code>get_frame</code></td>
+<td>The masked JPEG for a keyframe (<code>seg</code>,
+<code>frame</code>). Every frame still goes through the egress mask
+(F-1, section 14)</td>
+</tr>
+<tr>
+<td>MCP <code>write_annotations</code></td>
+<td>Same as the POST route</td>
+</tr>
+<tr>
+<td><code>search_index</code>, <code>read_index_page</code></td>
+<td>Include current annotations next to each keyframe</td>
+</tr>
+</tbody>
+</table>
+<p>Writing needs a token with the <code>annotations:write</code>
+permission. Rate and size limits protect the card and the recorder: a
+cap on annotations per minute and the 4 KB body limit, answered with
+<code>429</code> and <code>413</code>.</p>
+<p><strong>Companion.</strong> The SQLite cache (A-12) gains:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sql"><code class="sourceCode sql"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>keyframes(camera_id, t, seg, frame, motion, line, <span class="kw">PRIMARY</span> <span class="kw">KEY</span>(camera_id, t))</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>annotations(<span class="kw">id</span> <span class="kw">PRIMARY</span> <span class="kw">KEY</span>, camera_id, t, seg, frame, kind, <span class="kw">source</span>, model,</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>            <span class="kw">body</span>, created_at, supersedes, deleted,</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>            camera_seq)               <span class="co">-- NULL until the camera accepts it</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>sync_state(camera_id, keyframe_cursor, annot_seq)</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>annotations_fts <span class="kw">USING</span> fts5(<span class="kw">body</span>)      <span class="co">-- local search</span></span></code></pre></div>
+<p>Each sync pushes the outbox (annotations with
+<code>camera_seq IS NULL</code>), then pulls everything after
+<code>annot_seq</code>. The companion exposes the same MCP tools, so an
+agent can write while the camera is offline; both paths end in the same
+state because annotations merge by <code>id</code>.</p>
+<h3 id="trust-and-webhooks-m7-i-8">16.5 Trust and webhooks (M7,
+I-8)</h3>
+<ul>
+<li>The timeline, search and chat show <code>source</code> and
+<code>model</code> on every annotation, so camera results and agent
+results are never confused.</li>
+<li>Noul webhooks fire on the camera’s own scores only, by default. A
+camera setting extends them to annotations from tokens the owner marks
+as trusted, for a remote machine that runs all inference in batch. When
+enabled, the webhook payload carries the keyframe time and the
+annotation’s <code>created_at</code> so receivers can tell a late result
+from a live one.</li>
+<li>Annotations never change settings, nouls or webhooks.</li>
+</ul>
+<h3 id="mvp-preparation-task-firmware-needs-a-camera">16.6 MVP
+preparation task (firmware, needs a camera)</h3>
+<p>To be done by the firmware track when a camera is on the bench (week
+3 in <code>mvp-requirements.md</code> section 8). It changes the record
+format only; no new routes.</p>
+<ol type="1">
+<li>In <code>cambot_indexer_submit</code> (<code>indexer.c</code>), stop
+returning early when captions and JEV are both off. Queue a light item
+with no JPEG copy, and have the indexer task write a record with
+<code>skip: off</code>. Do the same, with the right <code>skip</code>,
+when the budget is spent, when no key is set, and when a model call
+fails.</li>
+<li>In <code>write_record</code>, follow 16.2: leave out caption fields
+when there is no caption, set <code>model</code> only with a caption,
+add <code>watch_model</code>, <code>source</code> and
+<code>skip</code>.</li>
+<li>Keep <code>GET /api/v1/index/latest</code> returning the newest
+record; the companion caption card shows the newest record that has a
+caption.</li>
+<li>Update the host contract (<code>host/cambot_index</code>), the LAN
+simulator data and the host C tests; add a fixture with no model output
+for T-9.</li>
+<li>Companion (<code>companion/src/cambot/history.py</code>,
+<code>sync.py</code>): records without <code>caption</code> already load
+(empty caption). Two changes: the sync stops walking the card while
+captions and nouls are both off, which would now miss motion-only
+records, so walk it whenever records may be new; and the cache sets
+<code>PRAGMA user_version</code> but never reads it, so on an older
+version delete <code>history.sqlite</code> and sync again (A-12).</li>
+<li>On the camera, with indexing off: records appear about every 60 s
+idle and every 3 s with motion; recording frame rate and the internal
+RAM floor do not move (T-6); <code>read_index_page</code> returns them;
+the companion timeline shows them by motion. Then turn captions on and
+check a captioned record.</li>
+</ol>
 </body>
 </html>
