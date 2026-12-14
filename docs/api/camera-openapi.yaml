@@ -591,6 +591,12 @@ paths:
         camera's BOOT button in the last 2 minutes. Either is used up by a
         successful call. Setting the password revokes every token. With
         `token_name`, a first token is made and returned once.
+
+        Once a password is saved (`configured` in `/api/v1/ping`), only the
+        BOOT press may replace it: that is the recovery path and needs a hand
+        on the camera. A request with `code` then gets 409 and changes
+        nothing, so a leaked or replayed code cannot take over a working
+        camera and revoke its clients' tokens.
       security: []
       requestBody:
         required: true
@@ -622,6 +628,7 @@ paths:
                   created: {$ref: "#/components/schemas/Created"}
         "400": {description: "`{\"error\":\"body\"}`, `{\"error\":\"password\"}` or `{\"error\":\"name\"}`"}
         "403": {description: "`{\"error\":\"code\"}`: wrong, expired or used code; `{\"error\":\"boot\"}`: no code and no recent BOOT press."}
+        "409": {description: "`{\"error\":\"configured\"}`: a password is already saved and the request used a code. Press BOOT and send no code to recover."}
         "500": {description: "`{\"error\":\"store\"}`: NVS write failed; nothing changed."}
   /api/v1/tokens:
     get:
@@ -1033,12 +1040,13 @@ components:
         enabled: {type: boolean}
     Ping:
       type: object
-      required: [ok, id, fw]
+      required: [ok, id, fw, configured]
       additionalProperties: false
       properties:
         ok: {const: true}
         id: {$ref: "#/components/schemas/CameraId"}
         fw: {type: string, description: App version (esp_app_desc).}
+        configured: {type: boolean, description: "A camera password is saved (as in `/health`). False means a new camera that needs setup."}
     Recordings:
       type: array
       items:

@@ -645,8 +645,8 @@ or <code>time</code> (before 2026 or from 2100)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/ping</code></td>
-<td>Liveness, id and firmware version
-(<code>{&quot;ok&quot;:true,&quot;id&quot;:&quot;cambot-ab12&quot;,&quot;fw&quot;:&quot;...&quot;}</code>)</td>
+<td>Liveness, id, firmware version and whether a password is saved
+(<code>{&quot;ok&quot;:true,&quot;id&quot;:&quot;cambot-ab12&quot;,&quot;fw&quot;:&quot;...&quot;,&quot;configured&quot;:true}</code>)</td>
 </tr>
 <tr>
 <td><code>GET /setup</code></td>
@@ -658,7 +658,9 @@ admin password twice</td>
 <td><code>{code?, password, token_name?}</code> sets the admin password
 (10 to 64 characters, no spaces) and revokes every token. Proof is
 <code>code</code>, or with no code a BOOT press in the last 2 minutes.
-With <code>token_name</code> it also returns a first token once. 200
+Once a password is saved only the BOOT press works (recovery); a code
+gets 409 <code>{&quot;error&quot;:&quot;configured&quot;}</code>. With
+<code>token_name</code> it also returns a first token once. 200
 <code>{&quot;ok&quot;:true,&quot;id&quot;:...}</code>, 403 <code>{&quot;error&quot;:&quot;code&quot;}</code> or
 <code>{&quot;error&quot;:&quot;boot&quot;}</code>, 400 <code>{&quot;error&quot;:&quot;password&quot;}</code>,
 <code>&quot;name&quot;</code> or <code>&quot;body&quot;</code></td>

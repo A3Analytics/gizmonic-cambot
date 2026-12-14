@@ -429,9 +429,9 @@ static bool authorized(httpd_req_t *req) {
 }
 
 static esp_err_t ping_get(httpd_req_t *req) {
-    char body[128];
-    snprintf(body, sizeof body, "{\"ok\":true,\"id\":\"%s\",\"fw\":\"%s\"}", camera_id,
-             esp_app_get_description()->version);
+    char body[160];
+    snprintf(body, sizeof body, "{\"ok\":true,\"id\":\"%s\",\"fw\":\"%s\",\"configured\":%s}", camera_id,
+             esp_app_get_description()->version, cambot_auth_configured() ? "true" : "false");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, body);
 }

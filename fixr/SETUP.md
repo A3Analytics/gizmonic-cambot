@@ -206,8 +206,8 @@ network. `--info` shows the camera's state and prints a fresh link. Without
 
 **Then check the name.** The boot log shows
 `mdns=ok host=cambot-ab12.local service=_cambot._tcp configured=1`, and
-`curl http://cambot-ab12.local/api/v1/ping` returns the camera id and firmware
-version. `curl http://cambot-ab12.local/health` (no password) reports
+`curl http://cambot-ab12.local/api/v1/ping` returns the camera id, firmware
+version and `configured`. `curl http://cambot-ab12.local/health` (no password) reports
 `status` and a `problems` list such as `no_sd`, `time_not_synced` or
 `wifi_weak`; opening `http://cambot-ab12.local/` in a browser shows the same
 facts and the next step. After setup, expect `"status":"ok"` once the clock
