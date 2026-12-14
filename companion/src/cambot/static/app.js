@@ -90,7 +90,45 @@ function renderMain() {
   if (!cam) return;
   $("live-name").textContent = cam.name;
   showLiveHost(cam);
+  loadOrientation(cam);
   startLive(cam);
+}
+
+// ---- orientation -------------------------------------------------------
+
+async function loadOrientation(cam) {
+  const select = $("orientation");
+  select.disabled = true;
+  try {
+    const data = await api(`${cameraBase(cam.id)}/api/v1/orientation`, { cache: "no-store" });
+    if (state.selected !== cam.id) return;
+    select.value = data.orientation;
+    select.dataset.current = data.orientation;
+    select.disabled = false;
+  } catch {
+    /* camera offline; the menu stays disabled until it is selected again */
+  }
+}
+
+async function setOrientation() {
+  const select = $("orientation");
+  const id = state.selected;
+  const wanted = select.value;
+  select.disabled = true;
+  try {
+    const data = await api(`${cameraBase(id)}/api/v1/orientation`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orientation: wanted }),
+    });
+    select.value = data.orientation;
+    select.dataset.current = data.orientation;
+  } catch (err) {
+    select.value = select.dataset.current || "rotate180";
+    showFrameState(`Could not change the orientation: ${err.message}`);
+  } finally {
+    if (state.selected === id) select.disabled = false;
+  }
 }
 
 function showLiveHost(cam) {
@@ -298,6 +336,7 @@ function init() {
   $("rescan").addEventListener("click", scan);
   $("add-form").addEventListener("submit", submitAdd);
   $("forget-camera").addEventListener("click", forget);
+  $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);

@@ -46,7 +46,7 @@ const cambot_config_field_t *cambot_config_field(const char *key) {
 void cambot_config_defaults(cambot_config_t *cfg) {
     memset(cfg, 0, sizeof *cfg);
     strcpy(cfg->tz, "UTC");
-    strcpy(cfg->orientation, "normal");
+    strcpy(cfg->orientation, "rotate180"); /* the case holds the sensor upside down */
     strcpy(cfg->face_mask, "on");
     strcpy(cfg->face_model, "accurate");
 }

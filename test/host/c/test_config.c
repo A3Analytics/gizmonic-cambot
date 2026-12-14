@@ -38,7 +38,7 @@ static void test_defaults_are_valid_and_not_ready(void) {
     const char *bad = NULL;
     CHECK(cambot_config_validate(&cfg, &bad) == CAMBOT_CONFIG_OK);
     CHECK(strcmp(cfg.tz, "UTC") == 0);
-    CHECK(strcmp(cfg.orientation, "normal") == 0);
+    CHECK(strcmp(cfg.orientation, "rotate180") == 0);
     CHECK(strcmp(cfg.face_mask, "on") == 0);
     CHECK(strcmp(cfg.face_model, "accurate") == 0);
     CHECK(cfg.api_token[0] == '\0');
@@ -166,7 +166,7 @@ static void test_orientation(void) {
     cambot_config_t cfg;
     cambot_config_defaults(&cfg);
     CHECK(cambot_config_set(&cfg, "orientation", "upside") == CAMBOT_CONFIG_BAD_VALUE);
-    CHECK(strcmp(cfg.orientation, "normal") == 0);
+    CHECK(strcmp(cfg.orientation, "rotate180") == 0);
     CHECK(cambot_config_set(&cfg, "orientation", "flip") == CAMBOT_CONFIG_OK);
     CHECK(strcmp(cambot_config_get(&cfg, "orientation"), "flip") == 0);
 }

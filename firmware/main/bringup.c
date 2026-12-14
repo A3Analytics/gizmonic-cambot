@@ -146,7 +146,7 @@ static void start_nvs(void) {
 #define CAMBOT_JEV_KEY ""
 #endif
 #ifndef CAMBOT_ORIENTATION
-#define CAMBOT_ORIENTATION "normal"
+#define CAMBOT_ORIENTATION "rotate180"
 #endif
 #ifndef CAMBOT_FACE_MASK
 #define CAMBOT_FACE_MASK "on"

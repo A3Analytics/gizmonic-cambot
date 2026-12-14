@@ -52,7 +52,8 @@ typedef enum {
 const cambot_config_field_t *cambot_config_fields(size_t *count);
 const cambot_config_field_t *cambot_config_field(const char *key);
 
-/* Empty strings everywhere, tz "UTC", orientation "normal", face_mask "on"
+/* Empty strings everywhere, tz "UTC", orientation "rotate180" (how the case
+ * holds the board), face_mask "on"
  * and face_model "accurate". */
 void cambot_config_defaults(cambot_config_t *cfg);
 
@@ -79,9 +80,10 @@ const char *cambot_config_err_name(cambot_config_err_t err);
 /* How the sensor should read out the image, for a camera mounted upside down
  * or seen in a mirror:
  *   normal     no change
- *   flip       upside down (vertical flip)
+ *   flip       vertical flip only (the picture is also mirror-imaged)
  *   mirror     left and right swapped
- *   rotate180  both, which turns the picture half a turn
+ *   rotate180  both, which turns the picture half a turn; the default,
+ *              because the case holds the board upside down
  * Returns false and leaves the outputs alone for any other name. */
 bool cambot_orientation_parse(const char *name, bool *vflip, bool *hmirror);
 

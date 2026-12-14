@@ -607,7 +607,13 @@ components:
         created: {$ref: "#/components/schemas/Created"}
         token: {$ref: "#/components/schemas/TokenValue"}
     Orientation:
+      description: >-
+        How the sensor reads out the image. rotate180 (vertical flip and
+        mirror) is the default, because the case holds the board upside down.
+        flip is a vertical flip only, which leaves the picture mirror-imaged.
+        Face masking runs on the turned image.
       enum: [normal, flip, mirror, rotate180]
+      default: rotate180
     Enabled:
       type: object
       required: [enabled]

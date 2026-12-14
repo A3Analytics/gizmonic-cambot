@@ -37,6 +37,15 @@
             <div class="live-sub" id="live-host"></div>
           </div>
           <div class="live-tools">
+            <label class="toggle" title="How the camera is mounted. Applied on the camera, so face masking sees upright faces.">
+              Image
+              <select id="orientation" disabled>
+                <option value="rotate180">Rotated 180° (case default)</option>
+                <option value="normal">Upright</option>
+                <option value="flip">Flipped vertically</option>
+                <option value="mirror">Mirrored</option>
+              </select>
+            </label>
             <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
             <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
           </div>

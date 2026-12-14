@@ -64,6 +64,11 @@ Set `CAMBOT_HOME` to use another folder.
   ago", a stale state when the camera stops answering, an aim grid. Polling
   pauses while the tab is hidden. Checked against a camera on 13 Dec 2026:
   found by mDNS, faces masked in live view.
+- Image orientation menu on the live view: rotated 180° (the firmware
+  default, because the case holds the board upside down), upright, flipped
+  vertically or mirrored. The camera applies it and keeps it, so face
+  masking sees upright faces. A vertical flip alone leaves the picture
+  mirror-imaged.
 
 Next, in the order of the plan: first-run setup with the setup code, Scene
 page and nouls, settings, health, index history, timeline, ask.
