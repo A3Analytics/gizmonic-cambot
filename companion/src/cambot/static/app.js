@@ -486,15 +486,25 @@ function showDetails(cam) {
   $("details-submit").textContent = "Save";
   $("details-submit").dataset.done = "";
   $("details-skip").hidden = false;
-  const list = $("tz-list");
-  if (!list.childElementCount && Intl.supportedValuesOf) {
-    for (const zone of Intl.supportedValuesOf("timeZone")) {
-      const opt = document.createElement("option");
-      opt.value = zone;
-      list.append(opt);
-    }
-  }
+  fillTimeZones(cam.id);
   $("details-name").focus();
+}
+
+// The camera knows only the zones it lists; fall back to the browser's list
+// for firmware without /api/v1/timezones.
+async function fillTimeZones(id) {
+  const list = $("tz-list");
+  let zones = [];
+  try {
+    const resp = await fetch(`${cameraBase(id)}/api/v1/timezones`);
+    if (resp.ok) zones = (await resp.json()).zones || [];
+  } catch (err) { /* use the browser's list */ }
+  if (!zones.length && Intl.supportedValuesOf) zones = Intl.supportedValuesOf("timeZone");
+  list.replaceChildren(...zones.map((zone) => {
+    const opt = document.createElement("option");
+    opt.value = zone;
+    return opt;
+  }));
 }
 
 async function submitDetails(event) {
@@ -516,7 +526,7 @@ async function submitDetails(event) {
     await loadCameras();
     if (result.camera === "saved" || result.camera === "unchanged") return closeSetup();
     notice.textContent = result.camera === "later"
-      ? "Name saved in this app. This camera\u2019s firmware cannot take settings from the app yet, so its time zone was not changed."
+      ? "Name saved in this app. This camera\u2019s firmware is too old to take settings from the app, so its time zone was not changed."
       : `Name saved in this app. The camera did not take the settings: ${result.message}`;
     notice.hidden = false;
     button.textContent = "Done";

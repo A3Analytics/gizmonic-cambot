@@ -70,11 +70,10 @@ Set `CAMBOT_HOME` to use another folder.
   its password and revoke every token; the form offers to add it with its
   password instead, and adding a new camera by password offers setup.
 - After setup, an optional step for the camera's name and time zone (the
-  laptop's IANA zone by default). The name is kept in this app. The camera
-  does not take them yet: the settings API (P-1) is not in the spec, so this
-  step is marked as a later step in the UI. The companion already sends
-  `PUT /api/v1/settings {"name", "tz"}` and reports "not supported yet" on
-  404; change `camera.write_settings` when the spec lands.
+  laptop's IANA zone by default, chosen from the zones the camera lists at
+  `GET /api/v1/timezones`). The companion sends them with
+  `POST /api/v1/settings`. Firmware without the settings API answers 404 and
+  the step reports that the time zone was not changed.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras
