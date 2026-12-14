@@ -52,7 +52,6 @@ class CompanionServer(ThreadingHTTPServer):
     def __init__(self, port: int, store: CameraStore) -> None:
         self.store = store
         self.relocator = Relocator(store)
-        self.no_tokens: set[str] = set()  # cameras whose firmware predates tokens
         super().__init__(("127.0.0.1", port), Handler)
 
     @property
@@ -204,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "Enter the camera password.")
         try:
             info = camera.ping(host)
-            credential = self._login(host, password)
+            credential = camera.create_token(host, password)
         except camera.CameraError as exc:
             status = {401: 400, 429: 429, 409: 409}.get(exc.status, 502)
             return self._error(status, str(exc))
@@ -229,27 +228,15 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"id": cam.id, "name": cam.name, "host": cam.host, "online": True,
                          "fw": str(info.get("fw", ""))})
 
-    @staticmethod
-    def _login(host: str, password: str) -> str:
-        """Exchange the camera password for a named token (X-1). Firmware
-        from before tokens gets the password itself, checked as before."""
-        try:
-            return camera.create_token(host, password)
-        except camera.NoTokens:
-            camera.check_token(host, password)
-            return password
-
     def _credential(self, cam: Camera) -> str:
         """The saved token. A password saved by an older companion is swapped
-        for a token the first time it is used, and the token saved instead."""
+        for a token (by logging in with it) the first time it is used, and the
+        token saved instead. The camera never takes a password as a Bearer value."""
         saved = self.server.store.token(cam.id)
-        if not saved or camera.is_token(saved) or cam.id in self.server.no_tokens:
+        if not saved or camera.is_token(saved):
             return saved
         try:
             token = camera.create_token(cam.host, saved)
-        except camera.NoTokens:
-            self.server.no_tokens.add(cam.id)
-            return saved
         except camera.CameraError:
             return saved  # try again on a later request
         self.server.store.set_token(cam.id, token, saved)

@@ -18,8 +18,7 @@ void cambot_auth_start(cambot_config_t *cfg);
 
 bool cambot_auth_configured(void);
 
-/* True for a valid token, or (for clients from before tokens) the admin
- * password itself, which is rate limited like a login. */
+/* True only for a valid API token. */
 bool cambot_auth_authorized(httpd_req_t *req);
 
 /* BOOT was pressed in the last two minutes. */
@@ -33,7 +32,7 @@ void cambot_auth_boot_consume(void);
 cambot_auth_err_t cambot_auth_setup(const char *password, const char *token_name, char *token, uint32_t *id,
                                     uint32_t *created);
 
-/* Rate limit shared by login, setup and the password-as-Bearer path:
+/* Rate limit for login:
  * milliseconds to wait, 0 to go ahead. */
 int64_t cambot_auth_limit_wait(void);
 void cambot_auth_limit_fail(void);

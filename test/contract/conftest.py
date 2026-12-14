@@ -101,7 +101,7 @@ def camera():
 @pytest.fixture(scope="session")
 def authed(camera):
     if not camera._token:
-        pytest.skip("no camera password: set CAMBOT_TOKEN or save the camera in the cambot app")
+        pytest.skip("no API token: set CAMBOT_TOKEN or save the camera in the cambot app")
     return camera
 
 

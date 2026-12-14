@@ -344,7 +344,11 @@ It prints an entry for `.cursor/mcp.json` (project) or `~/.cursor/mcp.json`
 ```
 
 The token is referenced through an environment variable, so it is never written
-into the file. Export `CAMBOT_TOKEN` from the keychain with
+into the file. `CAMBOT_TOKEN` is an API token (`cbt_...`) made for this editor,
+not the camera password: the camera never accepts its password as a Bearer
+value. Until `cambot token export` ships, make one with
+`POST /api/v1/tokens` (`{"password": ..., "name": "Cursor on <host>"}`),
+sending the password from stdin or a hidden prompt, never the command line. Export `CAMBOT_TOKEN` from the keychain with
 `cambot token export cambot-ab12` in the shell that launches the editor.
 
 **Expect:** the editor lists tools such as `search_index`, `inspect_window` and

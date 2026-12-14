@@ -26,8 +26,7 @@ def test_token_list(authed, validate):
     body = reply.json()
     validate(body, "TokenList")
     assert b"cbt_" not in reply.body  # names and times only, never values
-    if authed._token.startswith("cbt_"):
-        assert sum(t["current"] for t in body["tokens"]) == 1
+    assert sum(t["current"] for t in body["tokens"]) == 1
 
 
 def test_setup_needs_a_code_or_boot(camera):
@@ -62,6 +61,10 @@ def _rate_limit_then_wait(camera) -> None:
 
 
 def test_rate_limit_and_token_lifecycle(camera, password, validate):
+    # Only tokens open protected routes: the admin password is not a Bearer value.
+    as_bearer = camera.with_token(password.value)
+    assert as_bearer.request("GET", "/api/v1/health").status == 401
+    assert as_bearer.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status == 401
     _rate_limit_then_wait(camera)
     # The right password still works after the wait, and clears the count.
     reply = camera.request("POST", "/api/v1/tokens", {"password": password.value, "name": "contract check"},

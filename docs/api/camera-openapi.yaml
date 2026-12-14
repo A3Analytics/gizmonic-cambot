@@ -13,17 +13,14 @@ info:
     - Plain HTTP on the LAN. Every route except `/`, `/health`, `/api/v1/ping`,
       `/setup`, `POST /api/v1/setup` and `POST /api/v1/tokens` needs
       `Authorization: Bearer <API token>` (X-1). Tokens are made with the
-      admin password (`POST /api/v1/tokens`) or at setup. With no password
-      saved, every protected route answers 401.
-    - For clients from before tokens, the admin password itself is still
-      accepted as the Bearer value. This is rate limited like a login and will
-      be removed once the companion and MCP set-ups have moved to tokens.
+      admin password (`POST /api/v1/tokens`) or at setup. The admin password
+      is used only there and is never accepted as a Bearer value. With no
+      password saved, every protected route answers 401.
     - The admin password is kept only as PBKDF2-HMAC-SHA256 (10,000
       iterations, random 16-byte salt) and tokens only as SHA-256 (X-3).
       Token values appear once, in the response that creates them, and never
       in logs or the serial console (X-4).
-    - Wrong passwords (login, or the password as a Bearer value) are rate
-      limited for the whole camera (X-2): 5 free failures, then 1 s, 2 s, 4 s
+    - Wrong passwords at login are rate limited for the whole camera (X-2): 5 free failures, then 1 s, 2 s, 4 s
       ... up to 60 s between attempts; a success or 15 quiet minutes clears
       the count. Early attempts answer 429 with `Retry-After`.
     - A 401 body is the text `unauthorized\n`. Other errors from
@@ -477,8 +474,7 @@ components:
       scheme: bearer
       description: |
         An API token (`cbt_` and 32 hex digits) from `POST /api/v1/tokens` or
-        setup. For now the admin password is also accepted (see the notes at
-        the top).
+        setup. The admin password is not accepted here.
   headers:
     NoStore:
       schema: {const: no-store}

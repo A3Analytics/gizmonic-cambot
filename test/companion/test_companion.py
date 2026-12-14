@@ -35,7 +35,7 @@ class FakeCamera(BaseHTTPRequestHandler):
 
     def _authed(self) -> bool:
         value = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        return value in FakeCamera.tokens or (value == PASSWORD and not FakeCamera.has_tokens)
+        return value in FakeCamera.tokens
 
     def _send(self, status, body, ctype="application/json", extra=None):
         self.send_response(status)
@@ -286,11 +286,9 @@ def test_saved_password_is_swapped_for_a_token(companion, fake_camera):
     assert ("GET", "/api/v1/frame.jpg", f"Bearer {TOKEN}") in FakeCamera.seen
 
 
-def test_firmware_without_tokens_keeps_the_password(companion, fake_camera):
+def test_firmware_without_tokens_is_refused(companion, fake_camera):
     FakeCamera.has_tokens = False
     status, body, _ = call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
-    assert status == 200, body
-    assert companion.store.token("cambot-ab12") == PASSWORD
-    status, body, _ = call(companion, "/cam/cambot-ab12/api/v1/frame.jpg")
-    assert status == 200 and body == JPEG
-    assert companion.store.token("cambot-ab12") == PASSWORD
+    assert status == 502
+    assert "too old" in json.loads(body)["error"]
+    assert companion.store.list() == []

@@ -28,10 +28,6 @@ static cambot_auth_state_t state;
 static cambot_auth_limiter_t limiter;
 static SemaphoreHandle_t lock;
 static int64_t boot_pressed_at; /* esp_timer time; 0 for never */
-/* SHA-256 of an admin password last accepted as a Bearer value, so a client
- * from before tokens does not pay for PBKDF2 on every request. RAM only. */
-static uint8_t legacy_ok[CAMBOT_AUTH_HASH_LEN];
-static bool legacy_ok_set;
 
 static void sha256(const uint8_t *data, size_t len, uint8_t out[CAMBOT_AUTH_HASH_LEN]) {
     mbedtls_sha256(data, len, out, 0);
@@ -164,7 +160,8 @@ static uint32_t created_now(void) {
     return cambot_time_synced() ? (uint32_t)time(NULL) : 0;
 }
 
-/* The token id for this request: >0 a token, UINT32_MAX the admin password, 0 neither. */
+/* The id of the token this request carries, or 0. Only tokens open
+ * protected routes; the admin password is used only to log in and at setup. */
 static uint32_t request_identity(httpd_req_t *req) {
     char header[HEADER_CAP];
     size_t len = httpd_req_get_hdr_value_len(req, "Authorization");
@@ -174,35 +171,10 @@ static uint32_t request_identity(httpd_req_t *req) {
     }
     const char *value = cambot_auth_bearer(header);
     uint32_t id = 0;
-    if (!value) {
-        id = 0;
-    } else if (cambot_auth_is_token(value)) {
+    if (value && cambot_auth_is_token(value)) {
         xSemaphoreTake(lock, portMAX_DELAY);
         id = cambot_auth_find_token(&state, &CRYPTO, value);
         xSemaphoreGive(lock);
-    } else if (state.have_password) {
-        /* Compatibility: the admin password as the Bearer value. */
-        uint8_t digest[CAMBOT_AUTH_HASH_LEN];
-        sha256((const uint8_t *)value, strlen(value), digest);
-        xSemaphoreTake(lock, portMAX_DELAY);
-        unsigned diff = 0;
-        for (int i = 0; i < CAMBOT_AUTH_HASH_LEN; i++) {
-            diff |= digest[i] ^ legacy_ok[i];
-        }
-        bool cached = legacy_ok_set && diff == 0;
-        if (!cached && cambot_auth_limiter_wait(&limiter, now_ms()) == 0) {
-            if (cambot_auth_verify_password(&state, &CRYPTO, value)) {
-                memcpy(legacy_ok, digest, sizeof legacy_ok);
-                legacy_ok_set = cached = true;
-                cambot_auth_limiter_ok(&limiter);
-                printf("auth=password_as_bearer (client from before tokens)\n");
-            } else {
-                cambot_auth_limiter_fail(&limiter, now_ms());
-            }
-        }
-        xSemaphoreGive(lock);
-        memset(digest, 0, sizeof digest);
-        id = cached ? UINT32_MAX : 0;
     }
     memset(header, 0, sizeof header);
     return id;
@@ -239,7 +211,6 @@ cambot_auth_err_t cambot_auth_setup(const char *password, const char *token_name
             state = old;
             err = CAMBOT_AUTH_FAILED;
         } else {
-            legacy_ok_set = false;
             cambot_auth_limiter_ok(&limiter);
         }
         memset(&old, 0, sizeof old);

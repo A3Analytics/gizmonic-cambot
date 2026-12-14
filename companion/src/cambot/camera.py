@@ -89,15 +89,6 @@ def ping(host: str, timeout: float = 3.0) -> dict:
     return data
 
 
-def check_token(host: str, token: str) -> None:
-    """Raise CameraError unless the token opens /api/v1/status."""
-    resp = request(host, "/api/v1/status", token=token)
-    if resp.status in (401, 403):
-        raise CameraError("The camera did not accept that password.", status=401)
-    if resp.status != 200:
-        raise CameraError(f"The camera answered HTTP {resp.status} to a status request.")
-
-
 TOKEN_PREFIX = "cbt_"
 
 
@@ -113,15 +104,11 @@ def token_name() -> str:
     return ("cambot on " + host)[:31]
 
 
-class NoTokens(CameraError):
-    """The camera's firmware predates API tokens."""
-
-
 def create_token(host: str, password: str, name: str | None = None) -> str:
     """Log in with the camera password and return a new named API token.
 
-    Raises NoTokens for firmware without /api/v1/tokens, and CameraError with
-    status 401 (wrong password), 429 (too many tries) or 409 (no room) else.
+    Raises CameraError with status 401 (wrong password), 429 (too many tries),
+    409 (no room) or 502 (firmware without tokens, or another answer).
     The password and token never appear in an error message.
     """
     body = json.dumps({"password": password, "name": name or token_name()}).encode()
@@ -135,7 +122,7 @@ def create_token(host: str, password: str, name: str | None = None) -> str:
     if resp.status == 201 and is_token(str(data.get("token", ""))):
         return str(data["token"])
     if resp.status in (404, 405):
-        raise NoTokens("This camera's firmware has no API tokens yet.", status=404)
+        raise CameraError("This camera's firmware is too old for this app. Update the firmware, then add it again.")
     if resp.status == 401:
         raise CameraError("The camera did not accept that password.", status=401)
     if resp.status == 429:

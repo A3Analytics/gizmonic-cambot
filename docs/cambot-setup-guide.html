@@ -803,9 +803,16 @@ your editor (MCP)</h2>
 <span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
 <span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>The token is referenced through an environment variable, so it is
-never written into the file. Export <code>CAMBOT_TOKEN</code> from the
-keychain with <code>cambot token export cambot-ab12</code> in the shell
-that launches the editor.</p>
+never written into the file. <code>CAMBOT_TOKEN</code> is an API token
+(<code>cbt_...</code>) made for this editor, not the camera password:
+the camera never accepts its password as a Bearer value. Until
+<code>cambot token export</code> ships, make one with
+<code>POST /api/v1/tokens</code>
+(<code>{&quot;password&quot;: ..., &quot;name&quot;: &quot;Cursor on &lt;host&gt;&quot;}</code>),
+sending the password from stdin or a hidden prompt, never the command
+line. Export <code>CAMBOT_TOKEN</code> from the keychain with
+<code>cambot token export cambot-ab12</code> in the shell that launches
+the editor.</p>
 <p><strong>Expect:</strong> the editor lists tools such as
 <code>search_index</code>, <code>inspect_window</code> and
 <code>make_clip</code>. Test it by asking the agent: <em>“Using

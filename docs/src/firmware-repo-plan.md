@@ -194,9 +194,8 @@ camera against it. The table below is a summary.
 Auth: `Authorization: Bearer <API token>` on protected routes (X-1). Each
 client gets its own named token (`cbt_` and 32 hex digits) from
 `POST /api/v1/tokens` with the admin password; tokens are listed and revoked
-by id. For clients from before tokens the admin password is still accepted
-as the Bearer value, rate limited like a login; it goes once the companion
-and MCP set-ups use tokens. `GET /`, `GET /health`, `GET /api/v1/ping`,
+by id. The admin password is used only to log in and at setup, never as a
+Bearer value. `GET /`, `GET /health`, `GET /api/v1/ping`,
 `GET /setup`, `POST /api/v1/setup` and `POST /api/v1/tokens` need no token;
 setup takes the one-time setup code or a BOOT press instead, and login takes
 the password. Wrong passwords are rate limited for the whole camera (X-2):
