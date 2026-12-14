@@ -51,6 +51,30 @@ Set `CAMBOT_HOME` to use another folder.
   revokes the old token. A camera saved by an older companion, with its
   password, is moved to a token the first time it is used (by logging in
   with it). Cameras need firmware with API tokens.
+- First-run setup of a new camera (requirement A-5). After Wi-Fi setup
+  (`firmware/tools/improv_wifi.py` today), the camera has no admin password.
+  The search list marks it **New, needs setup** (from its mDNS TXT
+  `configured=0`, or `/health` `configured:false` when the TXT record does
+  not say), and **Set up a new camera** opens the same form. The user pastes
+  the setup link (`http://<ip>/setup#code=…`; the code and the address are
+  taken from it) or types the 12-character code, or chooses **I pressed BOOT
+  on the camera** (within the last 2 minutes), then chooses the admin
+  password twice (10 to 64 characters, no spaces, as the firmware requires).
+  The companion calls `POST /api/v1/setup` with a token name and saves the
+  token the camera returns, as adding a camera does. The password and the
+  code go to the camera only: they are not saved, logged, or put in an error
+  message, and the form fields are cleared. Errors say what to do: wrong,
+  expired or used code; no recent BOOT press; too many tries (429, with the
+  `Retry-After` wait); firmware without setup. A camera that already has a
+  password is refused before anything is sent, because setup would replace
+  its password and revoke every token; the form offers to add it with its
+  password instead, and adding a new camera by password offers setup.
+- After setup, an optional step for the camera's name and time zone (the
+  laptop's IANA zone by default). The name is kept in this app. The camera
+  does not take them yet: the settings API (P-1) is not in the spec, so this
+  step is marked as a later step in the UI. The companion already sends
+  `PUT /api/v1/settings {"name", "tz"}` and reports "not supported yet" on
+  404; change `camera.write_settings` when the spec lands.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras
@@ -70,8 +94,8 @@ Set `CAMBOT_HOME` to use another folder.
   masking sees upright faces. A vertical flip alone leaves the picture
   mirror-imaged.
 
-Next, in the order of the plan: first-run setup with the setup code, Scene
-page and nouls, settings, health, index history, timeline, ask.
+Next, in the order of the plan: model keys for setup, Scene page and nouls,
+settings, health, index history, timeline, ask.
 
 ## Design rules
 
@@ -82,6 +106,8 @@ page and nouls, settings, health, index history, timeline, ask.
   other origins, and API routes need the `X-Cambot-Client: 1` header.
 - The proxy forwards only `/api/v1/*` and `/mcp`, and passes back only the
   headers the UI needs. Tokens never appear in responses, logs or errors.
+- Passwords and setup codes pass through the companion to the camera once.
+  They are never saved, logged or echoed back.
 
 ## Tests
 
@@ -89,3 +115,7 @@ page and nouls, settings, health, index history, timeline, ask.
 companion/.venv/bin/pip install pytest
 companion/.venv/bin/python -m pytest test/companion
 ```
+
+`test/companion/test_companion.py` runs the server against a fake camera on
+127.0.0.1. Set `FakeCamera.configured = False` (the `new_camera` fixture)
+for a camera that still needs setup.
