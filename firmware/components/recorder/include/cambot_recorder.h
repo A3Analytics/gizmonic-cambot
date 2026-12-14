@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "cambot_keyframe.h"
 #include "esp_err.h"
 #include "esp_http_server.h"
 #include "freertos/FreeRTOS.h"
@@ -16,7 +17,28 @@
 
 esp_err_t cambot_recorder_start(SemaphoreHandle_t camera_lock);
 void cambot_indexer_start(void);
+/* Copies the keys; later changes to the caller's strings do not reach the
+ * indexer until it is called again. */
 void cambot_indexer_set_keys(const char *openai_key, const char *jev_key);
+
+/* The settings page's indexing settings (P-1, I-1), applied at once. */
+typedef struct {
+    char scene[401];         /* caption prompt context; empty for the default */
+    char caption_model[48];
+    int daily_cap;           /* indexed frames per UTC day */
+    int active_s;            /* keyframe interval with motion */
+    int idle_s;              /* without motion; 0 for never */
+    int motion_min;          /* per mille */
+} cambot_index_settings_t;
+void cambot_indexer_configure(const cambot_index_settings_t *settings);
+void cambot_indexer_keyframe_rule(cambot_keyframe_rule_t *rule);
+
+/* Ask JEV one watch question (a noul object as JSON, already validated) about
+ * the current masked live frame, without alerts. Blocks up to wait_ms while
+ * the indexer task runs it. Writes a JSON body to out and returns the HTTP
+ * status: 200, 400 (noul), 409 (no JEV key), 502 (model failed), 503 (no
+ * frame, masking failed, busy) or 504 (timed out). */
+int cambot_noul_test(const char *noul_json, char *out, size_t cap, uint32_t wait_ms);
 bool cambot_indexer_enabled(void);
 bool cambot_indexer_set_enabled(bool enabled);
 bool cambot_jev_enabled(void);

@@ -287,6 +287,8 @@ tools (on camera)</a></li>
 implemented)</a></li>
 <li><a href="#provisioning-and-configuration-today" id="toc-provisioning-and-configuration-today">9. Provisioning and
 configuration (today)</a></li>
+<li><a href="#a.-clock-p-4" id="toc-a.-clock-p-4">9a. Clock
+(P-4)</a></li>
 <li><a href="#registrar-lan-host" id="toc-registrar-lan-host">10.
 Registrar (LAN host)</a></li>
 <li><a href="#testing" id="toc-testing">11. Testing</a></li>
@@ -334,7 +336,7 @@ listed in section 12.</p>
 │   ├── schema/            host-profile and camera-registration schemas
 │   └── registrar/         LAN web UI, ask, index.sqlite sync
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
-│   ├── main/              bring-up: Wi-Fi, HTTP, register, setup page, health routes, optional secrets.h seed
+│   ├── main/              bring-up: Wi-Fi, HTTP, setup page, health, time and settings routes, optional secrets.h seed (dev-seed builds also register)
 │   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
 │       ├── config/        settings in NVS, field table and validation
@@ -345,7 +347,7 @@ listed in section 12.</p>
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
 │       ├── privacy/       face masking on egress (build flag, section 14)
 │       ├── store/         frame index (idx) helpers
-│       └── timebase/      SNTP / sync flags
+│       └── timebase/      clock: NTP, HTTP Date fallback, companion time, time zone table (timesync.c and tz.c host tested)
 ├── host/
 │   ├── cambot_store/      card format, time queries, HTTP client helpers
 │   ├── cambot_index/      host-side indexer contract (ported on-device)
@@ -437,6 +439,8 @@ authoritative for what is on the card.</p>
   rec/YYYY-MM-DD/HH/
     YYYY-MM-DDTHH-MM-SSZ.mjpg     concatenated JPEG frames, ~60 s
     YYYY-MM-DDTHH-MM-SSZ.idx      binary frame index (incl. motion milli)
+    YYYY-MM-DDTHH-MM-SSZ-redated.{mjpg,idx}   footage from before the clock was set, re-dated
+  rec/unsynced/b&lt;8 hex&gt;.{mjpg,idx}  this boot&#39;s footage while the clock is unset
   index/YYYY-MM-DD/HH.jsonl       one keyframe record per line
   events/YYYY-MM-DD.jsonl         merged events
   nouls.json                      JEV questions (+ legacy watch.json read)
@@ -448,6 +452,19 @@ actions, robot state, motion, segment id, optional JEV
 follow the host indexer contract in
 <code>host/cambot_index/pipeline.py</code> and the on-device writer in
 <code>firmware/components/recorder/indexer.c</code>.</p>
+<p><strong>Frame index record:</strong> 18 bytes, little-endian:
+<code>t_ms</code> (u64, Unix ms), <code>offset</code> and
+<code>length</code> (u32) into the <code>.mjpg</code>,
+<code>motion_milli</code> (u16). Frames recorded before the clock is set
+carry milliseconds since boot with the top bit of <code>t_ms</code> set
+(older firmware wrote 0); readers skip both. Each boot writes its
+undated frames to its own <code>rec/unsynced/b&lt;random&gt;</code>
+file. When any source sets the clock (section 9a), a low-priority task
+rewrites those times to Unix ms and moves the pair into the hour folder
+of the first frame as <code>&lt;first frame&gt;Z-redated</code>, where
+the API, MCP tools and eviction find it. Undated files from boots that
+never got a clock stay in <code>rec/unsynced/</code>, are never served
+and are not evicted yet (TBV).</p>
 <p><strong>Eviction:</strong> when free space is low, delete the oldest
 hour under <code>rec/</code>. Recording continues if indexing is paused
 by budget or by the registrar’s Dev mode.</p>
@@ -607,8 +624,10 @@ the camera, or open the cambot app for live view</td>
 <td><code>GET /health</code></td>
 <td>Coarse health, no token: <code>status</code> (<code>ok</code>,
 <code>degraded</code>, <code>setup</code>), <code>problems</code>, id,
-name, firmware, uptime, RSSI, time synced, SD present/ok/free, camera
-ok, recording and frame rate, face masking, configured</td>
+name, firmware, uptime, RSSI, time synced and <code>time_source</code>
+(<code>ntp</code>, <code>http</code>, <code>companion</code>,
+<code>none</code>), SD present/ok/free, camera ok, recording and frame
+rate, face masking, configured</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/health</code></td>
@@ -617,9 +636,17 @@ hours of video kept, indexed frames today against the daily cap, last
 model error, memory (companion Health page, A-11/P-4)</td>
 </tr>
 <tr>
+<td><code>POST /api/v1/time</code></td>
+<td><code>{epoch_s, ms?}</code> from the companion’s clock (P-4).
+Applied when the clock is unset, or more than 1 s off a clock set by
+HTTP or the companion, or more than 60 s off NTP. 200
+<code>{result, applied, source, offset_ms}</code>; 400 <code>body</code>
+or <code>time</code> (before 2026 or from 2100)</td>
+</tr>
+<tr>
 <td><code>GET /api/v1/ping</code></td>
-<td>Liveness, id and firmware version
-(<code>{&quot;ok&quot;:true,&quot;id&quot;:&quot;cambot-ab12&quot;,&quot;fw&quot;:&quot;...&quot;}</code>)</td>
+<td>Liveness, id, firmware version and whether a password is saved
+(<code>{&quot;ok&quot;:true,&quot;id&quot;:&quot;cambot-ab12&quot;,&quot;fw&quot;:&quot;...&quot;,&quot;configured&quot;:true}</code>)</td>
 </tr>
 <tr>
 <td><code>GET /setup</code></td>
@@ -631,7 +658,9 @@ admin password twice</td>
 <td><code>{code?, password, token_name?}</code> sets the admin password
 (10 to 64 characters, no spaces) and revokes every token. Proof is
 <code>code</code>, or with no code a BOOT press in the last 2 minutes.
-With <code>token_name</code> it also returns a first token once. 200
+Once a password is saved only the BOOT press works (recovery); a code
+gets 409 <code>{&quot;error&quot;:&quot;configured&quot;}</code>. With
+<code>token_name</code> it also returns a first token once. 200
 <code>{&quot;ok&quot;:true,&quot;id&quot;:...}</code>, 403 <code>{&quot;error&quot;:&quot;code&quot;}</code> or
 <code>{&quot;error&quot;:&quot;boot&quot;}</code>, 400 <code>{&quot;error&quot;:&quot;password&quot;}</code>,
 <code>&quot;name&quot;</code> or <code>&quot;body&quot;</code></td>
@@ -687,11 +716,48 @@ tokens)</td>
 </tr>
 <tr>
 <td><code>GET</code>/<code>PUT /api/v1/nouls</code></td>
-<td>Noul configuration</td>
+<td>The whole noul list (read, replace)</td>
 </tr>
 <tr>
-<td><code>GET</code>/<code>PUT /api/v1/nouls/.../examples/...</code></td>
+<td><code>POST /api/v1/nouls</code></td>
+<td>Add one noul. 201, 409 <code>exists</code> or <code>full</code> (8),
+400 <code>{&quot;error&quot;:&quot;noul&quot;,&quot;detail&quot;:...}</code></td>
+</tr>
+<tr>
+<td><code>GET</code>/<code>PUT</code>/<code>DELETE /api/v1/nouls/{name}</code></td>
+<td>One noul; delete also removes its example images</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/nouls/test</code></td>
+<td><code>{name}</code> or <code>{noul}</code>: JEV scores the noul on
+the masked live frame, no alert, nothing stored. Blocks up to 45 s. 409
+<code>no_key</code> without a JEV key</td>
+</tr>
+<tr>
+<td><code>GET</code>/<code>PUT</code>/<code>DELETE /api/v1/nouls/{name}/examples/{id}</code></td>
 <td>Example JPEGs</td>
+</tr>
+<tr>
+<td><code>GET</code>/<code>POST /api/v1/settings</code></td>
+<td>Settings page (P-1): name, tz, scene, orientation, face_mask,
+face_model, and <code>indexing</code> (enabled, watch, active_s, idle_s,
+motion_min, caption_model, daily_cap). POST takes any subset, checks
+everything first; 400
+<code>{&quot;error&quot;:&quot;invalid&quot;\|&quot;unknown&quot;,&quot;field&quot;:...}</code></td>
+</tr>
+<tr>
+<td><code>GET /api/v1/timezones</code></td>
+<td>IANA zones the camera can use
+(<code>components/timebase/tz.c</code>)</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/keys</code></td>
+<td>Model keys (P-2): <code>set</code> and, for keys of 16+ characters,
+<code>last4</code>. Never a value</td>
+</tr>
+<tr>
+<td><code>PUT</code>/<code>DELETE /api/v1/keys/{openai,anthropic,jev}</code></td>
+<td>Set <code>{key}</code> or clear a key; applies at once</td>
 </tr>
 <tr>
 <td><code>GET</code>/<code>POST /api/v1/perf</code></td>
@@ -701,19 +767,19 @@ tokens)</td>
 <td><code>POST /mcp</code></td>
 <td>MCP endpoint</td>
 </tr>
-<tr>
-<td><code>POST /api/register</code></td>
-<td>Registrar registration (from camera)</td>
-</tr>
 </tbody>
 </table>
+<p>Dev-seed builds only (<code>secrets.h</code> present) still POST
+<code>/api/register</code> to <code>fixr/registrar/serve.py</code> every
+15 s when <code>CAMBOT_REGISTRAR_URL</code> is set; the FIXR bench setup
+uses it to find the camera. Release builds never register (S-9); the
+companion finds them by mDNS.</p>
 <p><strong>Not implemented yet</strong> (still in the October wishlist):
 live MJPEG stream URL, <code>clip.avi</code>,
 <code>POST /api/v1/ask</code>, <code>POST /api/v1/marks</code>,
-<code>GET /api/v1/events</code> poll,
-<code>GET</code>/<code>PATCH /api/v1/config</code>,
-<code>POST /api/v1/ota</code>, SoftAP and Bluetooth Improv provisioning.
-(mDNS <code>_cambot._tcp</code> is done; see section 14.7.)</p>
+<code>GET /api/v1/events</code> poll, <code>POST /api/v1/ota</code>,
+SoftAP and Bluetooth Improv provisioning. (mDNS
+<code>_cambot._tcp</code> is done; see section 14.7.)</p>
 <h2 id="provisioning-and-configuration-today">9. Provisioning and
 configuration (today)</h2>
 <ul>
@@ -773,9 +839,9 @@ the copy.</p></li>
 <li><p><strong>Flash.</strong> ESP-IDF 5.x on the TTL UART (CH340) at
 115200. Physical BOOT/RST steps are in
 <code>fixr/SETUP.md</code>.</p></li>
-<li><p><strong>Join and register.</strong> Firmware joins the 2.4 GHz
-network, serves HTTP, and POSTs <code>/api/register</code> to the
-registrar on a timer.</p></li>
+<li><p><strong>Join.</strong> Firmware joins the 2.4 GHz network and
+serves HTTP. A dev-seed build also POSTs <code>/api/register</code> to
+the registrar on a timer; a release build does not.</p></li>
 <li><p><strong>Host secrets.</strong>
 <code>CAMBOT_CAMERA_PASSWORD</code>, <code>CAMBOT_WIFI_PASSWORD</code>,
 <code>CAMBOT_MODEL_KEY</code> via environment or
@@ -787,6 +853,37 @@ the companion app finds it this way (section 14.7).</p></li>
 </ul>
 <p>Planned: Bluetooth Improv in setup mode, SoftAP portal, factory
 reset, changing the admin password while signed in, browser flasher.</p>
+<h2 id="a.-clock-p-4">9a. Clock (P-4)</h2>
+<p>The camera needs real time for segment names, the index and the daily
+budget. Sources, in <code>components/timebase</code>:</p>
+<ol type="1">
+<li><strong>NTP</strong>: the server the DHCP lease offers (option 42)
+in slot 0, then <code>pool.ntp.org</code> and
+<code>time.google.com</code> (<code>esp_netif_sntp</code> puts the
+public servers back after each new address, because lwIP clears them
+when DHCP offers one).</li>
+<li><strong>HTTP Date</strong>: if NTP has not answered after 30 s,
+<code>HEAD</code> three plain-HTTP connectivity checks (Google, Apple,
+Microsoft), add 500 ms (the header is truncated to the second) and half
+the round trip to each <code>Date</code>, and take the median. Retried
+after 30, 60, 120 … up to 900 s; refreshed every 6 h while HTTP is the
+source.</li>
+<li><strong>Companion</strong>: <code>POST /api/v1/time</code> (rules in
+section 8).</li>
+</ol>
+<p>NTP replaces any other source when it answers. <code>/health</code>
+reports the source as <code>time_source</code>. Parsing, the median, the
+backoff and the companion rules are ESP-IDF-free in
+<code>timesync.c</code> (<code>test/host/test_timesync.py</code>).</p>
+<p>Time zone: <code>tz</code> is an IANA name. The camera has no
+zoneinfo database, so <code>tz.c</code> maps about 60 common zones to
+POSIX rules (checked against the host’s zoneinfo by
+<code>test/host/test_tz.py</code>); <code>POST /api/v1/settings</code>
+refuses others.</p>
+<p>To check the fallbacks on a bench, build with
+<code>SDKCONFIG_DEFAULTS=&quot;sdkconfig.defaults;sdkconfig.dead-ntp&quot;</code>:
+NTP then goes to an unroutable address, so only HTTP or the companion
+can set the clock. Never ship that build.</p>
 <h2 id="registrar-lan-host">10. Registrar (LAN host)</h2>
 <p><code>fixr/registrar/serve.py</code> is the human UI and the ask
 path:</p>
@@ -808,8 +905,10 @@ stays reachable.</li>
 <code>host/cambot_*</code> and registrar UX
 (<code>test/test_registrar_ux.py</code>, model adapters,
 store/index/mcp).</li>
-<li><strong>C helpers:</strong> motion, idx, LLM body builders, config
-and the Improv codec under <code>test/host/c/</code>.</li>
+<li><strong>C helpers:</strong> motion and keyframe rules, idx
+(including re-dating), LLM body builders, config (settings validation),
+noul field rules, clock decisions, the time zone table and the Improv
+codec under <code>test/host/c/</code>.</li>
 <li><strong>Health builder:</strong> <code>components/health</code>
 (status, problems, JSON and HTML for <code>/</code>,
 <code>/health</code> and <code>/api/v1/health</code>) is ESP-IDF-free;
@@ -817,10 +916,13 @@ and the Improv codec under <code>test/host/c/</code>.</li>
 JSON against the OpenAPI schemas.</li>
 <li><strong>Contract suite:</strong> <code>test/contract/</code> checks
 a live camera against <code>docs/api/camera-openapi.yaml</code> (ping,
-<code>/health</code>, <code>/api/v1/health</code>, <code>/</code>, MCP
-<code>tools/list</code>). It runs only when <code>CAMBOT_HOST</code> is
-set; the password comes from <code>CAMBOT_TOKEN</code> or the
-companion’s token store and is never printed:
+health, tokens, settings, keys, time, nouls and the noul test, MCP
+<code>tools/list</code>). Every check that changes the camera puts it
+back: settings field by field, a test key only in an empty slot and
+cleared again, the clock only ever sent the laptop’s own time, and the
+noul list restored. It runs only when <code>CAMBOT_HOST</code> is set;
+the password comes from <code>CAMBOT_TOKEN</code> or the companion’s
+token store and is never printed:
 <code>CAMBOT_HOST=cambot-ab12.local python -m pytest test/contract</code>.</li>
 <li><strong>HIL:</strong> manual scripts against a flashed board and a
 running registrar.</li>

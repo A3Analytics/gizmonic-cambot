@@ -25,6 +25,7 @@ static cambot_health_t healthy(void) {
     h.have_rssi = true;
     h.rssi = -58;
     h.time_synced = true;
+    snprintf(h.time_source, sizeof h.time_source, "ntp");
     h.sd_present = h.sd_ok = true;
     h.sd_free_mb = 20000;
     h.sd_total_mb = 30000;
@@ -73,6 +74,7 @@ static void json_public_and_detail(void) {
     CHECK(cambot_health_json(&h, true, det, sizeof det) > 0);
     CHECK(strstr(pub, "\"status\":\"ok\"") && strstr(pub, "\"rssi\":-58") && strstr(pub, "\"fps\":4.9,"));
     CHECK(strstr(pub, "\"free_mb\":20000"));
+    CHECK(strstr(pub, "\"time_synced\":true,\"time_source\":\"ntp\""));
     /* Detail fields stay out of the public body. */
     CHECK(!strstr(pub, "model") && !strstr(pub, "memory") && !strstr(pub, "indexing"));
     CHECK(strstr(det, "\"hours_kept\":37") && strstr(det, "\"last_error\":\"http_429\""));
@@ -107,6 +109,14 @@ static void html_next_step(void) {
     CHECK(strstr(out, "Open the <b>cambot</b> app for live view."));
     CHECK(strstr(out, "1d 2h 3m") && strstr(out, "-58 dBm") && strstr(out, "on, 4.9 frames/s"));
     CHECK(!strstr(out, "<script") && !strstr(out, "<img"));
+    CHECK(strstr(out, "set (NTP)"));
+    snprintf(h.time_source, sizeof h.time_source, "companion");
+    CHECK(cambot_health_html(&h, out, sizeof out) > 0 && strstr(out, "set (from the cambot app)"));
+    h.time_synced = false;
+    h.time_source[0] = '\0';
+    CHECK(cambot_health_html(&h, out, sizeof out) > 0 && strstr(out, "not set yet"));
+    CHECK(cambot_health_json(&h, false, out, sizeof out) > 0 && strstr(out, "\"time_source\":\"none\""));
+    h = healthy();
     h.configured = false;
     CHECK(cambot_health_html(&h, out, sizeof out) > 0);
     CHECK(strstr(out, "Not set up yet") && strstr(out, "set it up"));
@@ -126,6 +136,8 @@ int main(int argc, char **argv) {
         h.have_rssi = false;
         h.hours_kept = -1;
         h.configured = false;
+        h.time_synced = false;
+        h.time_source[0] = '\0';
         h.last_model_error[0] = '\0';
         cambot_health_json(&h, true, out, sizeof out);
         puts(out);

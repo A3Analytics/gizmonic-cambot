@@ -66,7 +66,10 @@ static esp_err_t reply(httpd_req_t *req, const char *status, const char *body) {
 /* POST /api/v1/setup {"code"?, "password", "token_name"?}: the setup code,
  * or a BOOT press in the last two minutes without a code, sets the admin
  * password (P-3). Every token is revoked; with token_name a first token is
- * made and returned once. */
+ * made and returned once. Once a password is saved only the BOOT press (the
+ * recovery path, which needs a hand on the camera) may replace it; a code
+ * gets 409, so a leaked or replayed code cannot take over a working camera
+ * and revoke its clients' tokens. */
 static esp_err_t setup_post(httpd_req_t *req) {
     char body[256];
     if (!cambot_auth_read_body(req, body, sizeof body)) {
@@ -80,6 +83,12 @@ static esp_err_t setup_post(httpd_req_t *req) {
     if ((c && !cJSON_IsString(c)) || !cJSON_IsString(p) || (n && !cJSON_IsString(n))) {
         cJSON_Delete(json);
         return reply(req, "400 Bad Request", "{\"error\":\"body\"}");
+    }
+
+    if (c && cambot_auth_configured()) {
+        cJSON_Delete(json);
+        printf("setup=refused reason=configured via=code\n");
+        return reply(req, "409 Conflict", "{\"error\":\"configured\"}");
     }
 
     xSemaphoreTake(lock, portMAX_DELAY);

@@ -1,0 +1,13 @@
+menu "Cambot clock"
+
+config CAMBOT_TIME_TEST_DEAD_NTP
+    bool "Test only: point NTP at an unreachable address"
+    default n
+    help
+        Sends every NTP request to 192.0.2.1 (TEST-NET-1, never routed) and
+        ignores the DHCP-offered NTP server, so the clock can only be set by
+        the HTTP Date fallback or by POST /api/v1/time. Use it to check the
+        fallbacks on a bench; never ship it. Build with
+        SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.dead-ntp".
+
+endmenu

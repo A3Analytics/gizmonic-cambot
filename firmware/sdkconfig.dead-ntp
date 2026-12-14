@@ -1,0 +1,4 @@
+# Test only: NTP goes to an unreachable address, so the clock is set by the
+# HTTP Date fallback (after 30 s) or by POST /api/v1/time. Layer it on the
+# normal defaults: SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.dead-ntp".
+CONFIG_CAMBOT_TIME_TEST_DEAD_NTP=y

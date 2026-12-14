@@ -30,6 +30,7 @@ typedef struct {
     bool have_rssi; /* false when Wi-Fi is not connected */
     int rssi;       /* dBm */
     bool time_synced;
+    char time_source[12]; /* ntp, http, companion or none */
     bool sd_present;    /* card mounted */
     bool sd_ok;         /* mounted and its size could be read */
     uint32_t sd_free_mb;

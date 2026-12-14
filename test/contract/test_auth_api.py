@@ -34,8 +34,13 @@ def test_setup_needs_a_code_or_boot(camera):
     reply = camera.request("POST", "/api/v1/setup", {"password": "x"}, auth=False)
     assert reply.status in (403, 400)
     assert reply.json()["error"] == ("boot" if reply.status == 403 else "password")
+    configured = camera.request("GET", "/api/v1/ping", auth=False).json()["configured"]
     reply = camera.request("POST", "/api/v1/setup", {"code": "AAAAAAAAAAAA", "password": "x"}, auth=False)
-    assert reply.status == 403 and reply.json() == {"error": "code"}
+    if configured:
+        # Only a BOOT press may replace a saved password.
+        assert reply.status == 409 and reply.json() == {"error": "configured"}
+    else:
+        assert reply.status == 403 and reply.json() == {"error": "code"}
 
 
 def test_login_rejects_a_bad_name(camera):
