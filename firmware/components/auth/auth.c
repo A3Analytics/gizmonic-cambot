@@ -1,6 +1,8 @@
 /* Camera login and API tokens without ESP-IDF. Tested on the host by
  * test/host/c/test_auth.c. */
 
+#define _POSIX_C_SOURCE 200809L /* strnlen under -std=c11 on glibc */
+
 #include "cambot_auth.h"
 
 #include <stdio.h>
