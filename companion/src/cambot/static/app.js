@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   cameras: [],
   selected: localStorage.getItem("cambot.selected") || "",
+  page: localStorage.getItem("cambot.page") === "timeline" ? "timeline" : "live",
   live: { timer: 0, url: "", lastOk: 0, inFlight: false, token: 0 },
 };
 
@@ -88,13 +89,30 @@ function select(id) {
 function renderMain() {
   const cam = state.cameras.find((c) => c.id === state.selected);
   $("empty").hidden = Boolean(cam);
-  $("live").hidden = !cam;
+  $("tabs").hidden = !cam;
+  $("live").hidden = !cam || state.page !== "live";
+  $("timeline").hidden = !cam || state.page !== "timeline";
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.setAttribute("aria-current", String(tab.dataset.page === state.page));
+  }
   stopLive();
+  Timeline.stop();
   if (!cam) return;
+  if (state.page === "timeline") {
+    Timeline.show(cam);
+    return;
+  }
   $("live-name").textContent = cam.name;
   showLiveHost(cam);
   loadOrientation(cam);
   startLive(cam);
+}
+
+function showPage(page) {
+  if (state.page === page) return;
+  state.page = page;
+  localStorage.setItem("cambot.page", page);
+  renderMain();
 }
 
 // ---- orientation -------------------------------------------------------
@@ -547,6 +565,10 @@ function init() {
   $("forget-camera").addEventListener("click", forget);
   $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.addEventListener("click", () => showPage(tab.dataset.page));
+  }
+  Timeline.init();
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);
   api("/api/app").then((app) => { $("app-version").textContent = `v${app.version}`; }).catch(() => {});
@@ -564,7 +586,7 @@ async function loadCamerasQuietly() {
     renderCameras();
     // The companion may have found the camera at a new address.
     const cam = state.cameras.find((c) => c.id === state.selected);
-    if (cam && cam.fw) showLiveHost(cam);
+    if (cam && cam.fw && state.page === "live") showLiveHost(cam);
   } catch { /* keep the last list */ }
 }
 

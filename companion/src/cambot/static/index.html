@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cambot</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/timeline.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -32,6 +33,11 @@
           <button class="btn" id="setup-camera-empty" type="button">Set up a new camera</button>
         </div>
       </section>
+
+      <nav class="tabs" id="tabs" aria-label="Camera pages" hidden>
+        <button class="tab" type="button" data-page="live" id="tab-live">Live</button>
+        <button class="tab" type="button" data-page="timeline" id="tab-timeline">Timeline</button>
+      </nav>
 
       <section class="live" id="live" hidden>
         <div class="live-head">
@@ -63,6 +69,70 @@
         <div class="live-status">
           <span class="pill" id="privacy-pill" hidden></span>
           <span class="muted" id="updated"></span>
+        </div>
+      </section>
+
+      <section class="timeline" id="timeline" hidden>
+        <div class="live-head">
+          <div>
+            <h1 id="tl-name"></h1>
+            <div class="live-sub" id="tl-sync" role="status"></div>
+          </div>
+          <div class="live-tools">
+            <button class="btn btn-small" id="tl-prev" type="button" aria-label="Previous day">&#8249;</button>
+            <input class="date-input" id="tl-date" type="date" aria-label="Day">
+            <button class="btn btn-small" id="tl-next" type="button" aria-label="Next day">&#8250;</button>
+            <button class="btn btn-small" id="tl-today" type="button">Today</button>
+          </div>
+        </div>
+
+        <ul class="notices" id="tl-notices"></ul>
+
+        <div class="tl-empty" id="tl-empty" hidden>
+          <p id="tl-empty-text"></p>
+          <button class="btn btn-small" id="tl-jump" type="button" hidden></button>
+        </div>
+
+        <div class="tl-board" id="tl-board">
+          <div class="tl-legend">
+            <span><i class="key rec"></i>Recorded</span>
+            <span><i class="key motion"></i>Motion</span>
+            <span><i class="key caption"></i>Caption</span>
+            <span><i class="key yes"></i>Noul yes</span>
+            <span class="muted" id="tl-zone"></span>
+          </div>
+          <div class="tl-day" id="tl-day" tabindex="0"
+               aria-label="Day timeline. Click a time to see its picture, drag to choose a range. Left and right arrows move by 10 seconds."></div>
+          <div class="tl-tip" id="tl-tip" hidden></div>
+        </div>
+
+        <div class="tl-detail" id="tl-detail" hidden>
+          <div class="tl-view">
+            <div class="frame-wrap" id="tl-frame-wrap">
+              <img id="tl-frame" alt="Recorded picture from the camera">
+              <div class="frame-state" id="tl-frame-state" hidden></div>
+            </div>
+            <div class="tl-step">
+              <button class="btn btn-small" id="tl-back" type="button">&#8722;10 s</button>
+              <span class="tl-at" id="tl-at"></span>
+              <button class="btn btn-small" id="tl-fwd" type="button">+10 s</button>
+              <span class="pill" id="tl-privacy" hidden></span>
+            </div>
+          </div>
+          <div class="tl-side">
+            <h2>Selection</h2>
+            <p class="tl-range" id="tl-range"></p>
+            <div class="tl-actions">
+              <button class="btn btn-primary btn-small" id="tl-play" type="button">Play</button>
+              <button class="btn btn-small" id="tl-download" type="button">Download clip</button>
+              <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
+            </div>
+            <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
+            <p class="hint">Clips are face-masked on the camera, up to 10 minutes. Downloads are
+              .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
+            <h2>Keyframes</h2>
+            <ol class="tl-records" id="tl-records"></ol>
+          </div>
         </div>
       </section>
     </main>

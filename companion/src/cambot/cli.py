@@ -21,15 +21,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        server = make_server(args.port)
+        server = make_server(args.port, sync=True)
     except OSError as exc:
         if exc.errno != errno.EADDRINUSE or args.port != DEFAULT_PORT:
             parser.exit(1, f"cambot: cannot listen on port {args.port}: {exc.strerror}\n")
-        server = make_server(0)  # default port busy: take any free one
+        server = make_server(0, sync=True)  # default port busy: take any free one
 
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"cambot {__version__} at {url}")
     print(f"settings in {config_dir()}")
+    print("history sync: on (history.sqlite in that folder)")
     print("Press Ctrl+C to stop.")
     if not args.no_browser:
         webbrowser.open(url)
