@@ -27,3 +27,7 @@ test/host/c/*_bin
 
 # Written by the Release workflow from the tag (docs/src/firmware-repo-plan.md, section 15)
 firmware/version.txt
+
+# Test camera passwords kept locally
+cambot_passwords.txt
+cambot_secrets.txt
