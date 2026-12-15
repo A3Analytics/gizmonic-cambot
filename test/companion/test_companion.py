@@ -479,6 +479,40 @@ def test_setup_refuses_configured_camera(companion, fake_camera):
     assert setup_calls() == []
 
 
+def test_reset_configured_camera_with_boot(companion, fake_camera):
+    # A forgotten password: BOOT press plus an explicit reset.
+    FakeCamera.boot_pressed = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "reset": True, "password": NEW_PASSWORD})
+    assert status == 200, body
+    assert "code" not in setup_calls()[0]
+    assert FakeCamera.password == NEW_PASSWORD
+    assert companion.store.token("cambot-ab12") == TOKEN
+    assert_no_secrets(companion, body)
+
+
+def test_reset_without_boot_press(companion, fake_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "reset": True, "password": NEW_PASSWORD})
+    assert status == 403 and json.loads(body)["code"] == "boot"
+    assert companion.store.list() == []
+
+
+def test_reset_needs_boot_not_code(companion, fake_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "code": SETUP_CODE, "reset": True, "password": NEW_PASSWORD})
+    assert status == 400 and "BOOT" in json.loads(body)["error"]
+    assert setup_calls() == []
+
+
+def test_setup_refuses_boot_on_configured_camera_without_reset(companion, fake_camera):
+    FakeCamera.boot_pressed = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "password": NEW_PASSWORD})
+    assert status == 409 and json.loads(body)["code"] == "configured"
+    assert setup_calls() == []
+
+
 @pytest.mark.parametrize("password", ["short", "has spaces in it", "x" * 65])
 def test_setup_checks_password_before_calling_camera(companion, new_camera, password):
     status, body, _ = call(companion, "/api/cameras/setup", "POST",
