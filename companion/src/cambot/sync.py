@@ -243,12 +243,13 @@ class Syncer:
     def _copy_recordings(self, camera_id: str, host: str, token: str, since: float | None, started: float) -> None:
         # Relative bounds use the camera's own clock, so laptop clock skew
         # does not leave gaps. Two minutes of overlap catch the minute that
-        # was still filling last time.
+        # was still filling last time. "-0s" is now; firmware before PR 21
+        # does not know the word "now" and answered with an empty list.
         if since:
             back = min(RECORDINGS_MAX_MIN, max(2, math.ceil((started - since) / 60) + 2))
         else:
             back = RECORDINGS_MAX_MIN
-        status, rows = _get_json(host, token, f"/api/v1/recordings?from=-{back}m&to=now")
+        status, rows = _get_json(host, token, f"/api/v1/recordings?from=-{back}m&to=-0s")
         if status == 200 and isinstance(rows, list):
             self.history.add_minutes(camera_id, rows)
             self.history.update_sync(camera_id, recordings_at=started)

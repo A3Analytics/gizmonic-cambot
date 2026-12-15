@@ -50,6 +50,8 @@ static bool high_perf;
 static unsigned capture_ms = 200;
 static unsigned fflush_every = 1;
 static unsigned since_fflush;
+static volatile bool sync_wanted;
+static SemaphoreHandle_t sync_done;
 #define MINUTE_SLOTS 720
 static uint16_t minute_frames[MINUTE_SLOTS];
 static time_t minute_at[MINUTE_SLOTS];
@@ -171,6 +173,35 @@ static void load_perf(void) {
     fclose(file);
     apply_perf(ch == '1');
     printf("perf=%s capture_ms=%u\n", high_perf ? "on" : "off", capture_ms);
+}
+
+/* On the recorder task, the only one that uses the open segment. */
+static void serve_sync(void) {
+    if (!sync_wanted) {
+        return;
+    }
+    sync_wanted = false;
+    /* Pictures before the index, so no index record points past the data. */
+    if (seg_mjpg) {
+        fflush(seg_mjpg);
+        fsync(fileno(seg_mjpg));
+    }
+    if (seg_idx) {
+        fflush(seg_idx);
+        fsync(fileno(seg_idx));
+    }
+    xSemaphoreGive(sync_done);
+}
+
+void cambot_recorder_sync_open_minute(uint32_t wait_ms) {
+    if (!sync_done || !seg_mjpg) {
+        return;
+    }
+    xSemaphoreTake(sync_done, 0); /* left over from a caller that gave up */
+    sync_wanted = true;
+    if (xSemaphoreTake(sync_done, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+        printf("recording=sync_late wait_ms=%u\n", (unsigned)wait_ms);
+    }
 }
 
 static void close_segment(void) {
@@ -552,6 +583,7 @@ static void recorder_task(void *arg) {
                 }
             }
         }
+        serve_sync();
         vTaskDelay(pdMS_TO_TICKS(capture_ms));
     }
 }
@@ -594,6 +626,7 @@ static esp_err_t mount_sd(void) {
 esp_err_t cambot_recorder_start(SemaphoreHandle_t lock) {
     camera_lock = lock;
     preview_lock = xSemaphoreCreateMutex();
+    sync_done = xSemaphoreCreateBinary();
     if (mount_sd() != ESP_OK) {
         return ESP_FAIL;
     }

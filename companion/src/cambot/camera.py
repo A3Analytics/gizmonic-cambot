@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 # Headers from the camera that the UI needs, passed through by the proxy.
 PASS_HEADERS = ("Content-Type", "X-Cambot-Privacy", "X-Cambot-Preview", "X-Cambot-Live", "Content-Disposition",
-                "Retry-After")
+                "Retry-After", "X-Cambot-Time")
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
@@ -327,6 +327,10 @@ def open_stream(host: str, path: str, token: str, timeout: float = 30.0):
             raise CameraError("The camera did not accept this computer's token.", status=401) from None
         if exc.code == 400:
             raise CameraError("The camera did not accept that time range.", status=400) from None
+        if exc.code == 404:
+            raise CameraError("The camera has no pictures in that range.", status=404) from None
+        if exc.code == 503:
+            raise CameraError("The camera could not read its SD card.") from None
         raise CameraError(f"The camera answered HTTP {exc.code}.") from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise CameraError(f"Could not reach the camera at {host}.") from None

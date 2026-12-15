@@ -10,7 +10,7 @@ It answers the routes the companion reads, shaped like the firmware in
   X-Cambot-Live: paused, as the firmware's live view gives way to them
 - GET /api/v1/recordings?from=&to=  minutes with frames, last 720 minutes only
 - GET /api/v1/index/latest         204 when nothing is indexed
-- GET /api/v1/frame/<ISO>          a JPEG of the nearest frame, or 404
+- GET /api/v1/frame/<ISO>          a JPEG of the nearest frame within 60 s, or 404
 - GET /api/v1/clip.mjpg?from=&to=  JPEGs back to back, no multipart boundary
 - POST /mcp read_index_page        one page from per-hour .jsonl "files",
   cursor "YYYY-MM-DD/HH.jsonl:<byte offset>", parked at the end when done
@@ -172,6 +172,7 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
     seen: list[tuple[str, str]] = []
     real_jpegs = False
     clip_delay = 0.0
+    card_fails = False  # the SD card cannot be read
     frame_delay = 0.0
     busy: list[str] = []      # slow requests in progress, oldest first (firmware: cambot_busy)
     busy_lock = threading.Lock()
@@ -290,14 +291,17 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
         when = parse_bound(unquote(path[len("/api/v1/frame/"):]).removesuffix(".jpg"), now)
         if when is None:
             return self._send(400, b"bad time", "text/html")
-        frames = cls.history.frames_between(when - 120, when + 120)
+        frames = cls.history.frames_between(when - 60, when + 60)
         if not frames:
             return self._send(404, b"Nothing matches the given URI", "text/html")
+        if cls.card_fails:
+            return self._send(503, b"could not read the SD card\n", "text/plain")
         best = min(frames, key=lambda t: abs(t - when))
         body = jpeg_for(best) if cls.real_jpegs else TINY_JPEG
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("X-Cambot-Privacy", "clear")
+        self.send_header("X-Cambot-Time", iso(best))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         return self.wfile.write(body)
@@ -308,6 +312,10 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
         end = parse_bound(query.get("to", [""])[0], now)
         if start is None or end is None:
             return self._send(400, b"bad range", "text/html")
+        if cls.card_fails:
+            return self._send(503, b"could not read the SD card\n", "text/plain")
+        if not cls.history.frames_between(start, end):
+            return self._send(404, b"no pictures in that range\n", "text/plain")
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace")
         self.send_header("Transfer-Encoding", "chunked")
@@ -356,6 +364,7 @@ def reset(time_synced=True, indexing=True, watch=False) -> History:
     cls.real_jpegs = False
     cls.clip_delay = 0.0
     cls.frame_delay = 0.0
+    cls.card_fails = False
     cls.busy = []
     return cls.history
 

@@ -37,7 +37,10 @@ const Timeline = (() => {
     at: null,            // previewed time, Unix seconds
     hover: null,
     drag: null,
-    frame: { url: "", busy: false, want: null },
+    // The picture panel. turn goes up whenever something else should be shown;
+    // an answer to an older turn is dropped. want: the time still to be asked
+    // for. busy: cameras with a request open.
+    frame: { url: "", turn: 0, want: null, busy: new Set(), taken: null },
     playing: false,
   };
 
@@ -86,7 +89,7 @@ const Timeline = (() => {
     });
     $("tl-play").addEventListener("click", play);
     $("tl-download").addEventListener("click", download);
-    $("tl-clear").addEventListener("click", () => { stopClip(); tl.sel = null; tl.at = null; renderDetail(); draw(); });
+    $("tl-clear").addEventListener("click", () => { stopClip(); tl.sel = null; tl.at = null; clearPicture(); renderDetail(); draw(); });
     $("tl-back").addEventListener("click", () => step(-STEP_S));
     $("tl-fwd").addEventListener("click", () => step(STEP_S));
     $("tl-jump").addEventListener("click", () => {
@@ -109,6 +112,7 @@ const Timeline = (() => {
 
   function show(cam) {
     const changed = !tl.cam || tl.cam.id !== cam.id;
+    if (changed) { stopClip(); clearPicture(); }
     tl.cam = cam;
     $("tl-name").textContent = cam.name;
     if (changed || !tl.day) {
@@ -136,6 +140,7 @@ const Timeline = (() => {
     tl.day = day;
     tl.data = null;
     stopClip();
+    clearPicture();
     tl.sel = null;
     tl.at = null;
     resetView();
@@ -699,6 +704,7 @@ const Timeline = (() => {
     detail.hidden = false;
     if (reveal && wasHidden) detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
     $("tl-at").textContent = tl.playing ? "Playing" : tl.at !== null ? clock(tl.at) : "";
+    showTaken();
     $("tl-back").disabled = tl.playing;
     $("tl-fwd").disabled = tl.playing;
     const sel = tl.sel;
@@ -749,51 +755,83 @@ const Timeline = (() => {
     }
   }
 
-  function frameState(text) {
-    $("tl-frame-state").textContent = text;
+  function frameState(text, loading = false) {
+    $("tl-frame-text").textContent = text;
+    $("tl-frame-spinner").hidden = !loading;
     $("tl-frame-state").hidden = !text;
   }
 
-  // One picture request at a time: the camera scans its card for each one.
+  // Empty the panel; whatever is still on its way is dropped.
+  function clearPicture() {
+    const f = tl.frame;
+    f.turn += 1;
+    f.want = null;
+    f.taken = null;
+    Picture.clear($("tl-frame"));
+    if (f.url) URL.revokeObjectURL(f.url);
+    f.url = "";
+    $("tl-privacy").hidden = true;
+    showTaken();
+    frameState("");
+    return f.turn;
+  }
+
+  // The nearest frame can be up to a minute off; say so when it shows.
+  function showTaken() {
+    const { taken } = tl.frame;
+    const off = taken !== null && tl.at !== null && !tl.playing && Math.abs(taken - tl.at) >= 3;
+    $("tl-taken").textContent = off ? `nearest picture: ${clock(taken)}` : "";
+  }
+
+  // One picture request at a time per camera: it answers them one by one. The
+  // last time asked for is fetched next; those in between are skipped.
   function preview(t) {
     tl.at = t;
+    clearPicture();
     tl.frame.want = t;
-    if (!tl.frame.busy) fetchFrame();
+    frameState(`Loading the picture from ${clock(t)}…`, true);
+    if (!tl.frame.busy.has(tl.cam.id)) fetchFrame();
   }
 
   async function fetchFrame() {
     const f = tl.frame;
-    const t = f.want;
-    const cam = tl.cam;
-    if (t === null || !cam) return;
+    const { cam } = tl;
+    const { turn, want: t } = f;
     f.want = null;
-    f.busy = true;
-    frameState("Loading picture…");
+    f.busy.add(cam.id);
     try {
-      const resp = await fetch(`/api/cameras/${encodeURIComponent(cam.id)}/frame?t=${t}`,
-        { headers: HEADERS, cache: "no-store" });
+      const resp = await requestFrame(cam, t, () => turn === f.turn);
+      if (turn !== f.turn) return;
       if (!resp.ok) {
         let message = `The camera answered HTTP ${resp.status}.`;
         try { message = (await resp.json()).error || message; } catch { /* not JSON */ }
         throw new Error(message);
       }
       const blob = await resp.blob();
-      if (tl.cam !== cam || tl.playing) return;
-      const url = URL.createObjectURL(blob);
-      $("tl-frame").src = url;
-      if (f.url) URL.revokeObjectURL(f.url);
-      f.url = url;
+      if (turn !== f.turn) return;
+      f.url = URL.createObjectURL(blob);
+      if (!await Picture.show($("tl-frame"), f.url) || turn !== f.turn) return;
+      const taken = Date.parse(resp.headers.get("X-Cambot-Time") || "");
+      f.taken = Number.isNaN(taken) ? null : taken / 1000;
+      showTaken();
       showPrivacy(resp.headers.get("X-Cambot-Privacy"));
       frameState("");
     } catch (err) {
-      if (tl.cam === cam && !tl.playing) {
-        $("tl-frame").removeAttribute("src");
-        $("tl-privacy").hidden = true;
-        frameState(err.message);
-      }
+      if (turn === f.turn) frameState(err.message);
     } finally {
-      f.busy = false;
-      if (f.want !== null) fetchFrame();
+      f.busy.delete(cam.id);
+      // Something newer was asked of this camera meanwhile.
+      if (f.want !== null && tl.cam === cam) fetchFrame();
+    }
+  }
+
+  // Right after a clip is stopped the camera is still finishing it; wait.
+  async function requestFrame(cam, t, wanted) {
+    for (let tries = 0; ; tries++) {
+      const resp = await fetch(`/api/cameras/${encodeURIComponent(cam.id)}/frame?t=${t}`,
+        { headers: HEADERS, cache: "no-store" }).catch(() => { throw new Error("Could not reach the companion."); });
+      if (resp.status !== 409 || tries >= 8 || !wanted()) return resp;
+      await new Promise((done) => setTimeout(done, 500));
     }
   }
 
@@ -824,28 +862,32 @@ const Timeline = (() => {
   }
 
   async function play() {
-    if (tl.playing) { stopClip(); renderDetail(); return; }
+    if (tl.playing) { stopClip(); preview(tl.at); renderDetail(); return; }
     if (!tl.sel) return;
+    const { cam, sel } = tl;
+    const turn = clearPicture();
+    tl.at = sel.from;
+    frameState("Loading the clip…", true);
     const url = await clipUrl(false);
-    if (!url) return;
+    if (turn !== tl.frame.turn || tl.cam !== cam) return; // something else was chosen
+    if (!url) { frameState("The clip could not be started."); return; }
     tl.playing = true;
-    tl.at = tl.sel.from;
-    frameState("");
-    $("tl-privacy").hidden = true;
-    const img = $("tl-frame");
-    img.onerror = () => { if (tl.playing) { stopClip(); frameState("The clip stopped. The camera may be busy or offline."); renderDetail(); } };
-    img.src = url;
     renderDetail();
     draw();
+    const ended = (text) => { tl.playing = false; frameState(text); renderDetail(); };
+    try {
+      const shown = await Picture.show($("tl-frame"), url,
+        () => { if (turn === tl.frame.turn) ended("The clip stopped. The camera may be busy or offline."); });
+      if (shown && turn === tl.frame.turn) frameState("");
+    } catch {
+      if (turn === tl.frame.turn) ended("The clip could not be played. The camera may have no pictures in that range, be busy or offline.");
+    }
   }
 
   function stopClip() {
     if (!tl.playing) return;
     tl.playing = false;
-    const img = $("tl-frame");
-    img.onerror = null;
-    img.removeAttribute("src");  // closes the stream
-    if (tl.frame.url) img.src = tl.frame.url;
+    clearPicture();  // closes the stream
   }
 
   async function download() {
