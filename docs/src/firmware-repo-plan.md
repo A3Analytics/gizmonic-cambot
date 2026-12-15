@@ -137,6 +137,13 @@ to Unix ms and moves the pair into the hour folder of the first frame as
 Undated files from boots that never got a clock stay in `rec/unsynced/`, are
 never served and are not evicted yet (TBV).
 
+**Restarts and power cuts:** FATFS writes a file's size only on sync or close,
+so the recorder syncs the open minute every 2 s, the pictures before the
+index. A cut should cost about the last 2 s, not the whole minute. Before
+appending to files that already exist (a restart within the minute, or a
+failed write), it cuts off a torn last index record and any records that point
+past the picture data.
+
 **Eviction:** when free space is low, delete the oldest hour under `rec/`.
 Recording continues if indexing is paused by budget or by the registrar's Dev
 mode.

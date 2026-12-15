@@ -54,8 +54,10 @@ static unsigned fflush_every = 1;
 static unsigned since_fflush;
 static volatile bool sync_wanted;
 static SemaphoreHandle_t sync_done;
-/* FATFS writes a file's size only on sync or close. This is the most a
- * restart or a power cut can take from the open minute. */
+/* FATFS writes a file's size only on sync or close, so this is about the most
+ * a restart or a power cut can take from the open minute. A sync of both files
+ * takes about 20 ms. Frames a minute on a FORIOT board: 235 without syncing,
+ * 232 at 5 s or 2 s, 229 at 1 s, 220 when syncing every frame. */
 #define SYNC_EVERY_MS 2000
 static int64_t last_sync_ms;
 #define MINUTE_SLOTS 720
