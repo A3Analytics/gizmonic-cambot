@@ -465,6 +465,12 @@ of the first frame as <code>&lt;first frame&gt;Z-redated</code>, where
 the API, MCP tools and eviction find it. Undated files from boots that
 never got a clock stay in <code>rec/unsynced/</code>, are never served
 and are not evicted yet (TBV).</p>
+<p><strong>Restarts and power cuts:</strong> FATFS writes a file’s size
+only on sync or close, so the recorder syncs the open minute every 2 s,
+the pictures before the index. A cut should cost about the last 2 s, not
+the whole minute. Before appending to files that already exist (a
+restart within the minute, or a failed write), it cuts off a torn last
+index record and any records that point past the picture data.</p>
 <p><strong>Eviction:</strong> when free space is low, delete the oldest
 hour under <code>rec/</code>. Recording continues if indexing is paused
 by budget or by the registrar’s Dev mode.</p>
