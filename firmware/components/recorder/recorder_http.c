@@ -186,6 +186,46 @@ static void url_decode(char *text) {
     *write = '\0';
 }
 
+/* "2026-12-14T15:53:34Z" */
+static void utc_stamp(char *dst, size_t cap, time_t t) {
+    struct tm utc;
+    gmtime_r(&t, &utc);
+    strftime(dst, cap, "%Y-%m-%dT%H:%M:%SZ", &utc);
+}
+
+/* The recorded picture nearest a time, at most 60 s away, as it is on the card
+ * (not masked). The caller frees *jpeg, which is set only for FOUND. */
+static cambot_footage_result_t recorded_near(time_t when, cambot_footage_frame_t *frame, uint8_t **jpeg) {
+    uint64_t when_ms = when > 0 ? (uint64_t)when * 1000 : 0;
+    cambot_footage_report_t report;
+    *jpeg = NULL;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+            vTaskDelay(pdMS_TO_TICKS(150)); /* the card or its DMA memory may be back */
+        }
+        cambot_footage_result_t found =
+            cambot_footage_nearest(REC_ROOT, when_ms, CAMBOT_FOOTAGE_NEAREST_MS, frame, &report);
+        log_footage_errors("frame", &report);
+        if (found == CAMBOT_FOOTAGE_NONE) {
+            return found;
+        }
+        if (found == CAMBOT_FOOTAGE_FAILED) {
+            continue;
+        }
+        FILE *file = fopen(frame->mjpg, "rb");
+        if (!file) {
+            printf("footage=fail err=open errno=%d file=%s\n", errno, frame->mjpg);
+            continue;
+        }
+        *jpeg = read_recorded(file, frame);
+        fclose(file);
+        if (*jpeg) {
+            return found;
+        }
+    }
+    return CAMBOT_FOOTAGE_FAILED;
+}
+
 static esp_err_t frame_at_get(httpd_req_t *req) {
     if (!authorized(req)) {
         deny(req);
@@ -212,39 +252,17 @@ static esp_err_t frame_at_get(httpd_req_t *req) {
         return send_text(req, "503 Service Unavailable", "no SD card\n");
     }
     sync_if_recent(when + CAMBOT_FOOTAGE_NEAREST_MS / 1000);
-    uint64_t when_ms = when > 0 ? (uint64_t)when * 1000 : 0;
     cambot_footage_frame_t frame;
-    cambot_footage_report_t report;
-    uint8_t *jpeg = NULL;
-    for (int attempt = 0; attempt < 3 && !jpeg; attempt++) {
-        if (attempt > 0) {
-            vTaskDelay(pdMS_TO_TICKS(150)); /* the card or its DMA memory may be back */
-        }
-        cambot_footage_result_t found =
-            cambot_footage_nearest(REC_ROOT, when_ms, CAMBOT_FOOTAGE_NEAREST_MS, &frame, &report);
-        log_footage_errors("frame", &report);
-        if (found == CAMBOT_FOOTAGE_NONE) {
-            return send_text(req, "404 Not Found", "no picture within 60 s of that time\n");
-        }
-        if (found == CAMBOT_FOOTAGE_FAILED) {
-            continue;
-        }
-        FILE *file = fopen(frame.mjpg, "rb");
-        if (!file) {
-            printf("footage=fail err=open errno=%d file=%s\n", errno, frame.mjpg);
-            continue;
-        }
-        jpeg = read_recorded(file, &frame);
-        fclose(file);
+    uint8_t *jpeg;
+    cambot_footage_result_t found = recorded_near(when, &frame, &jpeg);
+    if (found == CAMBOT_FOOTAGE_NONE) {
+        return send_text(req, "404 Not Found", "no picture within 60 s of that time\n");
     }
-    if (!jpeg) {
+    if (found == CAMBOT_FOOTAGE_FAILED) {
         return send_card_failed(req);
     }
-    struct tm utc;
     char taken[40];
-    time_t sec = (time_t)(frame.t_ms / 1000);
-    gmtime_r(&sec, &utc);
-    strftime(taken, sizeof taken, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    utc_stamp(taken, sizeof taken, (time_t)(frame.t_ms / 1000));
     httpd_resp_set_hdr(req, "X-Cambot-Time", taken);
     esp_err_t err = cambot_privacy_httpd_send_jpeg(req, jpeg, frame.length);
     free(jpeg);
@@ -392,60 +410,368 @@ static cJSON *text_content(const char *text) {
 }
 
 /* Names, descriptions and input schemas match x-mcp-tools in
- * docs/api/camera-openapi.yaml. */
-#define RANGE_SCHEMA                                                                                   \
-    "{\"type\":\"object\",\"required\":[\"from\",\"to\"],\"properties\":{"                 \
-    "\"from\":{\"type\":\"string\",\"description\":\"Start (ISO 8601 UTC or relative such as -1h)\"}," \
-    "\"to\":{\"type\":\"string\",\"description\":\"End (ISO 8601 UTC or now)\"}}}"
+ * docs/api/camera-openapi.yaml. They are written for an agent that knows
+ * nothing else about the camera: say what a tool cannot do, and never answer
+ * a question about the past with something from now. */
+#define TIME_FORMS "ISO 8601 UTC or now, or relative such as -90s, -10m, -2h"
+#define RANGE_SCHEMA                                                                \
+    "{\"type\":\"object\",\"required\":[\"from\",\"to\"],\"properties\":{"          \
+    "\"from\":{\"type\":\"string\",\"description\":\"Start: " TIME_FORMS "\"},"     \
+    "\"to\":{\"type\":\"string\",\"description\":\"End: " TIME_FORMS "\"}}}"
 #define EMPTY_SCHEMA "{\"type\":\"object\",\"properties\":{}}"
+#define LIST_MAX 720
+#define INSPECT_MAX 6
+#define INSPECT_DEFAULT 4
+static const char *INSTRUCTIONS =
+    "A fixed camera that records to its own SD card all the time, about 3 pictures a second. Nothing has to be "
+    "started. To find out what happened earlier: call get_status for the camera's clock and how far back its video "
+    "goes, then inspect_window with from and to to see recorded pictures spread over that time, then again over a "
+    "shorter window around anything of interest. Each picture comes with the time it was taken. All times are UTC "
+    "unless you give an offset; the camera's clock may differ from another machine's by some seconds. "
+    "get_live_frame shows only the present. search_index finds captions, which exist only while indexing is on; "
+    "video is recorded either way, so no captions does not mean nothing happened.";
 static const char *TOOLS =
-    "[{\"name\":\"get_status\",\"description\":\"Clock, recording and SD state.\",\"inputSchema\":" EMPTY_SCHEMA "},"
-    "{\"name\":\"list_recordings\",\"description\":\"Minutes with frames between two times.\","
-    "\"inputSchema\":" RANGE_SCHEMA "},"
-    "{\"name\":\"search_index\",\"description\":\"Search recent index records held in RAM.\","
+    "[{\"name\":\"get_status\",\"description\":\"The camera's clock, whether it is recording, how far back its "
+    "video goes, and whether indexing (captions) is on. Call this first.\",\"inputSchema\":" EMPTY_SCHEMA "},"
+    "{\"name\":\"list_recordings\",\"description\":\"The minutes that have video on the card between two times, "
+    "oldest first, at most the latest 720. frames is left out for minutes from before the camera last "
+    "restarted.\",\"inputSchema\":" RANGE_SCHEMA "},"
+    "{\"name\":\"search_index\",\"description\":\"Search the captions and watch answers of recent pictures. Finds "
+    "nothing when indexing is off (see get_status), although video is still recorded: use inspect_window "
+    "then.\","
     "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\","
     "\"description\":\"Words to look for in captions and watch answers\"}}}},"
-    "{\"name\":\"read_index_page\",\"description\":\"One page of index records from the card.\","
+    "{\"name\":\"read_index_page\",\"description\":\"One page of caption records from the card, oldest first, for "
+    "copying the whole index. Holds no pictures, and nothing for times when indexing was off.\","
     "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"cursor\":{\"type\":\"string\","
     "\"description\":\"Opaque cursor from the previous page; empty for the start\"},"
     "\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":40}}}},"
-    "{\"name\":\"inspect_window\",\"description\":\"A masked picture for a time window (today: the current frame).\","
-    "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"string\"},"
-    "\"to\":{\"type\":\"string\"}}}},"
-    "{\"name\":\"make_clip\",\"description\":\"A URL for a masked MJPEG clip of a time range.\","
-    "\"inputSchema\":{\"type\":\"object\",\"required\":[\"from\",\"to\"],\"properties\":{"
-    "\"from\":{\"type\":\"string\"},\"to\":{\"type\":\"string\"}}}},"
-    "{\"name\":\"get_live_frame\",\"description\":\"The current masked frame.\",\"inputSchema\":" EMPTY_SCHEMA "}]";
+    "{\"name\":\"inspect_window\",\"description\":\"See the past: recorded pictures from the card, spread evenly "
+    "from from to to, each with the time it was taken. With from alone, the one picture nearest that time. Never "
+    "returns the live picture. Use a short window to follow a movement.\","
+    "\"inputSchema\":{\"type\":\"object\",\"required\":[\"from\"],\"properties\":{"
+    "\"from\":{\"type\":\"string\",\"description\":\"Start: " TIME_FORMS "\"},"
+    "\"to\":{\"type\":\"string\",\"description\":\"End: " TIME_FORMS ". Leave out for one picture.\"},"
+    "\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6,\"default\":4,"
+    "\"description\":\"How many pictures. Each takes 1 to 3 seconds.\"}}}},"
+    "{\"name\":\"make_clip\",\"description\":\"A link to download the video of a time range, for a program or a "
+    "person. Returns no pictures; to look at the video yourself use inspect_window. Downloading is slow: allow "
+    "8 seconds for each second of video.\",\"inputSchema\":" RANGE_SCHEMA "},"
+    "{\"name\":\"get_live_frame\",\"description\":\"The picture at this moment. For any earlier time use "
+    "inspect_window.\",\"inputSchema\":" EMPTY_SCHEMA "}]";
 
-static cJSON *call_tool(const char *name, cJSON *arguments) {
+static cJSON *tool_error(const char *text) {
+    return tool_result(text_content(text), true);
+}
+
+static void add_text(cJSON *content, const char *text) {
+    cJSON *block = cJSON_CreateObject();
+    cJSON_AddStringToObject(block, "type", "text");
+    cJSON_AddStringToObject(block, "text", text);
+    cJSON_AddItemToArray(content, block);
+}
+
+/* Masks the picture if masking is on and adds it. False when it may not or
+ * cannot be sent. */
+static bool add_picture(cJSON *content, const uint8_t *jpeg, size_t len) {
+    cambot_privacy_frame_t safe;
+    if (cambot_privacy_filter(jpeg, len, &safe) != ESP_OK) {
+        return false;
+    }
+    size_t cap = 0;
+    bool ok = false;
+    mbedtls_base64_encode(NULL, 0, &cap, safe.jpeg, safe.len);
+    unsigned char *encoded = heap_caps_malloc(cap + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (encoded && mbedtls_base64_encode(encoded, cap, &cap, safe.jpeg, safe.len) == 0) {
+        encoded[cap] = '\0';
+        cJSON *block = cJSON_CreateObject();
+        cJSON_AddStringToObject(block, "type", "image");
+        cJSON_AddStringToObject(block, "mimeType", "image/jpeg");
+        ok = cJSON_AddStringToObject(block, "data", (char *)encoded) != NULL;
+        if (ok) {
+            cJSON_AddItemToArray(content, block);
+        } else {
+            cJSON_Delete(block);
+        }
+    }
+    free(encoded);
+    cambot_privacy_done(&safe);
+    return ok;
+}
+
+/* NULL when text gives a time that can have video; else the error to return. */
+static cJSON *past_time(const char *which, const char *text, time_t now, time_t *out) {
+    char message[200], stamp[40];
+    if (!text || !cambot_parse_bound(text, now, out)) {
+        snprintf(message, sizeof message, "%s is missing or is not a time. Use %s, for example 2026-12-14T15:53:34Z.",
+                 which, TIME_FORMS);
+        return tool_error(message);
+    }
+    if (*out > now + 1) {
+        utc_stamp(stamp, sizeof stamp, now);
+        snprintf(message, sizeof message, "%s is in the future: the camera's clock says %s.", which, stamp);
+        return tool_error(message);
+    }
+    return NULL;
+}
+
+static cJSON *past_range(cJSON *arguments, time_t now, time_t *start, time_t *end) {
+    cJSON *error = past_time("from", cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "from")), now, start);
+    if (!error) {
+        error = past_time("to", cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "to")), now, end);
+    }
+    if (!error && *end < *start) {
+        error = tool_error("to is before from.");
+    }
+    return error;
+}
+
+static cJSON *card_not_ready(void) {
+    if (!cambot_sd_ready()) {
+        return tool_error("No SD card, so there is no recorded video. Only get_live_frame works.");
+    }
+    if (!cambot_time_synced()) {
+        return tool_error("The camera's clock is not set yet, so recorded video cannot be found by time. "
+                          "Try again in a minute.");
+    }
+    return NULL;
+}
+
+static cJSON *status_tool(void) {
+    cJSON *body = cJSON_CreateObject();
+    time_t now = time(NULL);
+    bool synced = cambot_time_synced(), sd = cambot_sd_ready();
+    char stamp[40];
+    cJSON_AddBoolToObject(body, "time_synced", synced);
+    if (synced) {
+        struct tm local;
+        utc_stamp(stamp, sizeof stamp, now);
+        cJSON_AddStringToObject(body, "now_utc", stamp);
+        localtime_r(&now, &local);
+        strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%S%z", &local);
+        cJSON_AddStringToObject(body, "now_local", stamp);
+    }
+    /* The last whole minute or this one, so it is also right soon after boot. */
+    time_t minute;
+    uint16_t frames;
+    bool recent = !synced || cambot_recorder_minutes(now - 60, now, &minute, &frames, 1) > 0;
+    cJSON_AddBoolToObject(body, "recording", sd && camera_ok && recent);
+    cJSON_AddStringToObject(body, "sd", sd ? "ok" : "none");
+    if (sd) {
+        cambot_footage_report_t report;
+        uint64_t oldest = cambot_footage_oldest(REC_ROOT, &report);
+        log_footage_errors("oldest", &report);
+        if (oldest) {
+            utc_stamp(stamp, sizeof stamp, (time_t)(oldest / 1000));
+            cJSON_AddStringToObject(body, "oldest_video", stamp);
+        }
+    }
+    cJSON_AddBoolToObject(body, "indexing", cambot_indexer_enabled());
+    cJSON_AddBoolToObject(body, "faces_masked", cambot_privacy_enabled());
+    char *printed = cJSON_PrintUnformatted(body);
+    cJSON *result = printed ? tool_result(text_content(printed), false) : tool_error("out of memory");
+    free(printed);
+    cJSON_Delete(body);
+    return result;
+}
+
+static cJSON *recordings_tool(cJSON *arguments) {
+    time_t start, end, now = time(NULL);
+    cJSON *error = card_not_ready();
+    error = error ? error : past_range(arguments, now, &start, &end);
+    if (error) {
+        return error;
+    }
+    if (end - start > (time_t)(LIST_MAX - 1) * 60) {
+        start = end - (time_t)(LIST_MAX - 1) * 60;
+    }
+    /* Written as text in PSRAM. 720 cJSON rows would take the internal RAM the
+     * SD driver needs. A row is at most 56 bytes. */
+    const size_t cap = LIST_MAX * 60 + 3;
+    uint64_t *minutes = heap_caps_malloc(LIST_MAX * sizeof *minutes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *rows = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!minutes || !rows) {
+        free(minutes);
+        free(rows);
+        return tool_error("out of memory");
+    }
+    cambot_footage_report_t report;
+    int count = cambot_footage_minutes(REC_ROOT, (uint64_t)start * 1000, (uint64_t)end * 1000, minutes, LIST_MAX,
+                                       &report);
+    log_footage_errors("minutes", &report);
+    size_t used = (size_t)snprintf(rows, cap, "[");
+    for (int i = 0; i < count; i++) {
+        char stamp[40], frames_field[24] = "";
+        time_t minute = (time_t)(minutes[i] / 1000), counted;
+        uint16_t frames;
+        utc_stamp(stamp, sizeof stamp, minute);
+        if (cambot_recorder_minutes(minute, minute, &counted, &frames, 1) == 1) {
+            snprintf(frames_field, sizeof frames_field, ",\"frames\":%u", frames);
+        }
+        used += (size_t)snprintf(rows + used, cap - used, "%s{\"minute\":\"%s\"%s}", i ? "," : "", stamp,
+                                 frames_field);
+    }
+    snprintf(rows + used, cap - used, "]");
+    free(minutes);
+    cJSON *result = count == 0 && report.errors > 0 ? tool_error("Could not read the SD card. Try again.")
+                                                    : tool_result(text_content(rows), false);
+    free(rows);
+    return result;
+}
+
+static cJSON *inspect_tool(cJSON *arguments) {
+    time_t start, end, now = time(NULL);
+    cJSON *to = cJSON_GetObjectItem(arguments, "to");
+    cJSON *count_item = cJSON_GetObjectItem(arguments, "count");
+    bool single = !to || cJSON_IsNull(to);
+    int count = single ? 1 : INSPECT_DEFAULT;
+    cJSON *error = card_not_ready();
+    if (!error && single) {
+        error = past_time("from", cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "from")), now, &start);
+        end = start;
+    } else if (!error) {
+        error = past_range(arguments, now, &start, &end);
+    }
+    if (!error && !single && count_item && !cJSON_IsNull(count_item)) {
+        if (!cJSON_IsNumber(count_item) || count_item->valueint < 1 || count_item->valueint > INSPECT_MAX) {
+            error = tool_error("count must be a whole number from 1 to 6.");
+        } else {
+            count = count_item->valueint;
+        }
+    }
+    if (error) {
+        return error;
+    }
+    sync_if_recent(end + CAMBOT_FOOTAGE_NEAREST_MS / 1000);
+    time_t times[INSPECT_MAX];
+    count = cambot_spread_times(start, end, count, times);
+    cJSON *content = cJSON_CreateArray();
+    int shown = 0;
+    uint64_t last_ms = 0;
+    for (int i = 0; i < count; i++) {
+        cambot_footage_frame_t frame;
+        uint8_t *jpeg;
+        char asked[40], taken[40], line[200];
+        utc_stamp(asked, sizeof asked, times[i]);
+        cambot_footage_result_t found = recorded_near(times[i], &frame, &jpeg);
+        if (found != CAMBOT_FOOTAGE_FOUND) {
+            snprintf(line, sizeof line, "%s: %s", asked,
+                     found == CAMBOT_FOOTAGE_NONE ? "no video within 60 s of this time."
+                                                  : "the SD card could not be read. Try again.");
+            add_text(content, line);
+            continue;
+        }
+        if (shown > 0 && frame.t_ms == last_ms) {
+            free(jpeg); /* the same picture is nearest to both times */
+            continue;
+        }
+        long off = (long)(frame.t_ms / 1000) - (long)times[i];
+        utc_stamp(taken, sizeof taken, (time_t)(frame.t_ms / 1000));
+        if (off == 0) {
+            snprintf(line, sizeof line, "Recorded picture taken at %s:", taken);
+        } else {
+            snprintf(line, sizeof line, "Recorded picture taken at %s, %ld s %s the time asked for (%s):", taken,
+                     off < 0 ? -off : off, off < 0 ? "before" : "after", asked);
+        }
+        add_text(content, line);
+        if (add_picture(content, jpeg, frame.length)) {
+            shown++;
+            last_ms = frame.t_ms;
+        } else {
+            add_text(content, "This picture could not be sent: masking faces failed or memory ran out. Try again.");
+        }
+        free(jpeg);
+    }
+    if (shown == 0) {
+        add_text(content, "No pictures. list_recordings shows which minutes have video.");
+    }
+    return tool_result(content, shown == 0);
+}
+
+/* The camera's own address as the client wrote it, for links. */
+static void base_url(httpd_req_t *req, char *dst, size_t cap) {
+    char host[80];
+    dst[0] = '\0';
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof host) == ESP_OK && host[0] &&
+        strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]") == strlen(host)) {
+        snprintf(dst, cap, "http://%s", host);
+    }
+}
+
+static cJSON *clip_tool(httpd_req_t *req, cJSON *arguments) {
+    time_t start, end;
+    cJSON *error = card_not_ready();
+    error = error ? error : past_range(arguments, time(NULL), &start, &end);
+    if (error) {
+        return error;
+    }
+    char from[40], to[40], base[96], url[240];
+    utc_stamp(from, sizeof from, start);
+    utc_stamp(to, sizeof to, end);
+    base_url(req, base, sizeof base);
+    snprintf(url, sizeof url, "%s/api/v1/clip.mjpg?from=%s&to=%s", base, from, to);
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "clip_url", url);
+    cJSON_AddStringToObject(body, "how",
+                            "GET it with the same Authorization header as this MCP connection. The body is JPEG "
+                            "pictures back to back; ffmpeg -f mjpeg reads it. To look at the video without "
+                            "downloading it, use inspect_window.");
+    char *printed = cJSON_PrintUnformatted(body);
+    cJSON *result = printed ? tool_result(text_content(printed), false) : tool_error("out of memory");
+    free(printed);
+    cJSON_Delete(body);
+    return result;
+}
+
+static cJSON *live_tool(void) {
+    uint8_t *jpeg = heap_caps_malloc(120 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t jpeg_len = 0;
+    if (!jpeg || !cambot_recorder_peek_jpeg(jpeg, 120 * 1024, &jpeg_len) || jpeg_len == 0) {
+        free(jpeg);
+        SemaphoreHandle_t lock = cambot_recorder_lock();
+        if (!lock || xSemaphoreTake(lock, pdMS_TO_TICKS(200)) != pdTRUE) {
+            return tool_error("camera busy");
+        }
+        camera_fb_t *frame = esp_camera_fb_get();
+        /* Copy out and let the sensor go before masking. */
+        jpeg = frame ? heap_caps_malloc(frame->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        if (jpeg) {
+            memcpy(jpeg, frame->buf, frame->len);
+            jpeg_len = frame->len;
+        }
+        if (frame) {
+            esp_camera_fb_return(frame);
+        }
+        xSemaphoreGive(lock);
+        if (!jpeg) {
+            return tool_error("no frame");
+        }
+    }
+    cJSON *content = cJSON_CreateArray();
+    bool ok = add_picture(content, jpeg, jpeg_len);
+    free(jpeg);
+    if (!ok) {
+        cJSON_Delete(content);
+        return tool_error("privacy=dropped");
+    }
+    return tool_result(content, false);
+}
+
+static cJSON *call_tool(httpd_req_t *req, const char *name, cJSON *arguments) {
     if (strcmp(name, "get_status") == 0) {
-        char body[192];
-        snprintf(body, sizeof body, "{\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\"}",
-                 cambot_time_synced() ? "true" : "false", cambot_sd_ready() ? "true" : "false",
-                 cambot_sd_ready() ? "ok" : "none");
-        return tool_result(text_content(body), false);
+        return status_tool();
     }
     if (strcmp(name, "make_clip") == 0) {
-        const char *from = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "from"));
-        const char *to = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "to"));
-        if (!from || !to) {
-            return tool_result(text_content("invalid params"), true);
-        }
-        char body[256];
-        snprintf(body, sizeof body, "{\"clip_url\":\"/api/v1/clip.mjpg?from=%s&to=%s\"}", from, to);
-        return tool_result(text_content(body), false);
+        return clip_tool(req, arguments);
     }
     if (strcmp(name, "list_recordings") == 0) {
-        const char *from = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "from"));
-        const char *to = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "to"));
-        time_t start, end, now = time(NULL);
-        if (!from || !to || !cambot_parse_bound(from, now, &start) || !cambot_parse_bound(to, now, &end)) {
-            return tool_result(text_content("[]"), true);
-        }
-        char *printed = recordings_json(start, end);
-        cJSON *result = tool_result(text_content(printed ? printed : "[]"), false);
-        free(printed);
-        return result;
+        return recordings_tool(arguments);
+    }
+    if (strcmp(name, "inspect_window") == 0) {
+        return inspect_tool(arguments);
+    }
+    if (strcmp(name, "get_live_frame") == 0) {
+        return live_tool();
     }
     if (strcmp(name, "search_index") == 0) {
         const char *query = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "query"));
@@ -462,59 +788,13 @@ static cJSON *call_tool(const char *name, cJSON *arguments) {
         /* One short page. The registrar walks these; the live view is served between calls. */
         char *printed = cambot_index_read_page(cursor ? cursor : "", limit);
         if (!printed) {
-            return tool_result(text_content("index page failed"), true);
+            return tool_error("index page failed");
         }
         cJSON *result = tool_result(text_content(printed), false);
         free(printed);
         return result;
     }
-    if (strcmp(name, "get_live_frame") == 0 || strcmp(name, "inspect_window") == 0) {
-        uint8_t *jpeg = heap_caps_malloc(120 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        size_t jpeg_len = 0;
-        if (!jpeg || !cambot_recorder_peek_jpeg(jpeg, 120 * 1024, &jpeg_len) || jpeg_len == 0) {
-            free(jpeg);
-            SemaphoreHandle_t lock = cambot_recorder_lock();
-            if (!lock || xSemaphoreTake(lock, pdMS_TO_TICKS(200)) != pdTRUE) {
-                return tool_result(text_content("camera busy"), true);
-            }
-            camera_fb_t *frame = esp_camera_fb_get();
-            /* Copy out and let the sensor go before masking. */
-            jpeg = frame ? heap_caps_malloc(frame->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-            if (jpeg) {
-                memcpy(jpeg, frame->buf, frame->len);
-                jpeg_len = frame->len;
-            }
-            if (frame) {
-                esp_camera_fb_return(frame);
-            }
-            xSemaphoreGive(lock);
-            if (!jpeg) {
-                return tool_result(text_content("no frame"), true);
-            }
-        }
-        cambot_privacy_frame_t safe;
-        if (cambot_privacy_filter(jpeg, jpeg_len, &safe) != ESP_OK) {
-            free(jpeg);
-            return tool_result(text_content("privacy=dropped"), true);
-        }
-        size_t cap = 0;
-        mbedtls_base64_encode(NULL, 0, &cap, safe.jpeg, safe.len);
-        unsigned char *encoded = malloc(cap + 1);
-        cJSON *content = cJSON_CreateArray();
-        if (encoded && mbedtls_base64_encode(encoded, cap, &cap, safe.jpeg, safe.len) == 0) {
-            encoded[cap] = '\0';
-            cJSON *block = cJSON_CreateObject();
-            cJSON_AddStringToObject(block, "type", "image");
-            cJSON_AddStringToObject(block, "mimeType", "image/jpeg");
-            cJSON_AddStringToObject(block, "data", (char *)encoded);
-            cJSON_AddItemToArray(content, block);
-        }
-        free(encoded);
-        cambot_privacy_done(&safe);
-        free(jpeg);
-        return tool_result(content, false);
-    }
-    return tool_result(text_content("unknown tool"), true);
+    return tool_error("unknown tool");
 }
 
 static esp_err_t mcp_post(httpd_req_t *req) {
@@ -551,7 +831,10 @@ static esp_err_t mcp_post(httpd_req_t *req) {
         cJSON_AddStringToObject(info, "name", "cambot");
         cJSON_AddStringToObject(info, "version", "0.1.0");
         cJSON_AddItemToObject(result, "serverInfo", info);
+        cJSON_AddStringToObject(result, "instructions", INSTRUCTIONS);
         cJSON_AddItemToObject(response, "result", result);
+    } else if (method && strcmp(method, "ping") == 0) {
+        cJSON_AddItemToObject(response, "result", cJSON_CreateObject());
     } else if (method && strcmp(method, "tools/list") == 0) {
         cJSON *result = cJSON_CreateObject();
         cJSON *tools = cJSON_Parse(TOOLS);
@@ -561,7 +844,7 @@ static esp_err_t mcp_post(httpd_req_t *req) {
         cJSON *params = cJSON_GetObjectItem(message, "params");
         const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(params, "name"));
         cJSON *arguments = cJSON_GetObjectItem(params, "arguments");
-        cJSON_AddItemToObject(response, "result", call_tool(name ? name : "", arguments));
+        cJSON_AddItemToObject(response, "result", call_tool(req, name ? name : "", arguments));
     } else {
         cJSON *error = cJSON_CreateObject();
         cJSON_AddNumberToObject(error, "code", -32601);

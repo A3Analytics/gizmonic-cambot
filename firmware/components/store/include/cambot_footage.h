@@ -61,3 +61,12 @@ typedef bool (*cambot_footage_fn)(const cambot_footage_frame_t *frame, void *ctx
  * order. Skips files it cannot read and counts them in the report. */
 void cambot_footage_each(const char *rec, uint64_t from_ms, uint64_t to_ms, cambot_footage_fn fn, void *ctx,
                          cambot_footage_report_t *report);
+
+/* The minutes with video from from_ms to to_ms, oldest first, as Unix ms.
+ * Reads folder listings, not the minute files, so it also finds video from
+ * before the last restart. Stops at cap; returns how many were written. */
+int cambot_footage_minutes(const char *rec, uint64_t from_ms, uint64_t to_ms, uint64_t *minutes, int cap,
+                           cambot_footage_report_t *report);
+
+/* The start (Unix ms) of the oldest dated video on the card; 0 for none. */
+uint64_t cambot_footage_oldest(const char *rec, cambot_footage_report_t *report);

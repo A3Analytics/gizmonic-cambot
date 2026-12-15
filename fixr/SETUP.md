@@ -410,10 +410,10 @@ into the file. Export `CAMBOT_TOKEN` (S7) in the shell that launches the editor.
 It is an API token (`cbt_...`), not the camera password: the camera never
 accepts its password as a Bearer value.
 
-**Expect:** the editor lists tools such as `search_index`, `read_index_page` and
-`make_clip`. Test it by asking the agent: *"Using cambot-ab12, what were the
-last captions?"* `inspect_window` returns the current picture whatever window
-you give it; for a past moment, use `make_clip` or the companion's Timeline.
+**Expect:** the editor lists tools such as `get_status`, `inspect_window` and
+`make_clip`. Test it by asking the agent: *"Using cambot-ab12, what did it see
+five minutes ago?"* The agent should show recorded pictures with the times they
+were taken. Captions (`search_index`) exist only while indexing is on.
 
 ## 9. Troubleshooting
 

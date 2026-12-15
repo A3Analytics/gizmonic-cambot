@@ -190,6 +190,29 @@ int main(void) {
         fclose(held[--n]);
     }
     assert(near(T0 + 34 * S) == CAMBOT_FOOTAGE_FOUND);
+
+    /* Minutes on the card, whatever the camera remembers since it started. */
+    uint64_t minutes[400];
+    uint64_t old = T0 - 48 * HOUR;
+    assert(cambot_footage_minutes(rec, old, old + 9 * MIN, minutes, 400, &report) == 10);
+    assert(minutes[0] == old && minutes[9] == old + 9 * MIN && report.opened == 0);
+    assert(cambot_footage_minutes(rec, old + 30 * S, old + 90 * S, minutes, 400, &report) == 2);
+    assert(minutes[0] == old);
+    assert(cambot_footage_minutes(rec, old, old + 10 * HOUR, minutes, 400, &report) == 300);
+    assert(cambot_footage_minutes(rec, old, old + 10 * HOUR, minutes, 7, &report) == 7);
+    assert(cambot_footage_minutes(rec, T0 - 20 * HOUR, T0 - 19 * HOUR, minutes, 400, &report) == 0);
+    assert(report.errors == 0);
+    assert(cambot_footage_oldest(rec, &report) == old && report.errors == 0);
+    /* A re-dated file counts for every minute it spans. */
+    uint64_t lost = T0 - 60 * HOUR + 20 * S;
+    path_of(path, sizeof path, lost, REDATED_IDX);
+    for (uint64_t s = 0; s < 150; s++) {
+        add(path, lost + s * S, 0, 100);
+    }
+    assert(cambot_footage_minutes(rec, lost - 5 * MIN, lost + 5 * MIN, minutes, 400, &report) == 3);
+    assert(minutes[0] == T0 - 60 * HOUR && minutes[2] == T0 - 60 * HOUR + 2 * MIN);
+    assert(cambot_footage_oldest(rec, &report) == lost);
+    assert(cambot_footage_oldest("no-such-folder", &report) == 0 && report.errors == 0);
     puts("footage ok");
     return 0;
 }

@@ -923,12 +923,11 @@ the shell that launches the editor. It is an API token
 (<code>cbt_...</code>), not the camera password: the camera never
 accepts its password as a Bearer value.</p>
 <p><strong>Expect:</strong> the editor lists tools such as
-<code>search_index</code>, <code>read_index_page</code> and
+<code>get_status</code>, <code>inspect_window</code> and
 <code>make_clip</code>. Test it by asking the agent: <em>“Using
-cambot-ab12, what were the last captions?”</em>
-<code>inspect_window</code> returns the current picture whatever window
-you give it; for a past moment, use <code>make_clip</code> or the
-companion’s Timeline.</p>
+cambot-ab12, what did it see five minutes ago?”</em> The agent should
+show recorded pictures with the times they were taken. Captions
+(<code>search_index</code>) exist only while indexing is on.</p>
 <h2 id="troubleshooting">9. Troubleshooting</h2>
 <h3 id="forgotten-camera-password">Forgotten camera password ⚠</h3>
 <p>The password cannot be read back, but someone at the camera can set a

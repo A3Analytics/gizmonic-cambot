@@ -203,10 +203,10 @@ tool's name, description and input schema, as listed under `x-mcp-tools` in
 | Tool | Purpose |
 |---|---|
 | `get_status` | Camera / storage snapshot |
-| `list_recordings` | Minutes that exist in a range |
+| `list_recordings` | Minutes with video on the card in a range |
 | `search_index` | Search the **RAM recent** index window |
 | `read_index_page` | Page deeper history from the card |
-| `inspect_window` | Meant to return pictures from a time window. Today it ignores the window and returns the current frame |
+| `inspect_window` | Up to 6 recorded pictures from a time window, each with the time it was taken |
 | `make_clip` | Clip URL (`clip.mjpg`) |
 | `get_live_frame` | Current JPEG |
 

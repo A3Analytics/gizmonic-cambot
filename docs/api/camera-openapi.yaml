@@ -1292,29 +1292,38 @@ components:
                   data: {type: string, contentEncoding: base64, description: A masked JPEG.}
 # The MCP tools. tools/list returns the same names and input schemas. The text
 # a tool returns is JSON in a text content block unless said otherwise.
+# initialize returns "instructions" that tell an agent how to use them, and the
+# tool descriptions on the camera say more than the ones here. Times are
+# ISO 8601 UTC, "now", or relative such as -90s, -10m, -2h. A time that cannot
+# be read, or is in the future, is an isError that says so.
 x-mcp-tools:
   get_status:
-    description: Clock, recording and SD state.
+    description: The camera's clock, whether it is recording, how far back its video goes, and whether indexing is on.
     inputSchema: {type: object, properties: {}}
-    result: 'text: {"time_synced":bool,"recording":bool,"sd":"ok"|"none"}'
+    result: >-
+      text: {"time_synced":bool,"now_utc","now_local","recording":bool,"sd":"ok"|"none","oldest_video","indexing":bool,"faces_masked":bool}.
+      now_utc and now_local are left out until the clock is set, oldest_video when the card has no dated video.
+      recording is true when a frame was stored in this minute or the last.
   list_recordings:
-    description: Minutes with frames between two times.
+    description: The minutes that have video on the card between two times, oldest first, at most the latest 720.
     inputSchema:
       type: object
       required: [from, to]
       properties:
-        from: {type: string, description: Start (ISO 8601 UTC or relative such as -1h)}
-        to: {type: string, description: End (ISO 8601 UTC or now)}
-    result: 'text: JSON array of {"minute","frames"}; isError with "[]" for bad bounds.'
+        from: {type: string, description: Start}
+        to: {type: string, description: End}
+    result: >-
+      text: JSON array of {"minute","frames"}. Read from the card, so it includes video from before a restart;
+      frames is left out for those minutes.
   search_index:
-    description: Search recent index records held in RAM (the card is not scanned).
+    description: Search recent index records held in RAM (the card is not scanned). Finds nothing while indexing is off.
     inputSchema:
       type: object
       properties:
         query: {type: string, description: Words to look for in captions and watch answers}
     result: text, JSON array of index records. TBV ranking and limit.
   read_index_page:
-    description: One page of index records from the card, for the registrar's walk.
+    description: One page of index records from the card, for copying the whole index.
     inputSchema:
       type: object
       properties:
@@ -1322,22 +1331,28 @@ x-mcp-tools:
         limit: {type: integer, minimum: 1, default: 40}
     result: text, JSON page with records and the next cursor. TBV shape.
   inspect_window:
-    description: A masked picture for a time window. TBV - today it returns the current live frame, like get_live_frame; the window arguments are ignored.
+    description: >-
+      Recorded pictures from the card, spread evenly from from to to. With from alone, the one picture nearest that
+      time. Never returns the live picture.
     inputSchema:
       type: object
+      required: [from]
       properties:
-        from: {type: string}
-        to: {type: string}
-    result: image content, masked JPEG.
+        from: {type: string, description: Start}
+        to: {type: string, description: End. Leave out for one picture.}
+        count: {type: integer, minimum: 1, maximum: 6, default: 4}
+    result: >-
+      For each picture a text block with the time it was taken, then image content (masked JPEG). A time with no video
+      within 60 s gets a text block saying so; isError when there is no picture at all.
   make_clip:
-    description: A URL for a masked MJPEG clip of a time range.
+    description: A link to a masked MJPEG clip of a time range, for a program or a person to download.
     inputSchema:
       type: object
       required: [from, to]
       properties:
-        from: {type: string}
-        to: {type: string}
-    result: 'text: {"clip_url":"/api/v1/clip.mjpg?from=...&to=..."}'
+        from: {type: string, description: Start}
+        to: {type: string, description: End}
+    result: 'text: {"clip_url":"http://<host>/api/v1/clip.mjpg?from=...&to=...","how"}. The link needs the same Authorization header.'
   get_live_frame:
     description: The current masked frame.
     inputSchema: {type: object, properties: {}}

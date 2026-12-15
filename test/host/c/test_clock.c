@@ -35,6 +35,14 @@ int main(void) {
     assert(parse("-5") == -1);
     assert(parse("-5w") == -1);
     assert(parse(NULL) == -1);
+
+    time_t at[6];
+    assert(cambot_spread_times(NOW, NOW + 90, 4, at) == 4);
+    assert(at[0] == NOW && at[1] == NOW + 30 && at[2] == NOW + 60 && at[3] == NOW + 90);
+    assert(cambot_spread_times(NOW, NOW + 90, 1, at) == 1 && at[0] == NOW);
+    /* Shorter than the count: no second twice. */
+    assert(cambot_spread_times(NOW, NOW + 2, 6, at) == 3 && at[2] == NOW + 2);
+    assert(cambot_spread_times(NOW, NOW, 4, at) == 1 && at[0] == NOW);
     puts("clock ok");
     return 0;
 }

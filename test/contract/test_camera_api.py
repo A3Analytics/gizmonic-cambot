@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import re
+from datetime import datetime
+
+import pytest
 
 SECRET_WORDS = re.compile(rb"token|password|api_key|ssid|\"ip\"|caption|openai|anthropic", re.I)
 
@@ -79,3 +84,40 @@ def test_mcp_tools_list_matches_the_spec(authed, spec, validate):
         assert got.get("type") == "object", name
         assert sorted(got.get("properties", {})) == sorted(want.get("properties", {})), name
         assert sorted(got.get("required", [])) == sorted(want.get("required", [])), name
+
+
+def call(authed, tool, arguments=None):
+    reply = authed.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": tool, "arguments": arguments or {}}})
+    assert reply.status == 200
+    return reply.json()["result"]
+
+
+def test_mcp_tells_a_new_agent_how_to_look_back(authed):
+    reply = authed.request("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    assert "inspect_window" in reply.json()["result"]["instructions"]
+
+
+def test_inspect_window_returns_the_past_and_never_the_present(authed, validate):
+    minutes = json.loads(call(authed, "list_recordings", {"from": "-30m", "to": "-2m"})["content"][0]["text"])
+    if not minutes:
+        pytest.skip("no video from 2 to 30 minutes ago")
+    minute = minutes[0]["minute"][:16]
+    result = call(authed, "inspect_window", {"from": minute + ":00Z"})
+    validate(result, "ToolResult")
+    assert not result["isError"]
+    label, picture = result["content"]
+    taken = datetime.fromisoformat(label["text"].split("taken at ")[1][:20].replace("Z", "+00:00"))
+    asked = datetime.fromisoformat(minute + ":00+00:00")
+    assert abs((taken - asked).total_seconds()) <= 60
+    assert base64.b64decode(picture["data"]).startswith(b"\xff\xd8")
+
+
+@pytest.mark.parametrize("arguments", [
+    {}, {"from": "yesterday"}, {"from": "2001-01-01T00:00:00Z"}, {"from": "2099-01-01T00:00:00Z"},
+    {"from": "-1m", "to": "-2m"}, {"from": "-2m", "to": "-1m", "count": 99},
+])
+def test_inspect_window_says_so_when_there_is_no_picture(authed, arguments):
+    result = call(authed, "inspect_window", arguments)
+    assert result["isError"]
+    assert all(block["type"] == "text" for block in result["content"])

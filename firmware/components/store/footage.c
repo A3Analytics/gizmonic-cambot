@@ -384,3 +384,142 @@ void cambot_footage_each(const char *rec, uint64_t from_ms, uint64_t to_ms, camb
         }
     }
 }
+
+/* ---- what is on the card ---- */
+
+/* The start of a minute's index file, from its name; 0 for any other name. */
+static uint64_t minute_start(const char *name) {
+    int y, mo, d, h, mi, end = 0;
+    if (sscanf(name, "%4d-%2d-%2dT%2d-%2d-00Z.idx%n", &y, &mo, &d, &h, &mi, &end) != 5 || end == 0 ||
+        name[end] != '\0' || y < 1970 || mo < 1 || mo > 12 || d < 1) {
+        return 0;
+    }
+    return (uint64_t)(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60) * 1000;
+}
+
+/* Calls fn with each name in a folder. An absent folder is empty, not an error. */
+static void each_name(const char *path, void (*fn)(const char *name, void *ctx), void *ctx,
+                      cambot_footage_report_t *report) {
+    errno = 0;
+    DIR *dir = opendir(path);
+    if (!dir) {
+        if (!absent(errno)) {
+            note_error(report, path, errno);
+        }
+        return;
+    }
+    while (true) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno != 0) {
+                note_error(report, path, errno);
+            }
+            break;
+        }
+        fn(entry->d_name, ctx);
+    }
+    closedir(dir);
+}
+
+typedef struct {
+    uint64_t hour_ms;
+    uint64_t seen; /* bit n: minute n of the hour has video */
+} hour_minutes_t;
+
+static void mark_minute(const char *name, void *ctx) {
+    hour_minutes_t *hour = ctx;
+    uint64_t start = minute_start(name);
+    if (start >= hour->hour_ms && start < hour->hour_ms + HOUR_MS) {
+        hour->seen |= 1ULL << ((start - hour->hour_ms) / MINUTE_MS);
+    }
+}
+
+/* The last frame's time in a re-dated file; its start when that fails. */
+static uint64_t redated_end(const char *rec, segment_t seg, cambot_footage_report_t *report) {
+    char path[CAMBOT_FOOTAGE_PATH];
+    record_t last = {0};
+    FILE *idx = open_idx(rec, seg, path, sizeof path, report);
+    if (!idx) {
+        return seg.start_ms;
+    }
+    long count = record_count(idx);
+    bool ok = count > 0 && read_at(idx, count - 1, &last);
+    fclose(idx);
+    return ok && last.t_ms > seg.start_ms ? last.t_ms : seg.start_ms;
+}
+
+int cambot_footage_minutes(const char *rec, uint64_t from_ms, uint64_t to_ms, uint64_t *minutes, int cap,
+                           cambot_footage_report_t *report) {
+    memset(report, 0, sizeof *report);
+    if (to_ms < from_ms) {
+        return 0;
+    }
+    segment_t redated[REDATED_MAX];
+    uint64_t ends[REDATED_MAX];
+    int extra = find_redated(rec, from_ms, to_ms, redated, REDATED_MAX, report);
+    for (int i = 0; i < extra; i++) {
+        ends[i] = redated_end(rec, redated[i], report);
+    }
+    int count = 0;
+    uint64_t first = from_ms - from_ms % MINUTE_MS;
+    for (uint64_t hour = from_ms - from_ms % HOUR_MS; hour <= to_ms && count < cap; hour += HOUR_MS) {
+        char path[CAMBOT_FOOTAGE_PATH];
+        hour_minutes_t found = {.hour_ms = hour};
+        hour_path(path, sizeof path, rec, hour);
+        each_name(path, mark_minute, &found, report);
+        for (int m = 0; m < 60 && count < cap; m++) {
+            uint64_t minute = hour + (uint64_t)m * MINUTE_MS;
+            bool have = (found.seen >> m) & 1;
+            for (int i = 0; !have && i < extra; i++) {
+                have = redated[i].start_ms < minute + MINUTE_MS && ends[i] >= minute;
+            }
+            if (have && minute >= first && minute <= to_ms) {
+                minutes[count++] = minute;
+            }
+        }
+    }
+    return count;
+}
+
+/* The smallest name of a fixed shape: a digit first and exactly len long. */
+typedef struct {
+    size_t len;
+    char name[16];
+} smallest_t;
+
+static void keep_smallest(const char *name, void *ctx) {
+    smallest_t *best = ctx;
+    if (strlen(name) == best->len && name[0] >= '0' && name[0] <= '9' &&
+        (best->name[0] == '\0' || strcmp(name, best->name) < 0)) {
+        snprintf(best->name, sizeof best->name, "%s", name);
+    }
+}
+
+static void keep_earliest(const char *name, void *ctx) {
+    uint64_t *best = ctx;
+    uint64_t start = minute_start(name);
+    start = start ? start : redated_start(name);
+    if (start && (*best == 0 || start < *best)) {
+        *best = start;
+    }
+}
+
+uint64_t cambot_footage_oldest(const char *rec, cambot_footage_report_t *report) {
+    char path[CAMBOT_FOOTAGE_PATH];
+    smallest_t day = {.len = 10}, hour = {.len = 2};
+    uint64_t start = 0;
+    memset(report, 0, sizeof *report);
+    each_name(rec, keep_smallest, &day, report);
+    if (day.name[0] == '\0') {
+        return 0;
+    }
+    snprintf(path, sizeof path, "%s/%s", rec, day.name);
+    each_name(path, keep_smallest, &hour, report);
+    if (hour.name[0] == '\0') {
+        return 0;
+    }
+    snprintf(path, sizeof path, "%s/%s/%s", rec, day.name, hour.name);
+    each_name(path, keep_earliest, &start, report);
+    return start;
+}

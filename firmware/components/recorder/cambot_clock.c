@@ -90,3 +90,14 @@ bool cambot_parse_bound(const char *text, time_t now, time_t *out) {
     }
     return parse_rfc3339(text, out);
 }
+
+int cambot_spread_times(time_t start, time_t end, int count, time_t *out) {
+    int used = 0;
+    for (int i = 0; i < count; i++) {
+        time_t at = count > 1 ? start + (time_t)((int64_t)(end - start) * i / (count - 1)) : start;
+        if (used == 0 || at > out[used - 1]) {
+            out[used++] = at;
+        }
+    }
+    return used;
+}
