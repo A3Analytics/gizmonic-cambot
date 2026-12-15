@@ -6,6 +6,7 @@
 
 const POLL_MS = 2000;       // live view refresh (mvp-requirements F-11)
 const STALE_MS = 8000;      // older than this: show the frame as stale
+const SLOW_MS = 4000;       // a frame request this slow: say the camera may be busy
 const HEADERS = { "X-Cambot-Client": "1" };
 
 const $ = (id) => document.getElementById(id);
@@ -14,7 +15,12 @@ const state = {
   cameras: [],
   selected: localStorage.getItem("cambot.selected") || "",
   page: localStorage.getItem("cambot.page") === "timeline" ? "timeline" : "live",
-  live: { timer: 0, url: "", lastOk: 0, inFlight: false, token: 0 },
+  live: {
+    timer: 0, url: "", lastOk: 0, inFlight: false, token: 0,
+    // The user paused the live view (kept across reloads); the camera then
+    // gets no frame requests from this page.
+    paused: localStorage.getItem("cambot.livePaused") === "1",
+  },
 };
 
 function cameraBase(id) {
@@ -166,10 +172,20 @@ function startLive(cam) {
   $("frame").hidden = true;
   $("privacy-pill").hidden = true;
   $("updated").textContent = "";
+  $("frame-wrap").classList.remove("preempted");
+  showPauseButton();
+  if (live.paused) return showUserPaused();
   showFrameState("Connecting…");
+  runLive(cam);
+}
+
+function runLive(cam) {
+  const live = state.live;
+  live.token += 1;
   const token = live.token;
   const tick = async () => {
     if (token !== live.token) return;
+    // A hidden tab pulls nothing, so the camera does no work for it.
     if (document.visibilityState === "visible") await fetchFrame(cam, token);
     if (token === live.token) live.timer = setTimeout(tick, POLL_MS);
   };
@@ -182,11 +198,73 @@ function stopLive() {
   clearTimeout(live.timer);
 }
 
+// ---- pause / resume ----------------------------------------------------
+
+function setLivePaused(paused) {
+  const live = state.live;
+  live.paused = paused;
+  localStorage.setItem("cambot.livePaused", paused ? "1" : "0");
+  showPauseButton();
+  const cam = state.cameras.find((c) => c.id === state.selected);
+  if (!cam || state.page !== "live") return;
+  if (paused) {
+    stopLive();
+    showUserPaused();
+  } else {
+    $("frame-wrap").classList.remove("paused");
+    showFrameState(live.lastOk ? "" : "Connecting…");
+    runLive(cam);
+  }
+}
+
+function showPauseButton() {
+  const btn = $("live-pause");
+  btn.textContent = state.live.paused ? "Resume live view" : "Pause live view";
+  btn.setAttribute("aria-pressed", String(state.live.paused));
+}
+
+function showUserPaused() {
+  $("frame-wrap").classList.add("paused");
+  $("frame-wrap").classList.remove("preempted");
+  showFrameState("Live view paused", { resume: true });
+}
+
+// What the camera named in its "paused" reply (X-Cambot-Live: paused).
+const BUSY_WITH = {
+  frame: "a recorded picture",
+  clip: "a clip",
+  noul_test: "a noul test",
+  mcp: "an assistant or history-sync request",
+};
+
+function preemptedMessage(request) {
+  const what = BUSY_WITH[request || ""];
+  return "Live view paused while the camera answers another request" +
+    (what ? ` (${what})` : "") + ". It resumes on its own.";
+}
+
 async function fetchFrame(cam, token) {
   const live = state.live;
+  // The camera answers one slow request at a time; older firmware cannot say
+  // it is busy, so a long wait gets a message instead of a frozen picture.
+  const slow = setTimeout(() => {
+    if (token === live.token && live.lastOk) {
+      showFrameState("Waiting for the camera. It may be busy with another request.");
+    }
+  }, SLOW_MS);
   try {
     const resp = await fetch(`${cameraBase(cam.id)}/api/v1/frame.jpg`, { headers: HEADERS, cache: "no-store" });
     if (token !== live.token) return;
+    if (resp.status === 503 && resp.headers.get("X-Cambot-Live") === "paused") {
+      // Another request has priority on the camera; poll again as usual.
+      let data = {};
+      try { data = await resp.json(); } catch { /* body not JSON */ }
+      if (token !== live.token) return;
+      $("frame-wrap").classList.add("preempted");
+      showFrameState(preemptedMessage(data.request));
+      setOnline(cam.id, true);
+      return;
+    }
     if (!resp.ok) {
       let message = `The camera answered HTTP ${resp.status}.`;
       try { message = (await resp.json()).error || message; } catch { /* body not JSON */ }
@@ -201,15 +279,19 @@ async function fetchFrame(cam, token) {
     if (live.url) URL.revokeObjectURL(live.url);
     live.url = url;
     live.lastOk = Date.now();
+    $("frame-wrap").classList.remove("preempted");
     showPrivacy(resp.headers.get("X-Cambot-Privacy"));
     showFrameState("");
     setOnline(cam.id, true);
   } catch (err) {
     if (token !== live.token) return;
     setOnline(cam.id, false);
+    $("frame-wrap").classList.remove("preempted");
     showFrameState(live.lastOk ? "Not answering. Showing the last frame." : err.message);
+  } finally {
+    clearTimeout(slow);
+    if (token === live.token) updateAge();
   }
-  updateAge();
 }
 
 function setOnline(id, online) {
@@ -220,10 +302,10 @@ function setOnline(id, online) {
   }
 }
 
-function showFrameState(message) {
-  const el = $("frame-state");
-  el.textContent = message;
-  el.hidden = !message;
+function showFrameState(message, { resume = false } = {}) {
+  $("frame-state-text").textContent = message;
+  $("live-resume").hidden = !resume;
+  $("frame-state").hidden = !message;
 }
 
 const PRIVACY = {
@@ -592,6 +674,8 @@ function init() {
   $("forget-camera").addEventListener("click", forget);
   $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });
+  $("live-pause").addEventListener("click", () => setLivePaused(!state.live.paused));
+  $("live-resume").addEventListener("click", () => setLivePaused(false));
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => showPage(tab.dataset.page));
   }

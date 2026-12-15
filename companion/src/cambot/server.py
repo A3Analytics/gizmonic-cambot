@@ -87,6 +87,7 @@ class CompanionServer(ThreadingHTTPServer):
         self.syncer = Syncer(store, self.history)
         self.clip_tickets: dict[str, dict] = {}
         self.camera_locks: dict[str, threading.Lock] = {}
+        self.camera_busy: dict[str, str] = {}   # camera id -> "frame" or "clip" while the lock is held
         self._locks_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
         if sync:
@@ -97,6 +98,12 @@ class CompanionServer(ThreadingHTTPServer):
         both scan the card on the camera's only HTTP task."""
         with self._locks_lock:
             return self.camera_locks.setdefault(camera_id, threading.Lock())
+
+    def busy_with(self, camera_id: str) -> str:
+        """"frame" or "clip" while this companion holds the camera for one,
+        else "". The live view gives way meanwhile (see _proxy)."""
+        lock = self.camera_locks.get(camera_id)
+        return self.camera_busy.get(camera_id, "") if lock and lock.locked() else ""
 
     def server_close(self) -> None:
         self.syncer.stop()
@@ -474,6 +481,7 @@ class Handler(BaseHTTPRequestHandler):
         lock = self.server.camera_lock(camera_id)
         if not lock.acquire(timeout=2.0):
             return self._error(409, "The camera is still busy with the last picture or clip.", "busy")
+        self.server.camera_busy[camera_id] = "frame"
         try:
             resp = camera.request(cam.host, f"/api/v1/frame/{iso(when)}", token=self._credential(cam),
                                   timeout=30.0)
@@ -529,6 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         lock = self.server.camera_lock(cam.id)
         if not lock.acquire(timeout=2.0):
             return self._error(409, "The camera is still busy with another picture or clip.")
+        self.server.camera_busy[cam.id] = "clip"
         try:
             path = f"/api/v1/clip.mjpg?from={iso(info['from'])}&to={iso(info['to'])}"
             try:
@@ -597,6 +606,16 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if body is None:
                 return self._error(413, "Request too large.")
+        busy = self.server.busy_with(camera_id) if path == "/api/v1/frame.jpg" else ""
+        if busy:
+            # This companion is reading a recorded picture or clip from the
+            # camera: the live view gives way, as the firmware does (and older
+            # firmware, which cannot say so, would only stall).
+            return self._send(503, json.dumps({
+                "error": "Live view paused while the camera answers another request.",
+                "live": "paused", "reason": "request", "request": busy, "waiting": 1,
+            }).encode(), "application/json",
+                {"X-Cambot-Live": "paused", "Retry-After": "1"})
         target = path + ("?" + query if query else "")
         try:
             resp = camera.request(

@@ -5,7 +5,9 @@ It answers the routes the companion reads, shaped like the firmware in
 `firmware/components/recorder/` (13 Dec 2026):
 
 - GET /api/v1/ping, /health, /api/v1/health, /status, /indexing, /jev,
-  /frame.jpg, /orientation (enough for the live view)
+  /frame.jpg, /orientation (enough for the live view). While a recorded
+  frame or a clip is in progress, /frame.jpg answers 503 with
+  X-Cambot-Live: paused, as the firmware's live view gives way to them
 - GET /api/v1/recordings?from=&to=  minutes with frames, last 720 minutes only
 - GET /api/v1/index/latest         204 when nothing is indexed
 - GET /api/v1/frame/<ISO>          a JPEG of the nearest frame, or 404
@@ -20,6 +22,7 @@ Run it on its own to try the UI against it:
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -169,6 +172,9 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
     seen: list[tuple[str, str]] = []
     real_jpegs = False
     clip_delay = 0.0
+    frame_delay = 0.0
+    busy: list[str] = []      # slow requests in progress, oldest first (firmware: cambot_busy)
+    busy_lock = threading.Lock()
 
     def log_message(self, *args):
         pass
@@ -185,6 +191,19 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
 
     def _authed(self):
         return self.headers.get("Authorization") == "Bearer " + TOKEN
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _slow(label):
+        """Mark a slow request in progress, like the firmware's httpwork task."""
+        cls = FakeHistoryCamera
+        with cls.busy_lock:
+            cls.busy.append(label)
+        try:
+            yield
+        finally:
+            with cls.busy_lock:
+                cls.busy.remove(label)
 
     def handle_one_request(self):
         if FakeHistoryCamera.offline:
@@ -227,6 +246,19 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
                     if start - start % 60 <= m <= end]
             return self._json(rows)
         if path == "/api/v1/frame.jpg":
+            with cls.busy_lock:
+                busy = list(cls.busy)
+            if busy:
+                body = json.dumps({"error": "Live view paused while the camera answers another request.",
+                                   "live": "paused", "reason": "request", "request": busy[0],
+                                   "waiting": len(busy)}).encode()
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("X-Cambot-Live", "paused")
+                self.send_header("Retry-After", "1")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
             body = jpeg_for(now) if cls.real_jpegs else TINY_JPEG
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
@@ -244,37 +276,48 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
                 return self._send(204, b"", "text/html")
             return self._send(200, last)
         if path.startswith("/api/v1/frame/"):
-            when = parse_bound(unquote(path[len("/api/v1/frame/"):]).removesuffix(".jpg"), now)
-            if when is None:
-                return self._send(400, b"bad time", "text/html")
-            frames = cls.history.frames_between(when - 120, when + 120)
-            if not frames:
-                return self._send(404, b"Nothing matches the given URI", "text/html")
-            best = min(frames, key=lambda t: abs(t - when))
-            body = jpeg_for(best) if cls.real_jpegs else TINY_JPEG
-            self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.send_header("X-Cambot-Privacy", "clear")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            return self.wfile.write(body)
+            with self._slow("frame"):
+                return self._frame_at(path, now)
         if path == "/api/v1/clip.mjpg":
-            start = parse_bound(query.get("from", [""])[0], now)
-            end = parse_bound(query.get("to", [""])[0], now)
-            if start is None or end is None:
-                return self._send(400, b"bad range", "text/html")
-            self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace")
-            self.send_header("Transfer-Encoding", "chunked")
-            self.end_headers()
-            for t in cls.history.frames_between(start, end):
-                body = jpeg_for(t) if cls.real_jpegs else TINY_JPEG
-                self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
-                if cls.clip_delay:
-                    time.sleep(cls.clip_delay)
-            self.wfile.write(b"0\r\n\r\n")
-            return
+            with self._slow("clip"):
+                return self._clip(query, now)
         return self._send(404, b"Nothing matches the given URI", "text/html")
+
+    def _frame_at(self, path, now):
+        cls = FakeHistoryCamera
+        if cls.frame_delay:
+            time.sleep(cls.frame_delay)
+        when = parse_bound(unquote(path[len("/api/v1/frame/"):]).removesuffix(".jpg"), now)
+        if when is None:
+            return self._send(400, b"bad time", "text/html")
+        frames = cls.history.frames_between(when - 120, when + 120)
+        if not frames:
+            return self._send(404, b"Nothing matches the given URI", "text/html")
+        best = min(frames, key=lambda t: abs(t - when))
+        body = jpeg_for(best) if cls.real_jpegs else TINY_JPEG
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("X-Cambot-Privacy", "clear")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return self.wfile.write(body)
+
+    def _clip(self, query, now):
+        cls = FakeHistoryCamera
+        start = parse_bound(query.get("from", [""])[0], now)
+        end = parse_bound(query.get("to", [""])[0], now)
+        if start is None or end is None:
+            return self._send(400, b"bad range", "text/html")
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for t in cls.history.frames_between(start, end):
+            body = jpeg_for(t) if cls.real_jpegs else TINY_JPEG
+            self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
+            if cls.clip_delay:
+                time.sleep(cls.clip_delay)
+        self.wfile.write(b"0\r\n\r\n")
 
     def do_POST(self):
         cls = FakeHistoryCamera
@@ -312,6 +355,8 @@ def reset(time_synced=True, indexing=True, watch=False) -> History:
     cls.seen = []
     cls.real_jpegs = False
     cls.clip_delay = 0.0
+    cls.frame_delay = 0.0
+    cls.busy = []
     return cls.history
 
 
@@ -353,8 +398,11 @@ if __name__ == "__main__":
     parser.add_argument("--indexing-off", action="store_true")
     parser.add_argument("--no-clock", action="store_true")
     parser.add_argument("--empty", action="store_true")
+    parser.add_argument("--clip-delay", type=float, default=0.0,
+                        help="seconds per clip frame, to watch the live view give way")
     args = parser.parse_args()
     hist = reset(time_synced=not args.no_clock, indexing=not args.indexing_off)
+    FakeHistoryCamera.clip_delay = args.clip_delay
     if not args.empty:
         demo_day(hist)
     FakeHistoryCamera.real_jpegs = True

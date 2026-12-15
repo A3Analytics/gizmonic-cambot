@@ -56,6 +56,8 @@
               </select>
             </label>
             <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
+            <button class="btn btn-small" id="live-pause" type="button" aria-pressed="false"
+                    title="Stop pulling frames. The camera then does no face search or Wi-Fi transfer for this view; recording goes on.">Pause live view</button>
             <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
           </div>
         </div>
@@ -63,7 +65,10 @@
         <div class="frame-wrap" id="frame-wrap">
           <img id="frame" alt="Live view from the camera">
           <div class="grid-overlay" id="grid-overlay" hidden></div>
-          <div class="frame-state" id="frame-state" hidden></div>
+          <div class="frame-state" id="frame-state" role="status" hidden>
+            <span id="frame-state-text"></span>
+            <button class="btn btn-small btn-primary" id="live-resume" type="button" hidden>Resume live view</button>
+          </div>
         </div>
 
         <div class="live-status">

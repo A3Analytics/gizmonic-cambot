@@ -31,6 +31,7 @@
 #include "nvs_flash.h"
 #include "cambot_config.h"
 #include "cambot_config_nvs.h"
+#include "cambot_http_work.h"
 #include "cambot_improv_serial.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
@@ -440,6 +441,12 @@ static esp_err_t frame_get(httpd_req_t *req) {
     if (!authorized(req)) {
         httpd_resp_set_status(req, "401 Unauthorized");
         return httpd_resp_sendstr(req, "unauthorized\n");
+    }
+    /* A recorded frame, a clip, a noul test or an MCP call is in progress:
+     * give way to it rather than compete for the face search, the card and
+     * Wi-Fi. The reply says why; viewers poll again and resume on their own. */
+    if (cambot_work_preempt_live(req)) {
+        return ESP_OK;
     }
 
     /* Prefer the recorder's last JPEG so preview does not steal the sensor.

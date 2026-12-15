@@ -431,3 +431,68 @@ def test_jpeg_splitter_across_chunks():
         out += split.feed(stream[i:i + 7])
     out += split.finish()
     assert out == [a, b, a]
+
+
+# ---- live view gives way ----------------------------------------------------
+
+def test_live_frame_paused_by_camera_is_passed_through(companion):
+    """The camera says its live view gave way to a slow request: the proxy
+    passes the 503, the marker header and the reason on to the UI."""
+    fake.FakeHistoryCamera.busy = ["clip"]
+    status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 503
+    assert headers["X-Cambot-Live"] == "paused"
+    assert headers["Retry-After"] == "1"
+    data = json.loads(body)
+    assert data["live"] == "paused" and data["reason"] == "request" and data["request"] == "clip"
+    fake.FakeHistoryCamera.busy = []
+    status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 200 and body == fake.TINY_JPEG and "X-Cambot-Live" not in headers
+
+
+def test_live_view_gives_way_to_a_clip(companion):
+    """While the companion streams a clip from the camera, live frames answer
+    "paused" (from the companion itself, so older firmware does not stall),
+    and resume when the clip ends."""
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    fake.FakeHistoryCamera.clip_delay = 0.05
+    url = clip(companion, now - 120, now - 60, download=True)
+    done = {}
+    worker = threading.Thread(target=lambda: done.update(result=call(companion, url, client=False)))
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while not gets("/api/v1/clip.mjpg") and time.time() < deadline:
+            time.sleep(0.01)
+        fake.FakeHistoryCamera.seen = []
+        status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+        assert status == 503 and headers["X-Cambot-Live"] == "paused"
+        assert json.loads(body)["request"] == "clip"
+        assert not gets("/api/v1/frame.jpg")  # the camera was not asked
+    finally:
+        worker.join(10)
+    assert done["result"][0] == 200
+    status, body, _ = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 200 and body == fake.TINY_JPEG
+
+
+def test_fake_camera_pauses_live_view_during_recorded_frame(cam_srv):
+    """The fake camera mirrors the firmware: a live frame asked for while a
+    recorded frame is being read gets the paused reply."""
+    now = time.time()
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    fake.FakeHistoryCamera.frame_delay = 0.5
+    host = f"127.0.0.1:{cam_srv.server_address[1]}"
+    worker = threading.Thread(target=lambda: camera.request(host, f"/api/v1/frame/{iso(now - 60)}", token=fake.TOKEN))
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while not fake.FakeHistoryCamera.busy and time.time() < deadline:
+            time.sleep(0.01)
+        resp = camera.request(host, "/api/v1/frame.jpg", token=fake.TOKEN)
+        assert resp.status == 503 and resp.headers["X-Cambot-Live"] == "paused"
+        assert json.loads(resp.body)["request"] == "frame"
+    finally:
+        worker.join(10)
+    assert camera.request(host, "/api/v1/frame.jpg", token=fake.TOKEN).status == 200

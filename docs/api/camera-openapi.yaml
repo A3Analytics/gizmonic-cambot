@@ -159,6 +159,21 @@ paths:
                   recording: {type: boolean, description: "Today true when the SD card is ready (TBV - not the recorder task state)."}
                   sd: {enum: [ok, none]}
                   privacy: {oneOf: [{$ref: "#/components/schemas/PrivacyStatus"}, {type: "null"}]}
+                  slow_requests:
+                    description: |
+                      Slow requests (recorded frames, clips, noul tests, MCP
+                      calls) and the live frames that gave way to them, since
+                      boot. null if unavailable. Added with live-view
+                      preemption; older firmware omits it.
+                    oneOf:
+                      - type: object
+                        required: [active, handled, preempted, overflow]
+                        properties:
+                          active: {type: integer, minimum: 0, description: Queued or running now.}
+                          handled: {type: integer, minimum: 0, description: Finished.}
+                          preempted: {type: integer, minimum: 0, description: Live frames answered "paused".}
+                          overflow: {type: integer, minimum: 0, description: Active requests beyond the 8 the camera names.}
+                      - type: "null"
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/v1/frame.jpg:
     get:
@@ -167,6 +182,26 @@ paths:
       description: |
         Served from the shared masked frame (P-5): viewers that ask for the
         same sensor frame share one face search.
+
+        **The live view gives way to slow requests.** The camera has one HTTP
+        task and one face-search worker. Slow requests (`GET
+        /api/v1/frame/{when}`, `GET /api/v1/clip.mjpg`, `POST
+        /api/v1/nouls/test`, `POST /mcp`) run one at a time on a separate
+        worker task, so the HTTP task stays free. While any of them is queued
+        or running, this route does no face search and sends no JPEG: it
+        answers at once with 503, `X-Cambot-Live: paused` and a
+        `LivePaused` body naming the request. Keep polling as usual; frames
+        come back once the slow requests finish. If more than 3 slow requests
+        are waiting, the extra one runs on the HTTP task as before, and this
+        route waits until it ends.
+
+        **Pausing on purpose.** A client pauses the live view by not
+        requesting this route; there is no pause endpoint. Each request costs
+        the camera one face search on the privacy worker (about 1 to 1.5 s
+        with the accurate model, at most one per second for all viewers), a
+        copy of the frame in PSRAM, and 20 to 60 KB over Wi-Fi. With no
+        viewer polling, none of that happens. Recording to the SD card does
+        not depend on this route and goes on either way, paused or not.
       responses:
         "200":
           description: A masked JPEG.
@@ -179,11 +214,22 @@ paths:
             image/jpeg: {schema: {type: string, contentMediaType: image/jpeg}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "503":
-          description: 'No frame (sensor failed or busy), or masking failed (`X-Cambot-Privacy: dropped`). TBV exact cases.'
+          description: |
+            The live view gave way to a slow request (`X-Cambot-Live: paused`,
+            `Retry-After: 1`, a `LivePaused` JSON body). Otherwise: no frame
+            (sensor failed or busy), or masking failed (`X-Cambot-Privacy:
+            dropped`, text body). TBV exact cases.
+          headers:
+            X-Cambot-Live: {$ref: "#/components/headers/Live"}
+            Retry-After: {schema: {type: string}}
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/LivePaused"}}
+            text/plain: {schema: {type: string}}
   /api/v1/frame/{when}:
     get:
       tags: [recordings]
       summary: A recorded frame near a time, masked
+      description: A slow request; the live view pauses while it runs (see `GET /api/v1/frame.jpg`).
       parameters:
         - name: when
           in: path
@@ -204,6 +250,7 @@ paths:
     get:
       tags: [recordings]
       summary: A recorded range as masked MJPEG
+      description: A slow request; the live view pauses while it runs (see `GET /api/v1/frame.jpg`).
       parameters:
         - {name: from, in: query, required: true, schema: {type: string}}
         - {name: to, in: query, required: true, schema: {type: string}}
@@ -315,9 +362,9 @@ paths:
         `POST /api/v1/nouls`, not stored). The camera asks JEV about the
         current masked live frame with the noul's example images. No alert
         fires and nothing is stored; the call counts toward `frames_today`.
-        It blocks the camera's web server until JEV answers (usually 2 to 10
-        s, at most 45 s), so live view pauses meanwhile. "test" is not a
-        valid noul name.
+        It waits for JEV (usually 2 to 10 s, at most 45 s) on the camera's
+        slow-request worker, so the live view pauses meanwhile (see `GET
+        /api/v1/frame.jpg`). "test" is not a valid noul name.
       requestBody:
         required: true
         content:
@@ -697,6 +744,8 @@ paths:
         body). Anything else answers JSON-RPC error -32601. Tool results come
         back as `result.content` with `isError`. The tool arguments are in
         `x-mcp-tools` below.
+        Each POST is a slow request: the live view pauses while it runs (see
+        `GET /api/v1/frame.jpg`).
       requestBody:
         required: true
         content:
@@ -726,8 +775,8 @@ components:
       description: How face masking treated this picture.
       schema: {enum: [clear, masked, whole, "off", dropped, unknown]}
     Live:
-      description: How the shared live frame was served.
-      schema: {enum: [hit, join, fill, "off"]}
+      description: How the shared live frame was served, or `paused` when the live view gave way to a slow request (503).
+      schema: {enum: [hit, join, fill, "off", paused]}
     Frame:
       description: Sequence number of the sensor frame.
       schema: {type: string, pattern: "^[0-9]+$"}
@@ -838,6 +887,18 @@ components:
         name: {$ref: "#/components/schemas/TokenName"}
         created: {$ref: "#/components/schemas/Created"}
         current: {type: boolean, description: This request used this token.}
+    LivePaused:
+      description: The live view gave way to a slow request (`GET /api/v1/frame.jpg`, 503).
+      type: object
+      required: [error, live, reason, request, waiting]
+      properties:
+        error: {type: string, description: "A sentence for people: Live view paused while the camera answers another request."}
+        live: {const: paused}
+        reason: {const: request}
+        request:
+          description: The oldest slow request in progress, the one the camera is working on. `request` when it has no name.
+          enum: [frame, clip, noul_test, mcp, request]
+        waiting: {type: integer, minimum: 1, description: Slow requests queued or running.}
     Error:
       type: object
       required: [error]
