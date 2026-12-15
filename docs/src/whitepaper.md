@@ -171,22 +171,22 @@ layout also sold by Freenove, Goouuu and Keyestudio:
 
 ![The case is split so only two small parts change per board. Everything that touches the outside world is universal.](fig/modular-stack.svg)
 
-The printable kit that ships in this repository
-(`hardware/cambot-minimum-petg-kit/`, release 2026-11-04) is a **minimum PETG
-mount**, not the earlier sled / front-cover / clamp design:
+The printable kit (`hardware/cambot-minimum-petg-kit/`, revision 2026-12-14)
+contains:
 
-- **housing_v3** — open drop-in body with two center posts and a W-Mount
-  knuckle; no front cover.
-- **retainer_v3_short** — snaps over the PCB to hold it on the posts.
-- **Modular arms** — male/female rods (25 mm and 50 mm shafts) locked with a
-  6-32 set screw.
-- **dual_magnet_foot** — three-finger W-Mount base with two external
-  rubber-coated magnets under the plate.
+- **case_v7_M3** — header-pin locating channels, four screw bosses and the
+  existing rear two-finger W-Mount; no center posts or landing strip.
+- **cover_v7_solid_10mm** — full camera/LED face with a rigid PCB hold-down,
+  secured by four M3 × 10 mm screws.
+- **Modular arms** — unchanged male/female rods, 25 and 50 mm shafts, with
+  a 6-32 locking screw.
+- **dual_magnet_foot** — unchanged three-finger base with external magnets.
 
-Print the three plate 3MFs, assemble with M5 pivots and M4 magnet fasteners,
-and stick the foot to steel. Off-the-shelf GoPro mounts also mate with the
-W-Mount. Details, PETG settings and hardware are in the kit README. The
-mechanical specification tracks that kit as the current design.
+Print the three plate 3MFs and follow the kit README for material, supports and
+assembly. PLA fit tests motivated the new case; PETG remains the mount material.
+The enlarged screw pilots and longer solid foot need test-fitting. The case is
+supplied on its side; unsupported or brim-only angled printing is not validated.
+W-Mount compatibility with third-party hardware must be checked physically.
 
 ### Cost
 
@@ -194,8 +194,8 @@ mechanical specification tracks that kit as the current design.
 |---|---|
 | ESP32-S3-CAM board with OV3660 (from a 3-pack at $34.99) | $11.70 |
 | 32 GB high-endurance microSD | $6–9 |
-| PETG for housing, retainer, arms and foot | $1–2 |
-| M5 bolts/nuts, 6-32 screw, M4 magnet hardware, 2 rubber-coated magnets | $5–10 |
+| Filament for case, cover, arms and foot | $1–2 |
+| M3 cover screws, M5 bolts/nuts, 6-32 screw, M4 magnet hardware, 2 rubber-coated magnets | $5–10 |
 | USB-C cable and 5 V supply (often already on hand) | $0–6 |
 | **Total** | **about $25–40** |
 

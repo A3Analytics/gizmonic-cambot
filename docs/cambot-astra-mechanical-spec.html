@@ -198,11 +198,11 @@ break-before: page;
 <body>
 <header id="title-block-header">
 <h1 class="title">Gizmonic Cambot: mechanical specification</h1>
-<p class="subtitle">PETG housing, retainer, modular arms and dual-magnet
+<p class="subtitle">M3 case, solid cover, modular arms and dual-magnet
 foot · W-Mount contract</p>
 <p class="author">Gizmonic Cambot project · open hardware
 (CERN-OHL-P-2.0)</p>
-<p class="date">Spec rev B · November 2026</p>
+<p class="date">Spec rev C · December 2026</p>
 </header>
 <nav id="TOC" role="doc-toc">
 <ul>
@@ -236,10 +236,10 @@ camera on the FORIOT ESP32-S3-CAM board, and keep the
 mate with it.</p>
 <p><strong>Source of truth for printable files:</strong> the frozen
 release under <code>hardware/cambot-minimum-petg-kit/</code> (release
-<strong>2026-11-04</strong>). That kit ships STL, STEP and 3MF exports
+<strong>2026-12-14</strong>). That kit ships STL, STEP and 3MF exports
 checked by <code>manifest.json</code>, CadQuery generators under
-<code>source/</code>, and a kit README with PETG settings, hardware and
-assembly. Edit the generators, regenerate, and update exports and
+<code>source/</code>, and a kit README with material settings, hardware
+and assembly. Edit the generators, regenerate, and update exports and
 checksums together.</p>
 <table>
 <thead>
@@ -281,9 +281,12 @@ should stay a top-level parameter in the generators.</p>
 </div>
 <h2 id="system-overview-current-kit">2. System overview (current
 kit)</h2>
-<p>The minimum PETG kit is an <strong>open housing</strong> with modular
-W-Mount arms and a dual external-magnet foot. It deliberately omits a
-front cover, screw clamp and embedded-magnet puck.</p>
+<p>The kit has a <strong>full-face M3 screw enclosure</strong> with
+header-pin locating channels, a solid PCB hold-down on the cover,
+modular W-Mount arms, and a dual external-magnet foot. The historical
+<code>cambot-minimum-petg-kit</code> directory name is retained. No
+landing strip, spring, snap retainer or clamp base is included in this
+release.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -297,13 +300,13 @@ front cover, screw clamp and embedded-magnet puck.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>housing_v3</code></td>
-<td>Drop-in body, two center posts, header clearance, camera-side
+<td><code>case_v7_M3</code></td>
+<td>Pin-channel body, four external screw bosses, camera-side
 <code>knuckle2</code></td>
 </tr>
 <tr>
-<td><code>retainer_v3_short</code></td>
-<td>Short bridge retainer that latches over the PCB</td>
+<td><code>cover_v7_solid_10mm</code></td>
+<td>Full face, camera/LED openings and 10 mm rigid hold-down</td>
 </tr>
 <tr>
 <td><code>rod_male_25</code> / <code>rod_male_50</code></td>
@@ -320,8 +323,8 @@ front cover, screw clamp and embedded-magnet puck.</p>
 </tr>
 </tbody>
 </table>
-<p>Only five pieces assemble into one mount: housing, retainer, one male
-rod, one female rod, and the foot. The unused rod lengths are
+<p>Only five pieces assemble into one mount: case, cover, one male rod,
+one female rod, and the foot. The unused rod lengths are
 alternatives.</p>
 <table>
 <thead>
@@ -383,30 +386,32 @@ header pins.</p>
 <td>TBV</td>
 </tr>
 <tr>
-<td>Mounting holes</td>
-<td>None. Kit retains on two center posts + retainer.</td>
-<td>Confirmed in kit</td>
+<td>Retention</td>
+<td>Header-pin channels and screw cover with solid hold-down; no center
+posts</td>
+<td>New hold-down reach requires fit test</td>
 </tr>
 <tr>
 <td>Header rows</td>
 <td>2 × 20 pins, 2.54 mm pitch, rows 25.4 mm apart</td>
-<td>Vendor figure</td>
+<td>Count user-confirmed; pitch/row spacing TBV</td>
 </tr>
 <tr>
-<td>Header pins on rear (if soldered)</td>
-<td>Up to 8.5 mm below the PCB rear face</td>
-<td>Housing clears headers</td>
+<td>Pre-soldered headers on rear</td>
+<td>8.5 mm total: 3 mm plastic + 5.5 mm exposed metal; plastic ~2 mm
+wide</td>
+<td>User measured; channels reported to fit</td>
 </tr>
 <tr>
-<td>Tallest front component, excluding the camera</td>
-<td>ESP32-S3-WROOM-1 shield, ~3.2 mm</td>
-<td>TBV</td>
+<td>Main camera-supporting component</td>
+<td>Approximately 17 × 20 mm, 4.5 mm above PCB</td>
+<td>User estimate; detailed envelope TBV</td>
 </tr>
 <tr>
 <td>Antenna keep-out</td>
 <td>Top ~6 mm of the PCB (module antenna)</td>
-<td>Retainer opening ~24 mm for ~17.7 mm antenna width; fit still
-TBV</td>
+<td>Case opening 24 mm for measured 17.7 mm antenna width; longitudinal
+envelope TBV</td>
 </tr>
 <tr>
 <td>USB-C ports</td>
@@ -420,13 +425,13 @@ TBV</td>
 </tr>
 <tr>
 <td>Buttons</td>
-<td>RST and BOOT near the USB edge, front side</td>
-<td>Open housing; accessible</td>
+<td>RST and BOOT near USB edge; cover access holes 2.5 mm</td>
+<td>Hole positions TBV</td>
 </tr>
 <tr>
-<td>LEDs</td>
-<td>Power, TX, WS2812 RGB (GPIO 48), user LED (GPIO 2)</td>
-<td>Open housing</td>
+<td>Covered LED opening</td>
+<td>Center 20 mm from left PCB edge, 25 mm from USB edge; hole 3 mm</td>
+<td>Position user-measured; opening reported aligned</td>
 </tr>
 <tr>
 <td>microSD</td>
@@ -436,15 +441,18 @@ TBV</td>
 <tr>
 <td>Camera</td>
 <td>OV3660 module on a 24-pin 0.5 mm flex, lens on the front</td>
-<td>Module size, lens Ø and flex length TBV</td>
+<td>Lens housing ~7 mm, optical lens ~3 mm; flex envelope TBV</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Camera module (TBV):</strong> typical modules are about 8.5 ×
-8.5 mm with an M8-class lens barrel about 8 mm in diameter. Wide-angle
-variants (120° and 160°) of the OV3660 fit the same connector. A future
-front cover (section 8) must work with lens fields of view from 66° to
-160°.</p>
+<p><strong>Camera measurements:</strong> user reports lens center 50 mm
+from the USB-end PCB edge, lens front approximately 10 mm above the PCB,
+plastic barrel about 7 mm diameter. Transverse lens centering remains a
+model assumption, though the printed aperture was reported aligned. The
+cover retains the existing approximately 18.94 mm aperture; full-field
+optical clearance is not yet measured. Header first metal-pin edge is
+11.5 mm from the USB-end PCB edge; pin width 0.64 mm remains
+assumed.</p>
 <h2 id="design-rules-for-all-parts">4. Design rules for all parts</h2>
 <table>
 <colgroup>
@@ -464,7 +472,8 @@ front cover (section 8) must work with lens fields of view from 66° to
 </tr>
 <tr>
 <td>Materials</td>
-<td>PETG (default). PLA allowed for indoor prototypes.</td>
+<td>PLA case fit trials; PETG case fit TBV. PETG arms/foot; PLA finger
+roots proved brittle.</td>
 </tr>
 <tr>
 <td>Minimum wall</td>
@@ -494,7 +503,8 @@ discs</td>
 </tr>
 <tr>
 <td>Metal near antenna</td>
-<td>No inserts, nuts or magnets within 15 mm of the antenna end</td>
+<td>Keep mounting hardware clear where possible; new case screws require
+assembled Wi-Fi/RSSI validation</td>
 </tr>
 </tbody>
 </table>
@@ -502,41 +512,64 @@ discs</td>
 40–50% infill. Finer layers alone will not correct an interfering
 fit.</p>
 <h2 id="body-current-kit">5. Body (current kit)</h2>
-<h3 id="housing-housing_v3">5.1 Housing (<code>housing_v3</code>)</h3>
+<h3 id="case-case_v7_m3">5.1 Case (<code>case_v7_M3</code>)</h3>
 <ul>
-<li>Open drop-in body. The PCB sits on <strong>two center
-posts</strong>; there is no edge sled and no front cover in this
-release.</li>
-<li>Header clearance on the rear side of the cavity.</li>
-<li>Camera-side <strong>two-finger W-Mount</strong>
-(<code>knuckle2</code>) for the arm stack.</li>
-<li>Print orientation: on its side in the plate 3MF; support tray and
-mounting overhangs; clean the latch windows.</li>
+<li>Inner cavity 34 × 67 mm, 2 mm walls and floor. No center PCB
+posts.</li>
+<li>Pin channels: 1.4 mm wide, 49.7 mm long, rail tops 4.5 mm above the
+back exterior. End stops reach 6.8 mm, below the modeled plastic header
+underside by 0.7 mm.</li>
+<li>Four external bosses, diameter 8 mm, at x = ±20 mm and y = ±23 mm
+relative to case center. Pilot diameter 2.8 mm, depth 10 mm, lead-in
+0.35 mm.</li>
+<li>Existing camera-side two-finger W-Mount and root gussets
+retained.</li>
+<li>USB end, antenna clearance, SD side access and side vents
+retained.</li>
+<li>Exported standing on its side, the previously successful case
+orientation; use supports beneath the tray and rear mount, and inspect
+the first layer. The screw axes are horizontal in this orientation.
+There is no landing strip.</li>
+<li>A 45° rotation leaves the long edge about 3.5 mm above the
+screw-boss contacts. Angled prints failed, including with supports. A
+brim alone cannot cure this; do not treat that rotation as a validated
+print setup.</li>
 </ul>
-<h3 id="retainer-retainer_v3_short">5.2 Retainer
-(<code>retainer_v3_short</code>)</h3>
+<h3 id="cover-cover_v7_solid_10mm">5.2 Cover
+(<code>cover_v7_solid_10mm</code>)</h3>
 <ul>
-<li>4.5 mm thick bridge with a shortened span (7.3 mm removed relative
-to the earlier long retainer). Bridge inner edge is about 0.5 mm past
-the case end.</li>
-<li>Latches outward (not inward) over the housing.</li>
-<li>24 mm antenna opening. Longitudinal clearance still needs a test fit
-on each board.</li>
-<li>Print flat; preserve latch clearances; avoid support in those
-gaps.</li>
+<li>2 mm full front face with camera, LED and button openings.</li>
+<li>Four 3.4 mm screw clearance holes, matching the external
+bosses.</li>
+<li>4 × 4 mm rigid contact foot, tapered root, 10.0 mm reach from the
+lid underside. The model predicts contact with the bare PCB without
+preload; rough component surfaces mean the actual contact point and
+clearance require test-fitting.</li>
+<li>Foot center is x = −0.5 mm, y = −6.3 mm relative to PCB center, left
+of the LED.</li>
+<li>Print exterior-face-down, foot up, without supports. No spring or
+snap catches.</li>
 </ul>
-<h3 id="assembly-of-board-into-housing">5.3 Assembly of board into
-housing</h3>
+<h3 id="assembly-and-observed-fit">5.3 Assembly and observed fit</h3>
 <ol type="1">
-<li>Clean and test-fit the empty housing and retainer.</li>
-<li>Drop the PCB onto the two center posts (antenna end toward the
-retainer opening).</li>
-<li>Seat the retainer. Check antenna, header, camera ribbon and USB
-clearance.</li>
-<li>Insert the microSD card before or after seating, as access
-allows.</li>
+<li>Remove support residue; check pin channels and pilot entrances.</li>
+<li>Drop pre-soldered header pins into their channels. No underneath
+posts are needed.</li>
+<li>Place the lid; check camera, LED, antenna, ribbon and USB access,
+and that the foot contacts a clear PCB patch rather than a component.
+The lid must seat without screw force or PCB bending.</li>
+<li>Start four M3 × 10 mm screws by hand and tighten only snugly.
+Approximately 8 mm of screw engages a 10 mm-deep pilot. Verify actual
+length and seating. Stop if a boss splits; do not force screws with a
+powered driver.</li>
 </ol>
-<p>No M2 case screws are used in the minimum kit.</p>
+<p>Previous PLA solid-foot tests held the PCB during USB
+insertion/removal despite slight play. M3 screws cracked the prior 2.6
+mm pilots along layers. This revision increases pilots to 2.8 mm and
+foot reach from 9.8 to 10.0 mm; those changes remain unverified
+physically. Pilot dimensions reflect printed-fit trials, not standard M3
+tapped-hole dimensions. More perimeters and lower insertion force may
+help, but the revision does not establish crack-free performance.</p>
 <h2 id="w-mount-interface-fixed-contract">6. W-Mount interface (fixed
 contract)</h2>
 <p>The W-Mount follows the de facto GoPro finger mount, so off-the-shelf
@@ -601,7 +634,8 @@ pocket.</td>
 </tbody>
 </table>
 <p>Print fingers so the layers stack across the finger thickness (finger
-faces parallel to the bed). This avoids layer splits at the pivot.
+faces parallel to the bed). This is intended to reduce layer splitting
+at the pivot; the integrated case mount is an orientation compromise.
 Fillet the finger roots with r = 1.5.</p>
 <p>The kit modules live in each generator’s <code>w_mount.py</code>.
 Keep them consistent across housing, arms and foot.</p>
@@ -701,6 +735,8 @@ assembly orientation; use 3MF/STL for print orientation.</p>
 <h3 id="hardware-for-one-assembled-unit">7.3 Hardware for one assembled
 unit</h3>
 <ul>
+<li>4 × M3 × 10 screws for the cover (2.8 mm printed pilots; fit-test
+required)</li>
 <li>2 × M5 × 25 bolts or thumbscrews and 2 × M5 nuts (end pivots)</li>
 <li>1 × 6-32 machine screw, ~3/8 in (arm lock)</li>
 <li>2 × rubber-coated magnets with M4 mounting</li>
@@ -710,8 +746,8 @@ screws</li>
 <h2 id="future-deferred-parts">8. Future / deferred parts</h2>
 <p>The October design brief called for a board kit (<code>sled</code>,
 <code>front_cover</code>), a universal rear shell with SD door, a screw
-clamp foot and a glued-in magnet puck. Those are <strong>not</strong> in
-the 2026-11-04 kit. Keep them as optional follow-ons:</p>
+clamp foot and a glued-in magnet puck. The plain full-face screw cover
+is now included; the following remain optional follow-ons:</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -725,8 +761,8 @@ the 2026-11-04 kit. Keep them as optional follow-ons:</p>
 </thead>
 <tbody>
 <tr>
-<td>Front cover + lens window</td>
-<td>Optics protection, LED baffles, button pins</td>
+<td>Optical window / baffles</td>
+<td>Optional additions to the existing full-face cover</td>
 </tr>
 <tr>
 <td>Edge sled</td>
@@ -750,7 +786,7 @@ the 2026-11-04 kit. Keep them as optional follow-ons:</p>
 6 and must not break the current housing knuckle geometry.</p>
 <h2 id="assembly-minimum-kit">9. Assembly (minimum kit)</h2>
 <ol type="1">
-<li>Test-fit housing and retainer; seat the PCB and retainer (section
+<li>Test-fit case and cover; seat the PCB and fasten the cover (section
 5.3).</li>
 <li>Fasten the magnets under the foot with washers and M4 hardware.</li>
 <li>Join foot <code>knuckle3</code> to male-rod <code>knuckle2</code>
@@ -764,7 +800,7 @@ lightly.</li>
 moment. Remove by peeling at the foot lip.</li>
 </ol>
 <p>Test the complete unit at full extension over a padded surface,
-including cable pull. Check slipping, sag, latch seating and finger
+including cable pull. Check slipping, sag, cover seating and finger
 roots. Do not force binding joints.</p>
 <h2 id="acceptance-checks">10. Acceptance checks</h2>
 <table>
@@ -784,8 +820,8 @@ roots. Do not force binding joints.</p>
 <tr>
 <td>1</td>
 <td>Board fit</td>
-<td>PCB seats on posts; retainer latches; USB-C plugs seat; antenna
-clears opening</td>
+<td>Pins seat in channels; cover holds PCB during USB insertion/removal
+without bending; antenna clears</td>
 </tr>
 <tr>
 <td>2</td>
@@ -813,8 +849,8 @@ under washers uncrushed</td>
 <tr>
 <td>6</td>
 <td>Printability</td>
-<td>Every kit part prints from the plate 3MF orientations in PETG at 0.2
-mm</td>
+<td>Case and mounts print without detachment; pilots do not split;
+PLA/PETG fits verified separately (pending)</td>
 </tr>
 <tr>
 <td>7</td>
@@ -833,12 +869,13 @@ exports</td>
 <h2 id="open-questions">11. Open questions</h2>
 <ol type="1">
 <li>Confirm remaining TBV board dimensions from a physical board,
-especially lens position, USB-C centers and antenna envelope vs the
-retainer opening.</li>
+especially lens transverse position, USB-C centers and antenna envelope
+vs the case opening.</li>
 <li>Validate long-term PETG creep on the arm lock and magnet washer
 stack.</li>
-<li>Decide whether a front cover is worth adding for dust and lens
-protection without blocking Wi-Fi or overheating.</li>
+<li>Validate the new screw fit, solid-foot contact, and Wi-Fi/thermal
+performance with the full cover installed; the enclosure is not sealed
+or weather-rated.</li>
 <li>If a clamp foot returns, prefer M5 W-Mount compatibility over a
 one-off interface.</li>
 </ol>
