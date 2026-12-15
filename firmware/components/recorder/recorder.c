@@ -62,6 +62,7 @@ static SemaphoreHandle_t sync_done;
 static int64_t last_sync_ms;
 #define MINUTE_SLOTS 720
 static uint16_t minute_frames[MINUTE_SLOTS];
+static uint16_t minute_motion[MINUTE_SLOTS]; /* the highest motion_milli */
 static time_t minute_at[MINUTE_SLOTS];
 
 bool cambot_sd_space(uint32_t *free_mb, uint32_t *total_mb) {
@@ -509,6 +510,10 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
         if (minute_at[slot] != minute) {
             minute_at[slot] = minute;
             minute_frames[slot] = 0;
+            minute_motion[slot] = 0;
+        }
+        if (motion_milli > minute_motion[slot]) {
+            minute_motion[slot] = motion_milli;
         }
         if (minute_frames[slot] < UINT16_MAX) {
             minute_frames[slot]++;
@@ -517,7 +522,8 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
     return true;
 }
 
-int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t *frames, int cap) {
+int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t *frames, uint16_t *motion_max,
+                            int cap) {
     int count = 0;
     time_t minute;
     if (!minutes || !frames || cap <= 0 || end < start) {
@@ -534,6 +540,9 @@ int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t 
         }
         minutes[count] = minute;
         frames[count] = minute_frames[slot];
+        if (motion_max) {
+            motion_max[count] = minute_motion[slot];
+        }
         count++;
     }
     return count;

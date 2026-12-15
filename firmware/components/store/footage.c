@@ -33,6 +33,7 @@ typedef struct {
     uint64_t t_ms;
     uint32_t offset;
     uint32_t length;
+    uint16_t motion_milli;
 } record_t;
 
 /* Return false to stop reading the file. */
@@ -78,6 +79,7 @@ static bool read_at(FILE *idx, long record, record_t *out) {
     memcpy(&out->t_ms, raw, 8);
     memcpy(&out->offset, raw + 8, 4);
     memcpy(&out->length, raw + 12, 4);
+    memcpy(&out->motion_milli, raw + 16, 2);
     return true;
 }
 
@@ -153,6 +155,7 @@ static bool read_segment(const char *rec, segment_t seg, uint64_t since_ms, reco
             memcpy(&record.t_ms, raw + i, 8);
             memcpy(&record.offset, raw + i + 8, 4);
             memcpy(&record.length, raw + i + 12, 4);
+            memcpy(&record.motion_milli, raw + i + 16, 2);
             if (cambot_idx_dated(record.t_ms)) { /* else recorded before the clock was set */
                 more = fn(&record, ctx);
             }
@@ -480,6 +483,89 @@ int cambot_footage_minutes(const char *rec, uint64_t from_ms, uint64_t to_ms, ui
         }
     }
     return count;
+}
+
+typedef struct {
+    uint64_t first_ms; /* start of out[0] */
+    int count;         /* minutes in out */
+    cambot_footage_minute_t *out;
+} motion_t;
+
+static bool add_motion(const record_t *record, void *ctx) {
+    motion_t *motion = ctx;
+    if (record->t_ms < motion->first_ms) {
+        return true;
+    }
+    uint64_t at = (record->t_ms - motion->first_ms) / MINUTE_MS;
+    if (at >= (uint64_t)motion->count) {
+        return false; /* times only go up */
+    }
+    if (record->length > 0) {
+        cambot_footage_minute_t *minute = &motion->out[at];
+        minute->frames++;
+        if (record->motion_milli > minute->motion_max) {
+            minute->motion_max = record->motion_milli;
+        }
+    }
+    return true;
+}
+
+int cambot_footage_motion(const char *rec, uint64_t from_ms, uint64_t to_ms, cambot_footage_minute_t *out, int cap,
+                          void (*between)(void), cambot_footage_report_t *report) {
+    memset(report, 0, sizeof *report);
+    if (to_ms < from_ms || cap <= 0) {
+        return 0;
+    }
+    uint64_t first = from_ms - from_ms % MINUTE_MS;
+    uint64_t span = (to_ms - first) / MINUTE_MS + 1;
+    motion_t motion = {.first_ms = first, .count = span < (uint64_t)cap ? (int)span : cap, .out = out};
+    uint64_t end = first + (uint64_t)motion.count * MINUTE_MS - 1;
+    for (int i = 0; i < motion.count; i++) {
+        out[i] = (cambot_footage_minute_t){.minute_ms = first + (uint64_t)i * MINUTE_MS};
+    }
+    segment_t redated[REDATED_MAX];
+    int extra = find_redated(rec, first, end, redated, REDATED_MAX, report);
+    for (int i = 0; i < extra; i++) {
+        read_segment(rec, redated[i], first, add_motion, &motion, report);
+        if (between) {
+            between();
+        }
+    }
+    for (uint64_t hour = first - first % HOUR_MS; hour <= end; hour += HOUR_MS) {
+        /* The listing says which files exist: opening an absent one makes
+         * FATFS read the whole folder for nothing. */
+        char path[CAMBOT_FOOTAGE_PATH];
+        hour_minutes_t found = {.hour_ms = hour};
+        hour_path(path, sizeof path, rec, hour);
+        each_name(path, mark_minute, &found, report);
+        for (int m = 0; m < 60; m++) {
+            uint64_t minute = hour + (uint64_t)m * MINUTE_MS;
+            if (((found.seen >> m) & 1) && minute >= first && minute <= end) {
+                read_segment(rec, (segment_t){.start_ms = minute}, 0, add_motion, &motion, report);
+                if (between) {
+                    between();
+                }
+            }
+        }
+    }
+    int count = 0;
+    for (int i = 0; i < motion.count; i++) {
+        if (out[i].frames > 0) {
+            out[count++] = out[i];
+        }
+    }
+    return count;
+}
+
+int cambot_footage_minute_json(char *dst, size_t cap, const cambot_footage_minute_t *minute) {
+    struct tm utc;
+    char stamp[32];
+    unsigned milli = minute->motion_max > 1000 ? 1000 : minute->motion_max;
+    utc_of(minute->minute_ms, &utc);
+    strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:00.000Z", &utc);
+    int n = snprintf(dst, cap, "{\"minute\":\"%s\",\"frames\":%lu,\"motion_max\":%u.%03u}", stamp,
+                     (unsigned long)minute->frames, milli / 1000, milli % 1000);
+    return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
 /* The smallest name of a fixed shape: a digit first and exactly len long. */

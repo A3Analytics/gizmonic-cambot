@@ -121,7 +121,8 @@ Set `CAMBOT_HOME` to use another folder.
 - Index history (requirement A-12). While `cambot` runs, a background thread
   per saved camera copies what the camera recorded and indexed into
   `history.sqlite`: the minutes with frames (`GET /api/v1/recordings`; the
-  camera keeps only 12 hours since its last boot in RAM) and every index
+  camera keeps only 12 hours since its last boot in RAM) with each minute's
+  peak motion, and every index
   record (keyframe: time, motion, caption, objects, noul scores), walked from
   the card with the MCP tool `read_index_page`. The walk's cursor is saved
   after each page, so a restart resumes where it stopped, and at the end the
@@ -132,6 +133,10 @@ Set `CAMBOT_HOME` to use another folder.
   both off (every 10 minutes at most). A camera that does not answer is
   retried less often, up to every 5 minutes, and its saved history still
   shows. Recordings are copied only while the camera clock is synced.
+  Minutes saved without a motion level, from a camera with older firmware, get
+  it later from the card (`GET /api/v1/recordings/motion`), one hour of video a
+  pass, newest first; the live view pauses for each. A camera whose firmware
+  cannot do that is asked once a pass, so the levels fill in after an update.
   Firmware without `/api/v1/health` or without the MCP tool falls back to
   `/status`, `/indexing`, `/jev` and `GET /api/v1/index/latest`. Forgetting a
   camera deletes its history. The schema keeps the registrar's
@@ -140,7 +145,8 @@ Set `CAMBOT_HOME` to use another folder.
   One day at a time in this computer's time zone, as one horizontal strip:
   the mouse wheel zooms in and out around the pointer (Shift+wheel pans; +, -
   and 0 on the keyboard). Lanes stacked under one time axis show the minutes
-  recorded with motion at each keyframe, one lane per noul plotting its score
+  recorded with each minute's peak motion (and the motion at each keyframe),
+  one lane per noul plotting its score
   from 0 to 1, and a bar for each keyframe with a caption. Hover to scrub: the
   time, caption, score or motion come from the local copy, without asking the
   camera.
@@ -150,8 +156,15 @@ Set `CAMBOT_HOME` to use another folder.
   **Play** it in the page or **Download clip** as `.mjpg` (opens in VLC, or
   `ffplay -f mjpeg file.mjpg`). It says when there are no recordings yet,
   when the camera clock is not set, when indexing is off (recorded minutes
-  still show, but no captions, scores or motion), and when the camera is not
-  answering.
+  and their motion still show, but no captions or scores), and when the camera
+  is not answering.
+  - Motion is the average change over the whole picture, so it is small: on one
+    OT-2 run, 0.1 to 0.2% with nothing obvious moving, 0.3 to 1.2% for
+    pipette movements and 3 to 16% for the gantry crossing the picture. The bars
+    are on a logarithmic scale so that all of these show.
+  - Minutes whose motion is not known are hatched, with the reason above the
+    strip: older firmware, not read from the card yet, or no longer on the card.
+  - The note by the clip buttons says whether the camera's face masking is on.
   - The camera sends `clip.mjpg` as JPEGs back to back with no multipart
     boundaries, which a browser cannot play. The companion re-frames it as
     `multipart/x-mixed-replace` for an `<img>`, at about the recorded frame

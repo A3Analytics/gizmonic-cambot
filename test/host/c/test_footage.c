@@ -39,11 +39,13 @@ static void path_of(char *dst, size_t cap, uint64_t t_ms, const char *fmt) {
 #define MINUTE_IDX "%Y-%m-%dT%H-%M-00Z.idx"
 #define REDATED_IDX "%Y-%m-%dT%H-%M-%SZ-redated.idx"
 
+static uint16_t motion_of_next;
+
 static void add(const char *path, uint64_t t_ms, uint32_t offset, uint32_t length) {
     uint8_t raw[CAMBOT_IDX_SIZE];
     FILE *f = fopen(path, "ab");
     assert(f);
-    assert(cambot_idx_encode(raw, sizeof raw, t_ms, offset, length, 0) == CAMBOT_IDX_SIZE);
+    assert(cambot_idx_encode(raw, sizeof raw, t_ms, offset, length, motion_of_next) == CAMBOT_IDX_SIZE);
     assert(fwrite(raw, 1, sizeof raw, f) == sizeof raw);
     fclose(f);
 }
@@ -83,6 +85,78 @@ static int each(uint64_t from, uint64_t to) {
     sorted = true;
     cambot_footage_each(rec, from, to, count_frame, NULL, &report);
     return seen;
+}
+
+static int pauses;
+
+static void between(void) {
+    pauses++;
+}
+
+/* On a card of its own: peak motion per minute, read from the index files. */
+static void test_motion(void) {
+    const char *old_rec = rec;
+    rec = "rec-motion";
+    mkdir(rec, 0775);
+    cambot_footage_minute_t rows[CAMBOT_FOOTAGE_MOTION_MAX];
+    char path[800], json[CAMBOT_FOOTAGE_ROW];
+    uint64_t hour = T0 - T0 % HOUR;
+
+    assert(cambot_footage_motion(rec, hour, hour + HOUR - 1, rows, 60, between, &report) == 0);
+    assert(report.errors == 0 && pauses == 0);
+
+    /* Three hours of video. One short movement is kept, not averaged away. */
+    for (uint64_t m = 0; m < 180; m++) {
+        for (uint64_t s = 0; s < 60; s += 2) {
+            motion_of_next = m == 70 && s == 30 ? 40 : 1;
+            add_minute_frame(hour + m * MIN + s * S, 0);
+        }
+    }
+    assert(cambot_footage_motion(rec, hour + HOUR, hour + 2 * HOUR - 1, rows, 60, between, &report) == 60);
+    assert(report.opened == 60 && report.errors == 0 && pauses == 60);
+    for (int i = 0; i < 60; i++) {
+        assert(rows[i].minute_ms == hour + HOUR + (uint64_t)i * MIN && rows[i].frames == 30);
+        assert(rows[i].motion_max == (i == 10 ? 40 : 1));
+    }
+    /* Never more than cap minutes or files, whatever the range; whole minutes. */
+    assert(cambot_footage_motion(rec, hour, hour + 3 * HOUR, rows, 5, NULL, &report) == 5 && report.opened == 5);
+    assert(cambot_footage_motion(rec, hour + 30 * S, hour + 70 * S, rows, 60, NULL, &report) == 2);
+    assert(rows[0].minute_ms == hour && rows[0].frames == 30 && rows[1].frames == 30);
+    assert(cambot_footage_motion(rec, hour + MIN, hour, rows, 60, NULL, &report) == 0);
+    /* A range over the hour. */
+    assert(cambot_footage_motion(rec, hour + 59 * MIN, hour + 60 * MIN, rows, 60, NULL, &report) == 2);
+
+    /* A re-dated file counts in each minute it spans, and adds to a minute
+     * that also has a file of its own. */
+    uint64_t lost = hour - 5 * HOUR + 50 * S;
+    path_of(path, sizeof path, lost, REDATED_IDX);
+    for (uint64_t s = 0; s < 80; s++) {
+        motion_of_next = s == 75 ? 9 : 2;
+        add(path, lost + s * S, 0, 100);
+    }
+    motion_of_next = 5;
+    add_minute_frame(lost + 72 * S, 0);
+    assert(cambot_footage_motion(rec, lost - MIN, lost + 5 * MIN, rows, 60, NULL, &report) == 3);
+    assert(rows[0].frames == 10 && rows[0].motion_max == 2);
+    assert(rows[1].frames == 60 && rows[1].motion_max == 2);
+    assert(rows[2].frames == 11 && rows[2].motion_max == 9);
+
+    /* An unreadable file is counted; the other minutes still come. */
+    uint64_t bad = hour + 5 * HOUR;
+    add_minute_frame(bad, 0);
+    path_of(path, sizeof path, bad + MIN, MINUTE_IDX);
+    assert(mkdir(path, 0775) == 0);
+    assert(cambot_footage_motion(rec, bad, bad + 5 * MIN, rows, 60, NULL, &report) == 1 && report.errors == 1);
+
+    cambot_footage_minute_t row = {.minute_ms = T0, .frames = 235, .motion_max = 4};
+    assert(cambot_footage_minute_json(json, sizeof json, &row) > 0);
+    assert(strcmp(json, "{\"minute\":\"2026-12-14T15:53:00.000Z\",\"frames\":235,\"motion_max\":0.004}") == 0);
+    row.frames = UINT32_MAX;
+    row.motion_max = 1000;
+    assert(cambot_footage_minute_json(json, sizeof json, &row) < CAMBOT_FOOTAGE_ROW - 1 && strstr(json, ":1.000}"));
+    assert(cambot_footage_minute_json(json, 20, &row) == -1);
+    motion_of_next = 0;
+    rec = old_rec;
 }
 
 int main(void) {
@@ -213,6 +287,7 @@ int main(void) {
     assert(minutes[0] == T0 - 60 * HOUR && minutes[2] == T0 - 60 * HOUR + 2 * MIN);
     assert(cambot_footage_oldest(rec, &report) == lost);
     assert(cambot_footage_oldest("no-such-folder", &report) == 0 && report.errors == 0);
+    test_motion();
     puts("footage ok");
     return 0;
 }

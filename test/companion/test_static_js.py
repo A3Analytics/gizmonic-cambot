@@ -21,6 +21,7 @@ def test_camera_images_start_hidden_and_go_through_picture_js():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_picture_panel():
-    done = subprocess.run(["node", str(HERE / "timeline_picture.test.js")], capture_output=True, text=True, timeout=60)
+@pytest.mark.parametrize("script", ["timeline_picture.test.js", "timeline_motion.test.js"])
+def test_timeline_script(script):
+    done = subprocess.run(["node", str(HERE / script)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr

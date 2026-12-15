@@ -90,5 +90,7 @@ char *cambot_index_recent_json(const char *query);
  * "YYYY-MM-DD/HH.jsonl:byte". Caller frees the JSON object. NULL on failure. */
 char *cambot_index_read_page(const char *cursor, int limit);
 
-/* Minute frame counts kept in RAM since boot. Returns how many minutes were written. */
-int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t *frames, int cap);
+/* Minute frame counts, and each minute's highest motion_milli (motion_max may
+ * be NULL), kept in RAM since boot. Returns how many minutes were written. */
+int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t *frames, uint16_t *motion_max,
+                            int cap);

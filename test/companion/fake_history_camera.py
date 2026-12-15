@@ -8,7 +8,10 @@ It answers the routes the companion reads, shaped like the firmware in
   /frame.jpg, /orientation (enough for the live view). While a recorded
   frame or a clip is in progress, /frame.jpg answers 503 with
   X-Cambot-Live: paused, as the firmware's live view gives way to them
-- GET /api/v1/recordings?from=&to=  minutes with frames, last 720 minutes only
+- GET /api/v1/recordings?from=&to=  minutes with frames and peak motion, last
+  720 minutes only
+- GET /api/v1/recordings/motion?from=&to=  the same rows from the card, at most
+  60 minutes. With has_motion off, both behave like firmware before motion_max
 - GET /api/v1/index/latest         204 when nothing is indexed
 - GET /api/v1/frame/<ISO>          a JPEG of the nearest frame within 60 s, or 404
 - GET /api/v1/clip.mjpg?from=&to=  JPEGs back to back, no multipart boundary
@@ -79,14 +82,17 @@ class History:
     """What the fake camera holds: minute counts and index lines per hour file."""
 
     def __init__(self) -> None:
-        self.minutes: dict[int, int] = {}          # minute start -> frames
+        self.minutes: dict[int, int] = {}          # minute start -> frames, on the card
+        self.motion: dict[int, float] = {}         # minute start -> peak motion, where not 0.001
+        self.booted = 0.0                          # /recordings lists only minutes from here on
         self.files: dict[str, bytearray] = {}      # "YYYY-MM-DD/HH.jsonl" -> bytes
         self.lock = threading.Lock()
 
-    def record_minutes(self, start: float, end: float, frames: int = 300) -> None:
+    def record_minutes(self, start: float, end: float, frames: int = 300, motion: float = 0.001) -> None:
         m = int(start) - int(start) % 60
         while m < end:
             self.minutes[m] = frames
+            self.motion[m] = motion
             m += 60
 
     def add_record(self, ts: float, motion: float = 0.1, caption: str = "", watch: dict | None = None) -> dict:
@@ -173,6 +179,9 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
     real_jpegs = False
     clip_delay = 0.0
     card_fails = False  # the SD card cannot be read
+    has_motion = True   # firmware with motion_max and /recordings/motion
+    unreadable: set[int] = set()  # minutes whose index file cannot be read
+    face_mask: bool | None = True  # None: firmware that does not say
     frame_delay = 0.0
     busy: list[str] = []      # slow requests in progress, oldest first (firmware: cambot_busy)
     busy_lock = threading.Lock()
@@ -230,9 +239,11 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
                 return self._send(404, b"Nothing matches the given URI", "text/html")
             return self._json({"status": "ok", "problems": [] if cls.time_synced else ["time_not_synced"],
                                "id": CAMERA_ID, "time_synced": cls.time_synced, "recording": cls.time_synced,
-                               "indexing": cls.indexing, "watch": cls.watch, "hours_kept": 3})
+                               "indexing": cls.indexing, "watch": cls.watch, "hours_kept": 3,
+                               **({} if cls.face_mask is None else {"face_mask": cls.face_mask})})
         if path == "/api/v1/status":
-            return self._json({"camera": "ok", "time_synced": cls.time_synced, "recording": True, "sd": "ok"})
+            return self._json({"camera": "ok", "time_synced": cls.time_synced, "recording": True, "sd": "ok",
+                               "privacy": None if cls.face_mask is None else {"enabled": cls.face_mask}})
         if path == "/api/v1/indexing":
             return self._json({"enabled": cls.indexing})
         if path == "/api/v1/jev":
@@ -243,9 +254,18 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
             if start is None or end is None or end < start:
                 return self._send(200, b"[]")
             start = max(start, end - 720 * 60)
-            rows = [{"minute": iso(m), "frames": f} for m, f in sorted(cls.history.minutes.items())
-                    if start - start % 60 <= m <= end]
-            return self._json(rows)
+            return self._json(self._minute_rows(max(start, cls.history.booted), end))
+        if path == "/api/v1/recordings/motion" and cls.has_motion:
+            start = parse_bound(query.get("from", [""])[0], now)
+            end = parse_bound(query.get("to", [""])[0], now)
+            if start is None or end is None or end < start or end // 60 - start // 60 >= 60:
+                return self._send(400, b"bad range: at most 60 minutes", "text/html")
+            rows = self._minute_rows(start, end)
+            good = [r for r in rows if parse_bound(r["minute"], now) not in cls.unreadable]
+            if cls.card_fails or (rows and not good):
+                return self._send(503, b"could not read the SD card\n", "text/plain")
+            with self._slow("motion"):
+                return self._json({"errors": len(rows) - len(good), "minutes": good})
         if path == "/api/v1/frame.jpg":
             with cls.busy_lock:
                 busy = list(cls.busy)
@@ -263,7 +283,7 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
             body = jpeg_for(now) if cls.real_jpegs else TINY_JPEG
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
-            self.send_header("X-Cambot-Privacy", "clear")
+            self.send_header("X-Cambot-Privacy", "off" if cls.face_mask is False else "clear")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             return self.wfile.write(body)
@@ -284,6 +304,15 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
                 return self._clip(query, now)
         return self._send(404, b"Nothing matches the given URI", "text/html")
 
+    def _minute_rows(self, start, end):
+        cls = FakeHistoryCamera
+        rows = [{"minute": iso(m), "frames": f} for m, f in sorted(cls.history.minutes.items())
+                if start - start % 60 <= m <= end]
+        if cls.has_motion:
+            for row in rows:
+                row["motion_max"] = cls.history.motion.get(int(parse_bound(row["minute"], 0)), 0.001)
+        return rows
+
     def _frame_at(self, path, now):
         cls = FakeHistoryCamera
         if cls.frame_delay:
@@ -300,7 +329,7 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
         body = jpeg_for(best) if cls.real_jpegs else TINY_JPEG
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
-        self.send_header("X-Cambot-Privacy", "clear")
+        self.send_header("X-Cambot-Privacy", "off" if cls.face_mask is False else "clear")
         self.send_header("X-Cambot-Time", iso(best))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -365,6 +394,9 @@ def reset(time_synced=True, indexing=True, watch=False) -> History:
     cls.clip_delay = 0.0
     cls.frame_delay = 0.0
     cls.card_fails = False
+    cls.has_motion = True
+    cls.unreadable = set()
+    cls.face_mask = True
     cls.busy = []
     return cls.history
 
@@ -381,6 +413,11 @@ def demo_day(history: History, now: float | None = None) -> None:
     start = now - 5 * 3600
     history.record_minutes(start, start + 70 * 60)
     history.record_minutes(start + 90 * 60, now - 60)
+    # Levels as measured on a bench: noise 0.001 to 0.002, a moving pipette
+    # 0.003 to 0.006, a person far more.
+    for m in history.minutes:
+        busy = (m // 900) % 3 == 1
+        history.motion[m] = 0.25 if m % 5400 == 0 else 0.003 + m // 60 % 4 / 1000 if busy else 0.001 + m // 60 % 2 / 1000
     captions = ["A liquid handler on a bench, deck door closed.",
                 "A person in a lab coat loads a plate onto the deck.",
                 "The pipette head moves across the deck.",
@@ -405,6 +442,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", type=int, default=8901)
     parser.add_argument("--indexing-off", action="store_true")
+    parser.add_argument("--old-firmware", action="store_true", help="no motion levels, as before motion_max")
+    parser.add_argument("--update-after", type=float, default=0.0,
+                        help="with --old-firmware: seconds until it restarts with the new firmware")
+    parser.add_argument("--mask-off", action="store_true", help="face masking off")
     parser.add_argument("--no-clock", action="store_true")
     parser.add_argument("--empty", action="store_true")
     parser.add_argument("--clip-delay", type=float, default=0.0,
@@ -412,8 +453,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     hist = reset(time_synced=not args.no_clock, indexing=not args.indexing_off)
     FakeHistoryCamera.clip_delay = args.clip_delay
+    FakeHistoryCamera.has_motion = not args.old_firmware
+    FakeHistoryCamera.face_mask = not args.mask_off
     if not args.empty:
         demo_day(hist)
+        if args.indexing_off:
+            hist.files.clear()
+    if args.old_firmware and args.update_after:
+        def update() -> None:
+            hist.booted = time.time()
+            FakeHistoryCamera.has_motion = True
+        threading.Timer(args.update_after, update).start()
     FakeHistoryCamera.real_jpegs = True
     FakeHistoryCamera.clip_delay = 0.05
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), FakeHistoryCamera)

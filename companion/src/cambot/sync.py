@@ -7,8 +7,13 @@ history.sqlite (history.py). Each pass:
    watch on, recording), or /api/v1/status, /indexing and /jev on firmware
    without /api/v1/health.
 2. If the camera clock is synced, copies the minutes with frames since the
-   last pass from GET /api/v1/recordings (the camera keeps 12 hours in RAM).
-3. Copies index records. MCP `read_index_page` walks the index files on the
+   last pass from GET /api/v1/recordings (the camera keeps 12 hours in RAM),
+   with each minute's peak motion.
+3. For minutes saved without a motion level (an older firmware listed them),
+   reads the levels from the card: GET /api/v1/recordings/motion, one hour a
+   pass, newest first. Older firmware answers 404; the minutes stay "not
+   known" and are asked for again, so they fill in after an update.
+4. Copies index records. MCP `read_index_page` walks the index files on the
    card from a saved cursor; at the end the camera parks the cursor after
    the last line, so the next pass picks up only new records. The cursor is
    saved after every page, so a restart resumes where it stopped. Firmware
@@ -30,7 +35,7 @@ import threading
 import time
 
 from cambot import camera
-from cambot.history import History
+from cambot.history import History, iso
 from cambot.store import CameraStore
 
 INTERVAL_S = 60.0          # a normal pass
@@ -41,6 +46,7 @@ PAGE_LIMIT = 40            # the firmware's own maximum
 IDLE_INDEX_S = 600.0       # indexing off: look for new records this often
 MAX_BACKOFF_S = 300.0
 RECORDINGS_MAX_MIN = 720   # the camera keeps 720 minute slots
+MOTION_TRIES = 3           # failed reads of one hour's motion before leaving it until a restart
 CURSOR_RESET_AFTER = 3     # failed pages in a row before walking from the start
 
 
@@ -76,12 +82,16 @@ def camera_state(host: str, token: str) -> dict:
             "watch": bool(data.get("watch")),
             "recording": bool(data.get("recording")),
             "hours_kept": data.get("hours_kept") if isinstance(data.get("hours_kept"), int) else None,
+            "face_mask": data.get("face_mask") if isinstance(data.get("face_mask"), bool) else None,
         }
     state: dict = {"hours_kept": None}
     _, st = _get_json(host, token, "/api/v1/status")
     st = st if isinstance(st, dict) else {}
     state["time_synced"] = bool(st.get("time_synced"))
     state["recording"] = bool(st.get("recording"))
+    privacy = st.get("privacy")
+    mask = privacy.get("enabled") if isinstance(privacy, dict) else None
+    state["face_mask"] = mask if isinstance(mask, bool) else None
     for key, path in (("indexing", "/api/v1/indexing"), ("watch", "/api/v1/jev")):
         _, flag = _get_json(host, token, path)
         state[key] = bool(flag.get("enabled")) if isinstance(flag, dict) else False
@@ -131,6 +141,7 @@ class Syncer:
         self._stop = threading.Event()
         self._fails: dict[str, int] = {}
         self._cursor_fails: dict[str, int] = {}
+        self._motion_fails: dict[tuple[str, int], int] = {}
         self._busy: set[str] = set()
 
     # ---- lifecycle ----------------------------------------------------
@@ -224,6 +235,7 @@ class Syncer:
         try:
             if state["time_synced"]:
                 self._copy_recordings(camera_id, host, token, prev.get("recordings_at"), started)
+            motion_done = self._copy_motion(camera_id, host, token)
             done = self._copy_index(camera_id, host, token, prev, state, started, stop)
         except camera.CameraError:
             return self._failed(camera_id, "The camera stopped answering during sync.", online=False)
@@ -232,7 +244,7 @@ class Syncer:
             return self.max_backoff
         self._fails.pop(camera_id, None)
         self.history.update_sync(camera_id, last_ok=time.time(), last_error="")
-        return self.interval if done else self.catch_up
+        return self.interval if done and motion_done else self.catch_up
 
     def _failed(self, camera_id: str, message: str, online: bool) -> float:
         fails = self._fails.get(camera_id, 0) + 1
@@ -253,6 +265,41 @@ class Syncer:
         if status == 200 and isinstance(rows, list):
             self.history.add_minutes(camera_id, rows)
             self.history.update_sync(camera_id, recordings_at=started)
+            if any(isinstance(row, dict) and "motion_max" in row for row in rows):
+                self.history.update_sync(camera_id, motion_api=1)
+
+    def _copy_motion(self, camera_id: str, host: str, token: str) -> bool:
+        """Fill in the motion of one hour of saved minutes from the card.
+        Returns False when there is more to ask for right away."""
+        fails = self._motion_fails
+        hours = [h for h in self.history.hours_without_motion(camera_id)
+                 if fails.get((camera_id, h), 0) < MOTION_TRIES]
+        if not hours:
+            return True
+        hour = hours[0]
+        key = (camera_id, hour)
+        path = f"/api/v1/recordings/motion?from={iso(hour)}&to={iso(hour + 59 * 60)}"
+        try:
+            status, data = _get_json(host, token, path, timeout=30.0)
+        except camera.CameraError:
+            fails[key] = fails.get(key, 0) + 1
+            raise
+        if status == 404:
+            self.history.update_sync(camera_id, motion_api=0)
+            return True
+        rows = data.get("minutes") if isinstance(data, dict) else None
+        if status != 200 or not isinstance(rows, list):
+            fails[key] = fails.get(key, 0) + 1
+            return True
+        self.history.add_minutes(camera_id, rows)
+        self.history.update_sync(camera_id, motion_api=1)
+        if data.get("errors"):
+            # Part of the hour could not be read; that is not "no longer there".
+            fails[key] = fails.get(key, 0) + 1
+            return True
+        self.history.mark_motion_checked(camera_id, hour)
+        fails.pop(key, None)
+        return len(hours) == 1
 
     def _copy_index(self, camera_id: str, host: str, token: str, prev: dict, state: dict,
                     started: float, stop: threading.Event | None) -> bool:

@@ -10,10 +10,15 @@ One file, `history.sqlite`, in the companion's settings folder. Tables:
            (camera_id, t), so a record copied twice is kept once.
   minutes  minutes with recorded frames, from GET /api/v1/recordings. The
            camera keeps only the last 12 hours since boot in RAM; this keeps
-           them after that.
+           them after that. `motion` is the minute's peak motion, 0..1; NULL
+           is "not known", which is not "no movement". Firmware before
+           motion_max does not send it; the sync reads it from the card later
+           (`hours_without_motion`), and sets `motion_checked` on a minute the
+           card no longer has.
   sync     per camera: the read_index_page cursor (so a restart resumes where
            it stopped), the last recordings sync, and the camera state the
-           Timeline explains (clock synced, indexing on, last error).
+           Timeline explains (clock synced, indexing on, face masking on,
+           whether its firmware can report motion, last error).
 
 Times are stored as Unix seconds (REAL for records, INTEGER minute starts).
 """
@@ -27,7 +32,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # Records stamped before this are from a camera whose clock was not set.
 EARLIEST = datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp()
 MAX_LINE = 64 * 1024
@@ -48,6 +53,8 @@ CREATE TABLE IF NOT EXISTS minutes (
     camera_id TEXT NOT NULL,
     minute INTEGER NOT NULL,
     frames INTEGER NOT NULL,
+    motion REAL,
+    motion_checked INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (camera_id, minute)
 );
 CREATE TABLE IF NOT EXISTS sync (
@@ -65,12 +72,23 @@ CREATE TABLE IF NOT EXISTS sync (
     watch INTEGER,
     recording INTEGER,
     hours_kept INTEGER,
-    index_api TEXT NOT NULL DEFAULT ''
+    index_api TEXT NOT NULL DEFAULT '',
+    face_mask INTEGER,
+    motion_api INTEGER
 );
 """
 
+# Columns added since version 1, for a history.sqlite that already exists.
+_ADDED = (
+    ("minutes", "motion", "REAL"),
+    ("minutes", "motion_checked", "INTEGER NOT NULL DEFAULT 0"),
+    ("sync", "face_mask", "INTEGER"),
+    ("sync", "motion_api", "INTEGER"),
+)
+
 _SYNC_FIELDS = ("cursor", "backfill_done", "recordings_at", "index_at", "last_try", "last_ok", "last_error",
-                "online", "time_synced", "indexing", "watch", "recording", "hours_kept", "index_api")
+                "online", "time_synced", "indexing", "watch", "recording", "hours_kept", "index_api",
+                "face_mask", "motion_api")
 
 
 def parse_time(value) -> float | None:
@@ -92,6 +110,13 @@ def parse_time(value) -> float | None:
 def iso(ts: float) -> str:
     """Unix seconds to the camera's time format, e.g. 2026-12-14T10:04:05Z."""
     return datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def motion_level(value) -> float | None:
+    """A motion level 0..1, or None for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        return None
+    return float(value)
 
 
 def noul_scores(watch) -> dict[str, float]:
@@ -153,6 +178,9 @@ class History:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA busy_timeout=4000")
         self._db.executescript(_SCHEMA)
+        for table, column, kind in _ADDED:
+            if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         self._db.commit()
 
@@ -179,7 +207,8 @@ class History:
         return added
 
     def add_minutes(self, camera_id: str, rows) -> int:
-        """Insert or grow {"minute": ISO, "frames": n} rows; returns rows kept."""
+        """Insert or grow {"minute": ISO, "frames": n, "motion_max": 0..1} rows;
+        returns rows kept. A row without motion_max leaves a known motion alone."""
         kept = []
         for row in rows or []:
             if not isinstance(row, dict):
@@ -188,17 +217,27 @@ class History:
             frames = row.get("frames")
             if ts is None or ts < EARLIEST or isinstance(frames, bool) or not isinstance(frames, int) or frames <= 0:
                 continue
-            kept.append((camera_id, int(ts) - int(ts) % 60, frames))
+            kept.append((camera_id, int(ts) - int(ts) % 60, frames, motion_level(row.get("motion_max"))))
         if not kept:
             return 0
         with self._lock:
             self._db.executemany(
-                "INSERT INTO minutes(camera_id, minute, frames) VALUES (?, ?, ?)"
-                " ON CONFLICT(camera_id, minute) DO UPDATE SET frames = max(frames, excluded.frames)",
+                "INSERT INTO minutes(camera_id, minute, frames, motion) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(camera_id, minute) DO UPDATE SET frames = max(frames, excluded.frames),"
+                " motion = max(coalesce(motion, excluded.motion), coalesce(excluded.motion, motion))",
                 kept,
             )
             self._db.commit()
         return len(kept)
+
+    def mark_motion_checked(self, camera_id: str, hour: int) -> None:
+        """The card was read for this hour: what is still unknown stays so."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE minutes SET motion_checked = 1"
+                " WHERE camera_id = ? AND minute >= ? AND minute < ? AND motion IS NULL",
+                (camera_id, hour, hour + 3600))
+            self._db.commit()
 
     def update_sync(self, camera_id: str, **values) -> None:
         bad = set(values) - set(_SYNC_FIELDS)
@@ -233,7 +272,8 @@ class History:
         state["cursor"] = state.get("cursor") or ""
         state["last_error"] = state.get("last_error") or ""
         state["index_api"] = state.get("index_api") or ""
-        for key in ("backfill_done", "online", "time_synced", "indexing", "watch", "recording"):
+        for key in ("backfill_done", "online", "time_synced", "indexing", "watch", "recording", "face_mask",
+                    "motion_api"):
             if state.get(key) is not None:
                 state[key] = bool(state[key])
         return state
@@ -260,9 +300,20 @@ class History:
     def minutes(self, camera_id: str, start: float, end: float) -> list[dict]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT minute, frames FROM minutes WHERE camera_id = ? AND minute >= ? AND minute < ?"
+                "SELECT minute, frames, motion, motion_checked FROM minutes WHERE camera_id = ? AND minute >= ? AND minute < ?"
                 " ORDER BY minute", (camera_id, int(start) - int(start) % 60, end)).fetchall()
-        return [{"t": m, "frames": f} for m, f in rows]
+        return [{"t": m, "frames": f, "motion": motion, "motion_checked": bool(checked)}
+                for m, f, motion, checked in rows]
+
+    def hours_without_motion(self, camera_id: str) -> list[int]:
+        """Starts of the UTC hours with minutes whose motion is not known and
+        has not been looked for on the card, newest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT DISTINCT minute - minute % 3600 AS hour FROM minutes"
+                " WHERE camera_id = ? AND motion IS NULL AND motion_checked = 0 ORDER BY hour DESC",
+                (camera_id,)).fetchall()
+        return [row[0] for row in rows]
 
     def records(self, camera_id: str, start: float, end: float, limit: int = 20000) -> tuple[list[dict], bool]:
         """Records in [start, end), oldest first. Over `limit`, keeps every
