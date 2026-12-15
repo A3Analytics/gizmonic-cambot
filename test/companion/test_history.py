@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -128,24 +129,35 @@ def test_first_sync_copies_minutes_and_index(store, hist):
     assert gets("/api/v1/recordings?from=-720m&to=-0s")
 
 
-def test_sync_is_incremental(store, hist):
+@pytest.mark.parametrize("last_before, first_after, files", [
+    ("2026-12-14T10:30:00Z", "2026-12-14T10:40:00Z", (1, 1)),  # all in one hourly file
+    ("2026-12-14T10:30:00Z", "2026-12-14T11:05:00Z", (1, 2)),  # the new records start a file
+    ("2026-12-14T11:02:00Z", "2026-12-14T11:05:00Z", (2, 2)),  # the first sync ends in a second file
+    ("2026-12-15T00:02:00Z", "2026-12-15T00:05:00Z", (2, 2)),  # the same across midnight UTC
+])
+def test_sync_is_incremental(store, hist, last_before, first_after, files):
     cam = fake.FakeHistoryCamera.history
-    now = time.time()
-    for i in range(50):
-        cam.add_record(now - 3000 + i * 10)
+    # Fixed times: the camera keeps one file per UTC hour, so times taken from
+    # the clock would fall into one file or two depending on when this runs.
+    last, after = (datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() for t in (last_before, first_after))
+    for i in range(50):  # two pages, 10 s apart
+        cam.add_record(last - (49 - i) * 10)
+    assert len(cam.files) == files[0]
     s = syncer(store, hist)
     s.sync_once(CAM)
     assert hist.counts(CAM)["records"] == 50
     parked = hist.sync_state(CAM)["cursor"]
-    assert parked.endswith(".jsonl:" + str(len(next(iter(cam.files.values())))))
+    newest = max(cam.files)
+    assert parked == f"{newest}:{len(cam.files[newest])}"  # after the last line of the last file
     fake.FakeHistoryCamera.seen = []
-    cam.add_record(now - 100, caption="New thing.")
-    cam.add_record(now - 50)
+    cam.add_record(after, caption="New thing.")
+    cam.add_record(after + 50)
+    assert len(cam.files) == files[1]
     hist.update_sync(CAM, recordings_at=time.time() - 120)
     s.sync_once(CAM)
     assert hist.counts(CAM)["records"] == 52
-    # It asked from the parked cursor, not from the start, and only for the last few minutes.
-    assert mcp_cursors()[0] == parked
+    # It asked once, from the parked cursor, not from the start, and only for the last few minutes.
+    assert mcp_cursors() == [parked]
     assert gets("/api/v1/recordings?from=-")[0].startswith("/api/v1/recordings?from=-5m&")
 
 
