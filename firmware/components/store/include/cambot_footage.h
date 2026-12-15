@@ -72,8 +72,11 @@ int cambot_footage_minutes(const char *rec, uint64_t from_ms, uint64_t to_ms, ui
 typedef struct {
     uint64_t minute_ms;  /* start of the minute, Unix ms */
     uint32_t frames;
-    uint16_t motion_max; /* the highest motion_milli of its frames */
+    uint16_t motion_max; /* the highest motion_milli of its frames, or UNKNOWN */
 } cambot_footage_minute_t;
+
+/* Not a level: scores end at 1000. */
+#define CAMBOT_FOOTAGE_MOTION_UNKNOWN 0xffff
 
 /* The most minutes one cambot_footage_motion call reads. A minute's index is
  * about 5 KB, so this is about 300 KB from 60 files. */
@@ -88,7 +91,7 @@ int cambot_footage_motion(const char *rec, uint64_t from_ms, uint64_t to_ms, cam
                           void (*between)(void), cambot_footage_report_t *report);
 
 /* {"minute":"2026-12-14T15:53:00.000Z","frames":235,"motion_max":0.004}, the
- * row of GET /api/v1/recordings. At most CAMBOT_FOOTAGE_ROW bytes with the
+ * row of GET /api/v1/recordings; without motion_max when UNKNOWN. At most CAMBOT_FOOTAGE_ROW bytes with the
  * NUL. Returns the length, or -1 if cap is too small. */
 #define CAMBOT_FOOTAGE_ROW 88
 int cambot_footage_minute_json(char *dst, size_t cap, const cambot_footage_minute_t *minute);

@@ -1188,8 +1188,9 @@ components:
             maximum: 1
             description: |
               The highest motion of the minute's frames, in steps of 0.001,
-              whether or not indexing is on. Missing on older firmware, which
-              means not known, not "no movement".
+              whether or not indexing is on. Missing means not known, not "no
+              movement": on older firmware, and in `/api/v1/recordings` for
+              the first minute since a restart, which RAM holds only in part.
     PrivacyStatus:
       type: object
       required: [enabled]

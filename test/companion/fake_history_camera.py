@@ -180,6 +180,8 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
     clip_delay = 0.0
     card_fails = False  # the SD card cannot be read
     has_motion = True   # firmware with motion_max and /recordings/motion
+    motion_hangs = False  # /recordings/motion never answers
+    first_minute = 0    # the minute of the last restart: /recordings gives it no motion_max
     unreadable: set[int] = set()  # minutes whose index file cannot be read
     face_mask: bool | None = True  # None: firmware that does not say
     frame_delay = 0.0
@@ -254,8 +256,16 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
             if start is None or end is None or end < start:
                 return self._send(200, b"[]")
             start = max(start, end - 720 * 60)
-            return self._json(self._minute_rows(max(start, cls.history.booted), end))
+            rows = self._minute_rows(max(start, cls.history.booted), end)
+            for row in rows:
+                if parse_bound(row["minute"], now) == cls.first_minute:
+                    row.pop("motion_max", None)
+            return self._json(rows)
         if path == "/api/v1/recordings/motion" and cls.has_motion:
+            if cls.motion_hangs:
+                time.sleep(0.5)
+                self.close_connection = True
+                return None
             start = parse_bound(query.get("from", [""])[0], now)
             end = parse_bound(query.get("to", [""])[0], now)
             if start is None or end is None or end < start or end // 60 - start // 60 >= 60:
@@ -395,6 +405,8 @@ def reset(time_synced=True, indexing=True, watch=False) -> History:
     cls.frame_delay = 0.0
     cls.card_fails = False
     cls.has_motion = True
+    cls.motion_hangs = False
+    cls.first_minute = 0
     cls.unreadable = set()
     cls.face_mask = True
     cls.busy = []

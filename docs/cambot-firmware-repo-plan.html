@@ -734,7 +734,8 @@ tokens)</td>
 <td>Minutes recorded since boot (the last 12 hours at most, from RAM):
 <code>[{minute, frames, motion_max}]</code>. <code>motion_max</code> is
 the highest motion of the minute’s frames, 0 to 1, whether or not
-indexing is on</td>
+indexing is on; the first minute since a restart has none, because RAM
+holds only part of it</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/recordings/motion?from&amp;to</code></td>

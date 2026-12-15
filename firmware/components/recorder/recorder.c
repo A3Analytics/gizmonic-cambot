@@ -20,6 +20,7 @@
 #include "freertos/idf_additions.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
+#include "cambot_footage.h"
 #include "cambot_gray.h"
 #include "cambot_idx.h"
 #include "cambot_keyframe.h"
@@ -64,6 +65,9 @@ static int64_t last_sync_ms;
 static uint16_t minute_frames[MINUTE_SLOTS];
 static uint16_t minute_motion[MINUTE_SLOTS]; /* the highest motion_milli */
 static time_t minute_at[MINUTE_SLOTS];
+/* The first minute counted since boot. Part of it can be from before the
+ * restart or the clock, so its peak here may be too low. */
+static time_t first_minute;
 
 bool cambot_sd_space(uint32_t *free_mb, uint32_t *total_mb) {
     uint64_t total = 0, free_bytes = 0;
@@ -507,6 +511,9 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
         time_t minute = time(NULL);
         minute -= minute % 60;
         unsigned slot = (unsigned)((minute / 60) % MINUTE_SLOTS);
+        if (first_minute == 0) {
+            first_minute = minute;
+        }
         if (minute_at[slot] != minute) {
             minute_at[slot] = minute;
             minute_frames[slot] = 0;
@@ -541,7 +548,7 @@ int cambot_recorder_minutes(time_t start, time_t end, time_t *minutes, uint16_t 
         minutes[count] = minute;
         frames[count] = minute_frames[slot];
         if (motion_max) {
-            motion_max[count] = minute_motion[slot];
+            motion_max[count] = minute == first_minute ? CAMBOT_FOOTAGE_MOTION_UNKNOWN : minute_motion[slot];
         }
         count++;
     }

@@ -230,13 +230,14 @@ class History:
             self._db.commit()
         return len(kept)
 
-    def mark_motion_checked(self, camera_id: str, hour: int) -> None:
-        """The card was read for this hour: what is still unknown stays so."""
+    def mark_motion_checked(self, camera_id: str, hour: int, before: float) -> None:
+        """The card was read for this hour's minutes that start before
+        `before`: what is still unknown stays so."""
         with self._lock:
             self._db.execute(
                 "UPDATE minutes SET motion_checked = 1"
                 " WHERE camera_id = ? AND minute >= ? AND minute < ? AND motion IS NULL",
-                (camera_id, hour, hour + 3600))
+                (camera_id, hour, min(hour + 3600, before)))
             self._db.commit()
 
     def update_sync(self, camera_id: str, **values) -> None:
@@ -305,14 +306,15 @@ class History:
         return [{"t": m, "frames": f, "motion": motion, "motion_checked": bool(checked)}
                 for m, f, motion, checked in rows]
 
-    def hours_without_motion(self, camera_id: str) -> list[int]:
-        """Starts of the UTC hours with minutes whose motion is not known and
-        has not been looked for on the card, newest first."""
+    def hours_without_motion(self, camera_id: str, before: float) -> list[int]:
+        """Starts of the UTC hours with minutes, starting before `before`,
+        whose motion is not known and has not been looked for on the card,
+        newest first."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT DISTINCT minute - minute % 3600 AS hour FROM minutes"
-                " WHERE camera_id = ? AND motion IS NULL AND motion_checked = 0 ORDER BY hour DESC",
-                (camera_id,)).fetchall()
+                " WHERE camera_id = ? AND motion IS NULL AND motion_checked = 0 AND minute < ?"
+                " ORDER BY hour DESC", (camera_id, before)).fetchall()
         return [row[0] for row in rows]
 
     def records(self, camera_id: str, start: float, end: float, limit: int = 20000) -> tuple[list[dict], bool]:

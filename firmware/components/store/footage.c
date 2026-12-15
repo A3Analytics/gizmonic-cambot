@@ -563,8 +563,11 @@ int cambot_footage_minute_json(char *dst, size_t cap, const cambot_footage_minut
     unsigned milli = minute->motion_max > 1000 ? 1000 : minute->motion_max;
     utc_of(minute->minute_ms, &utc);
     strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:00.000Z", &utc);
-    int n = snprintf(dst, cap, "{\"minute\":\"%s\",\"frames\":%lu,\"motion_max\":%u.%03u}", stamp,
-                     (unsigned long)minute->frames, milli / 1000, milli % 1000);
+    char motion[24] = "";
+    if (minute->motion_max != CAMBOT_FOOTAGE_MOTION_UNKNOWN) {
+        snprintf(motion, sizeof motion, ",\"motion_max\":%u.%03u", milli / 1000, milli % 1000);
+    }
+    int n = snprintf(dst, cap, "{\"minute\":\"%s\",\"frames\":%lu%s}", stamp, (unsigned long)minute->frames, motion);
     return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 

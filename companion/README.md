@@ -133,9 +133,10 @@ Set `CAMBOT_HOME` to use another folder.
   both off (every 10 minutes at most). A camera that does not answer is
   retried less often, up to every 5 minutes, and its saved history still
   shows. Recordings are copied only while the camera clock is synced.
-  Minutes saved without a motion level, from a camera with older firmware, get
-  it later from the card (`GET /api/v1/recordings/motion`), one hour of video a
-  pass, newest first; the live view pauses for each. A camera whose firmware
+  Minutes saved without a motion level (from a camera with older firmware, or
+  the minute of a restart) get it later from the card
+  (`GET /api/v1/recordings/motion`), one hour of video a pass, newest first,
+  after the index records; the live view pauses for each. A camera whose firmware
   cannot do that is asked once a pass, so the levels fill in after an update.
   Firmware without `/api/v1/health` or without the MCP tool falls back to
   `/status`, `/indexing`, `/jev` and `GET /api/v1/index/latest`. Forgetting a

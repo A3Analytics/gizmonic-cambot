@@ -253,7 +253,7 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `DELETE /api/v1/tokens/{id}` | Revoke a token. 204, or 404 |
 | `GET /api/v1/frame.jpg` | Live JPEG, masked. 503 with `X-Cambot-Live: paused` and `Retry-After: 1` while a slow request runs |
 | `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags, `privacy` counters |
-| `GET /api/v1/recordings?from&to` | Minutes recorded since boot (the last 12 hours at most, from RAM): `[{minute, frames, motion_max}]`. `motion_max` is the highest motion of the minute's frames, 0 to 1, whether or not indexing is on |
+| `GET /api/v1/recordings?from&to` | Minutes recorded since boot (the last 12 hours at most, from RAM): `[{minute, frames, motion_max}]`. `motion_max` is the highest motion of the minute's frames, 0 to 1, whether or not indexing is on; the first minute since a restart has none, because RAM holds only part of it |
 | `GET /api/v1/recordings/motion?from&to` | `{errors, minutes}` with the same rows read from the index files on the card, so also for video from before a restart or an older firmware. At most 60 minutes a request, else 400; 503 when nothing could be read. `errors` counts files that could not be read. Runs as a slow request |
 | `GET /api/v1/frame/{t}.jpg` | Recorded frame nearest to `t`, at most 60 s away; `X-Cambot-Time` says when it was taken. 404 when there is none, 503 when the card could not be read or the picture could not be masked |
 | `GET /api/v1/clip.mjpg?from&to` | Replay window as MJPEG. 404 when it has no frames, 503 when none could be read |

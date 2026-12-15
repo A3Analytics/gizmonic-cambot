@@ -155,6 +155,9 @@ static void test_motion(void) {
     row.motion_max = 1000;
     assert(cambot_footage_minute_json(json, sizeof json, &row) < CAMBOT_FOOTAGE_ROW - 1 && strstr(json, ":1.000}"));
     assert(cambot_footage_minute_json(json, 20, &row) == -1);
+    row = (cambot_footage_minute_t){.minute_ms = T0, .frames = 9, .motion_max = CAMBOT_FOOTAGE_MOTION_UNKNOWN};
+    assert(cambot_footage_minute_json(json, sizeof json, &row) > 0);
+    assert(strcmp(json, "{\"minute\":\"2026-12-14T15:53:00.000Z\",\"frames\":9}") == 0);
     motion_of_next = 0;
     rec = old_rec;
 }

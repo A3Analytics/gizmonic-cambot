@@ -306,7 +306,41 @@ def test_failing_card_does_not_mark_motion_as_gone(store, hist):
     fake.FakeHistoryCamera.history.record_minutes(T0 + 300, T0 + 301)
     fake.FakeHistoryCamera.card_fails = True
     assert syncer(store, hist).sync_once(CAM) == sync.INTERVAL_S
-    assert hist.hours_without_motion(CAM) == [T0] and hist.sync_state(CAM)["last_error"] == ""
+    assert hist.hours_without_motion(CAM, time.time()) == [T0] and hist.sync_state(CAM)["last_error"] == ""
+
+
+def test_slow_motion_reads_do_not_hold_up_captions(store, hist, monkeypatch):
+    real = sync._get_json
+    monkeypatch.setattr(sync, "_get_json", lambda host, token, path, timeout=8.0:
+                        real(host, token, path, 0.1 if "/motion" in path else timeout))
+    fake.FakeHistoryCamera.motion_hangs = True
+    cam = fake.FakeHistoryCamera.history
+    saved_by_old_firmware(hist, 5, 65)
+    s = syncer(store, hist)
+    for i in range(8):
+        cam.add_record(T0 + i * 60, caption=f"Caption {i}.")
+        assert s.sync_once(CAM) == s.interval  # never backs off
+        state = hist.sync_state(CAM)
+        assert state["online"] is True and state["last_error"] == "" and state["last_ok"]
+        assert hist.counts(CAM)["captions"] == i + 1
+    assert len(motion_hours()) == 2 * sync.MOTION_TRIES  # then the hours are left alone
+    assert len(hist.hours_without_motion(CAM, time.time())) == 2  # and not called gone
+
+
+def test_minute_of_a_restart_is_read_from_the_card_once_it_is_over(store, hist, monkeypatch):
+    cam = fake.FakeHistoryCamera.history
+    minute = int(time.time()) // 60 * 60 - 600
+    cam.record_minutes(minute, minute + 120, motion=0.004)
+    cam.motion[minute] = 0.2  # the peak was before the restart
+    fake.FakeHistoryCamera.first_minute = minute
+    s = syncer(store, hist)
+    monkeypatch.setattr(sync, "MOTION_SETTLE_S", 3600.0)  # as if it were still being written
+    s.sync_once(CAM)
+    assert [r["motion"] for r in hist.minutes(CAM, minute, minute + 120)] == [None, 0.004]
+    assert motion_hours() == []
+    monkeypatch.setattr(sync, "MOTION_SETTLE_S", 180.0)
+    s.sync_once(CAM)
+    assert [r["motion"] for r in hist.minutes(CAM, minute, minute + 120)] == [0.2, 0.004]
 
 
 def test_motion_grows_and_is_not_lost_to_old_firmware(hist):
@@ -340,7 +374,7 @@ def test_history_from_before_motion_is_kept(tmp_path):
     for _ in range(2):  # opening it again changes nothing
         h = History(path)
         assert h.minutes(CAM, T0, T0 + 60) == [{"t": T0, "frames": 200, "motion": None, "motion_checked": False}]
-        assert h.hours_without_motion(CAM) == [T0] and h.sync_state(CAM)["cursor"] == "kept"
+        assert h.hours_without_motion(CAM, time.time()) == [T0] and h.sync_state(CAM)["cursor"] == "kept"
         h.close()
 
 
