@@ -168,8 +168,7 @@ function startLive(cam) {
   const live = state.live;
   live.token += 1;
   live.lastOk = 0;
-  $("frame").removeAttribute("src");
-  $("frame").hidden = true;
+  Picture.clear($("frame"));
   $("privacy-pill").hidden = true;
   $("updated").textContent = "";
   $("frame-wrap").classList.remove("preempted");
@@ -274,8 +273,15 @@ async function fetchFrame(cam, token) {
     const blob = await resp.blob();
     if (token !== live.token) return;
     const url = URL.createObjectURL(blob);
-    $("frame").src = url;
-    $("frame").hidden = false;
+    try {
+      if (!await Picture.swap($("frame"), url) || token !== live.token) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw err;
+    }
     if (live.url) URL.revokeObjectURL(live.url);
     live.url = url;
     live.lastOk = Date.now();

@@ -345,10 +345,28 @@ def test_frame_route(companion):
     status, body, headers = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
     assert status == 200 and body == fake.TINY_JPEG
     assert headers["Content-Type"] == "image/jpeg" and headers["X-Cambot-Privacy"] == "clear"
+    assert headers["X-Cambot-Time"].endswith("Z")  # when the picture was taken
     assert gets("/api/v1/frame/")[-1] == f"/api/v1/frame/{iso(now - 100)}"
     status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 5 * HOUR}")
     assert status == 404 and json.loads(body)["code"] == "no_frame"
     assert call(companion, f"/api/cameras/{CAM}/frame?t=soon")[0] == 400
+
+
+def test_card_failure_is_not_reported_as_no_picture(companion):
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 300, now)
+    fake.FakeHistoryCamera.card_fails = True
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
+    data = json.loads(body)
+    assert status == 502 and data["code"] == "card_failed" and "SD card" in data["error"]
+    status, body, _ = call(companion, clip(companion, now - 120, now - 60), client=False)
+    assert status == 502 and "SD card" in json.loads(body)["error"]
+
+
+def test_clip_of_an_empty_range_is_an_error_not_an_empty_stream(companion):
+    now = time.time() // 60 * 60
+    status, body, _ = call(companion, clip(companion, now - 9 * HOUR, now - 9 * HOUR + 60), client=False)
+    assert status == 404 and "no pictures" in json.loads(body)["error"]
 
 
 def test_frame_route_one_at_a_time(companion):

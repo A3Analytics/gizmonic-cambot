@@ -229,7 +229,17 @@ paths:
     get:
       tags: [recordings]
       summary: A recorded frame near a time, masked
-      description: A slow request; the live view pauses while it runs (see `GET /api/v1/frame.jpg`).
+      description: |
+        The recorded frame nearest to `when`, at most **60 s** away, earlier
+        or later. Recordings are listed by the minute, so any time in a minute
+        with at least one frame finds a picture; beyond 60 s the answer is 404
+        rather than a picture from another time. `X-Cambot-Time` says when the
+        picture was taken. The minute being recorded is included. Footage
+        re-dated after the clock was set is found up to 24 hours after its
+        first frame.
+
+        The camera opens only the index files near `when`. A slow request; the
+        live view pauses while it runs (see `GET /api/v1/frame.jpg`).
       parameters:
         - name: when
           in: path
@@ -241,11 +251,20 @@ paths:
           description: A masked JPEG.
           headers:
             X-Cambot-Privacy: {$ref: "#/components/headers/Privacy"}
+            X-Cambot-Time: {$ref: "#/components/headers/Time"}
           content:
             image/jpeg: {schema: {type: string}}
         "400": {description: "`bad time`"}
         "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {description: No frame at that time. TBV.}
+        "404": {description: The card was read and has no frame within 60 s of that time.}
+        "503":
+          description: |
+            The picture may exist but could not be sent: the SD card is missing
+            or could not be read, or masking failed (`X-Cambot-Privacy:
+            dropped`). Card failures are logged on the serial port as
+            `footage=fail`.
+          content:
+            text/plain: {schema: {type: string}}
   /api/v1/clip.mjpg:
     get:
       tags: [recordings]
@@ -261,6 +280,14 @@ paths:
             multipart/x-mixed-replace: {schema: {type: string}}
         "400": {description: "`bad range`"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: The card was read and has no frame in that range.}
+        "503":
+          description: |
+            No frame of the range could be read: the SD card is missing or
+            failing. Once frames are being sent, an unreadable one is skipped
+            and logged instead.
+          content:
+            text/plain: {schema: {type: string}}
   /api/v1/recordings:
     get:
       tags: [recordings]
@@ -774,6 +801,9 @@ components:
     Privacy:
       description: How face masking treated this picture.
       schema: {enum: [clear, masked, whole, "off", dropped, unknown]}
+    Time:
+      description: When the recorded picture was taken (UTC, whole seconds).
+      schema: {type: string, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}
     Live:
       description: How the shared live frame was served, or `paused` when the live view gave way to a slow request (503).
       schema: {enum: [hit, join, fill, "off", paused]}
