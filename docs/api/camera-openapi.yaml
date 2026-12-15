@@ -244,7 +244,11 @@ paths:
         - name: when
           in: path
           required: true
-          description: A time `cambot_parse_bound` accepts (ISO 8601 UTC, or relative such as `-5m`; TBV full grammar).
+          description: |
+            ISO 8601 (`2026-12-14T15:53:34Z` or with an offset), `now`,
+            relative to now (`-30s`, `-5m`, `-12h`, `-2d`), or a clock time
+            today in the camera's zone (`19:30`). `from` and `to` on other
+            routes take the same forms.
           schema: {type: string}
       responses:
         "200":

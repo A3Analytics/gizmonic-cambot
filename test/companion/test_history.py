@@ -125,7 +125,7 @@ def test_first_sync_copies_minutes_and_index(store, hist):
     assert counts["records"] == on_camera > 100
     assert counts["minutes"] == len(fake.FakeHistoryCamera.history.minutes)
     assert counts["captions"] > 0 and counts["scored"] > 0
-    assert gets("/api/v1/recordings?from=-720m&to=now")
+    assert gets("/api/v1/recordings?from=-720m&to=-0s")
 
 
 def test_sync_is_incremental(store, hist):
