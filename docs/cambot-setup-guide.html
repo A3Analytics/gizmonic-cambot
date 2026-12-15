@@ -1027,6 +1027,19 @@ one</td>
 <td>It resumes on its own</td>
 </tr>
 <tr>
+<td>The Timeline has no picture for a time</td>
+<td>Nothing was recorded within 60 seconds of it. A restart loses about
+the last 2 seconds, plus the time the camera takes to start</td>
+<td>Pick a time inside a recorded stretch</td>
+</tr>
+<tr>
+<td>The Timeline says the camera could not read the picture from its SD
+card</td>
+<td>The card is loose or failing</td>
+<td>Try again. If it keeps happening, check the serial log for
+<code>footage=fail</code>, then reseat or replace the card</td>
+</tr>
+<tr>
 <td>Clips stutter in the browser</td>
 <td>Wi-Fi throughput</td>
 <td>Use <strong>Download clip</strong> in the Timeline and play the
@@ -1080,7 +1093,14 @@ not FAT32)</td>
 <tr>
 <td><code>recording</code></td>
 <td><code>ok frames=... synced=yes</code> or <code>no</code>,
-<code>fail err=...</code>, <code>off (no camera)</code></td>
+<code>fail err=...</code>, <code>repaired kept=...</code> (a minute cut
+off by a restart was repaired), <code>sync_late</code>,
+<code>off (no camera)</code></td>
+</tr>
+<tr>
+<td><code>footage</code></td>
+<td><code>fail err=...</code> or <code>fail what=...</code> (a recorded
+picture or clip could not be read from the card)</td>
 </tr>
 <tr>
 <td><code>wifi</code></td>

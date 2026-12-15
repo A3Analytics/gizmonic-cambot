@@ -529,7 +529,7 @@ contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for
 that copy.
 
-## 12. Status on main (14 December 2026)
+## 12. Status on main (15 December 2026)
 
 Checked against the code on `main`. **Built** means the code is there.
 **Tried on a camera** means someone ran it on a real board; passing against a
@@ -550,7 +550,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Not from an erased board to the end |
 | A-6 | Yes, plus pause and orientation | Yes, except pausing and giving way to slow requests |
 | A-7 | Camera side only (P-2). No page, no **Test** button | See P-2 |
-| A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Timeline: history sync only, without reading a card |
+| A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's picture panel in a browser: fake camera only |
 | A-10 | Camera side only (P-1). The registrar still has the editor | See P-1 |
 | A-11 | Camera side only (P-4). No page, and the companion does not set the clock | See P-4 |
 | A-12 | Yes | Partly. Copying the index from a card: no |

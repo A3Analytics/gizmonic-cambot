@@ -157,9 +157,13 @@ Set `CAMBOT_HOME` to use another folder.
     `multipart/x-mixed-replace` for an `<img>`, at about the recorded frame
     rate, through a short-lived `/clip/<ticket>` URL (an `<img>` or a
     download link cannot send the client header).
-  - A recorded picture or clip makes the camera scan its card on its only
-    HTTP task, so the companion sends one at a time per camera and waits up
-    to 30 s for it.
+  - The camera answers recorded pictures and clips one by one, so the
+    companion sends one at a time per camera and waits up to 30 s for it.
+  - The picture shown is the recorded one nearest the time chosen, up to 60 s
+    away. If it is 3 s or more off, the page gives the picture's own time. While a
+    picture or clip loads the panel says so, and a failure shows only its
+    message: `static/picture.js` keeps an `<img>` off the page unless it holds
+    a loaded picture, for the live view too.
 
 Next, in the order of the plan: model keys for setup, Scene page and nouls,
 settings, health, ask.
@@ -186,6 +190,9 @@ companion/.venv/bin/python -m pytest test/companion
 `test/companion/test_companion.py` runs the server against a fake camera on
 127.0.0.1. Set `FakeCamera.configured = False` (the `new_camera` fixture)
 for a camera that still needs setup.
+
+`test/companion/test_static_js.py` runs the picture panel on a fake page with
+node (skipped without it).
 
 `test/companion/test_history.py` covers the history sync and the Timeline
 routes against `test/companion/fake_history_camera.py`, a fake camera with

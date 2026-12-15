@@ -479,6 +479,8 @@ and add it at the new address.
 | Lost token | Tokens are shown once | Make a new one (S7) and revoke the old one ⚠ |
 | Index stopped, recording fine | The camera restarted, or the daily cap was reached | See S7 |
 | Live view says it is paused | The camera is reading a recording or answering another request | It resumes on its own |
+| The Timeline has no picture for a time | Nothing was recorded within 60 seconds of it. A restart loses about the last 2 seconds, plus the time the camera takes to start | Pick a time inside a recorded stretch |
+| The Timeline says the camera could not read the picture from its SD card | The card is loose or failing | Try again. If it keeps happening, check the serial log for `footage=fail`, then reseat or replace the card |
 | Clips stutter in the browser | Wi-Fi throughput | Use **Download clip** in the Timeline and play the file |
 | Random reboots | | Report it with the serial log from before the reboot |
 
@@ -493,7 +495,8 @@ The TTL log at 115200 uses `key=value` records, so it can be grepped:
 | `auth` | `password=set` or `unset`, `tokens=N`; `boot_pressed` |
 | `camera` | `ok pid=0x3660`, `fail err=...` |
 | `sd` | `ok size_gb=29.7`, `none err=...` (no card, or not FAT32) |
-| `recording` | `ok frames=... synced=yes` or `no`, `fail err=...`, `off (no camera)` |
+| `recording` | `ok frames=... synced=yes` or `no`, `fail err=...`, `repaired kept=...` (a minute cut off by a restart was repaired), `sync_late`, `off (no camera)` |
+| `footage` | `fail err=...` or `fail what=...` (a recorded picture or clip could not be read from the card) |
 | `wifi` | `connecting`, `ip=...`, `disconnected reason=N`, `unset` (no network saved; waiting for setup) |
 | `improv` | `serial` (Improv setup is listening on the USB port) |
 | `setup` | `link_ready` (a new one-time setup link was made; the code is never logged), `password_set via=code` or `boot`, `refused reason=...` |

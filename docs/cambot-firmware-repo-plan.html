@@ -349,7 +349,7 @@ present are listed in section 12.</p>
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
 │       ├── privacy/       face masking on egress (build flag, section 14)
-│       ├── store/         frame index (idx) helpers
+│       ├── store/         frame index (idx), finding recorded frames, repairing a cut-off minute
 │       └── timebase/      clock: NTP, HTTP Date fallback, companion time, time zone table (timesync.c and tz.c host tested)
 ├── host/
 │   ├── cambot_store/      card format, time queries, HTTP client helpers
@@ -481,6 +481,12 @@ of the first frame as <code>&lt;first frame&gt;Z-redated</code>, where
 the API, MCP tools and eviction find it. Undated files from boots that
 never got a clock stay in <code>rec/unsynced/</code>, are never served
 and are not evicted yet (TBV).</p>
+<p><strong>Restarts and power cuts:</strong> FATFS writes a file’s size
+only on sync or close, so the recorder syncs the open minute every 2 s,
+the pictures before the index. A cut should cost about the last 2 s, not
+the whole minute. Before appending to files that already exist (a
+restart within the minute, or a failed write), it cuts off a torn last
+index record and any records that point past the picture data.</p>
 <p><strong>Eviction:</strong> when free space is low, delete the oldest
 hour under <code>rec/</code>. Recording continues if indexing is paused
 by budget or by the registrar’s Dev mode.</p>
@@ -722,11 +728,15 @@ tokens)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/frame/{t}.jpg</code></td>
-<td>Recorded frame nearest to <code>t</code></td>
+<td>Recorded frame nearest to <code>t</code>, at most 60 s away;
+<code>X-Cambot-Time</code> says when it was taken. 404 when there is
+none, 503 when the card could not be read or the picture could not be
+masked</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/clip.mjpg?from&amp;to</code></td>
-<td>Replay window as MJPEG</td>
+<td>Replay window as MJPEG. 404 when it has no frames, 503 when none
+could be read</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/index/latest</code></td>
@@ -955,13 +965,15 @@ stays reachable.</li>
 (<code>test/test_registrar_ux.py</code>, model adapters,
 store/index/mcp).</li>
 <li><strong>C helpers:</strong> motion and keyframe rules, idx
-(including re-dating), LLM body builders, config (settings validation),
+(including re-dating), finding recorded frames, repairing a cut-off
+minute, request times, LLM body builders, config (settings validation),
 noul field rules, clock decisions, the time zone table, the Improv
 codec, passwords and tokens, and the busy rule for slow requests, under
 <code>test/host/c/</code>.</li>
 <li><strong>Companion:</strong> <code>test/companion/</code> runs the
 app against fake cameras: adding, setup, BOOT reset, address changes,
-live view, history and Timeline.</li>
+live view, history and Timeline. The picture panel’s script runs in node
+(skipped without it).</li>
 <li><strong>Health builder:</strong> <code>components/health</code>
 (status, problems, JSON and HTML for <code>/</code>,
 <code>/health</code> and <code>/api/v1/health</code>) is ESP-IDF-free;

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cambot</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/picture.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -63,7 +64,7 @@
         </div>
 
         <div class="frame-wrap" id="frame-wrap">
-          <img id="frame" alt="Live view from the camera">
+          <img id="frame" hidden alt="Live view from the camera">
           <div class="grid-overlay" id="grid-overlay" hidden></div>
           <div class="frame-state" id="frame-state" role="status" hidden>
             <span id="frame-state-text"></span>
@@ -113,13 +114,17 @@
         <div class="tl-detail" id="tl-detail" hidden>
           <div class="tl-view">
             <div class="frame-wrap" id="tl-frame-wrap">
-              <img id="tl-frame" alt="Recorded picture from the camera">
-              <div class="frame-state" id="tl-frame-state" hidden></div>
+              <img id="tl-frame" hidden alt="Recorded picture from the camera">
+              <div class="frame-state" id="tl-frame-state" role="status" hidden>
+                <span class="spinner" id="tl-frame-spinner" aria-hidden="true" hidden></span>
+                <span id="tl-frame-text"></span>
+              </div>
             </div>
             <div class="tl-step">
               <button class="btn btn-small" id="tl-back" type="button">&#8722;10 s</button>
               <span class="tl-at" id="tl-at"></span>
               <button class="btn btn-small" id="tl-fwd" type="button">+10 s</button>
+              <span class="muted" id="tl-taken"></span>
               <span class="pill" id="tl-privacy" hidden></span>
             </div>
           </div>

@@ -53,7 +53,7 @@ gizmonic-cambot/
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
 │       ├── privacy/       face masking on egress (build flag, section 14)
-│       ├── store/         frame index (idx) helpers
+│       ├── store/         frame index (idx), finding recorded frames, repairing a cut-off minute
 │       └── timebase/      clock: NTP, HTTP Date fallback, companion time, time zone table (timesync.c and tz.c host tested)
 ├── host/
 │   ├── cambot_store/      card format, time queries, HTTP client helpers
@@ -142,6 +142,13 @@ to Unix ms and moves the pair into the hour folder of the first frame as
 `<first frame>Z-redated`, where the API, MCP tools and eviction find it.
 Undated files from boots that never got a clock stay in `rec/unsynced/`, are
 never served and are not evicted yet (TBV).
+
+**Restarts and power cuts:** FATFS writes a file's size only on sync or close,
+so the recorder syncs the open minute every 2 s, the pictures before the
+index. A cut should cost about the last 2 s, not the whole minute. Before
+appending to files that already exist (a restart within the minute, or a
+failed write), it cuts off a torn last index record and any records that point
+past the picture data.
 
 **Eviction:** when free space is low, delete the oldest hour under `rec/`.
 Recording continues if indexing is paused by budget or by the registrar's Dev
@@ -241,8 +248,8 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `GET /api/v1/frame.jpg` | Live JPEG, masked. 503 with `X-Cambot-Live: paused` and `Retry-After: 1` while a slow request runs |
 | `GET /api/v1/status` | Wi-Fi, time, SD, recording, perf, indexing flags, `privacy` counters |
 | `GET /api/v1/recordings?from&to` | Segment list |
-| `GET /api/v1/frame/{t}.jpg` | Recorded frame nearest to `t` |
-| `GET /api/v1/clip.mjpg?from&to` | Replay window as MJPEG |
+| `GET /api/v1/frame/{t}.jpg` | Recorded frame nearest to `t`, at most 60 s away; `X-Cambot-Time` says when it was taken. 404 when there is none, 503 when the card could not be read or the picture could not be masked |
+| `GET /api/v1/clip.mjpg?from&to` | Replay window as MJPEG. 404 when it has no frames, 503 when none could be read |
 | `GET /api/v1/index/latest` | Newest index record (registrar caption card) |
 | `GET`/`POST /api/v1/indexing` | GPT indexing switch |
 | `GET`/`POST /api/v1/jev` | JEV indexing switch |
@@ -388,12 +395,14 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 
 - **Host tests:** `pytest` over `host/cambot_*` and registrar UX
   (`test/test_registrar_ux.py`, model adapters, store/index/mcp).
-- **C helpers:** motion and keyframe rules, idx (including re-dating), LLM
+- **C helpers:** motion and keyframe rules, idx (including re-dating), finding
+  recorded frames, repairing a cut-off minute, request times, LLM
   body builders, config (settings validation), noul field rules, clock
   decisions, the time zone table, the Improv codec, passwords and tokens, and
   the busy rule for slow requests, under `test/host/c/`.
 - **Companion:** `test/companion/` runs the app against fake cameras:
   adding, setup, BOOT reset, address changes, live view, history and Timeline.
+  The picture panel's script runs in node (skipped without it).
 - **Health builder:** `components/health` (status, problems, JSON and HTML
   for `/`, `/health` and `/api/v1/health`) is ESP-IDF-free;
   `test/host/test_health.py` runs its C test and validates its JSON against

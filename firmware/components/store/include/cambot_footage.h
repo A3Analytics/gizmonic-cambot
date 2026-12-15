@@ -1,0 +1,63 @@
+#pragma once
+
+/* Finding recorded frames on the card by time.
+ *
+ * The folder layout gives the file names (firmware-repo-plan.md, storage):
+ *   <rec>/YYYY-MM-DD/HH/YYYY-MM-DDTHH-MM-00Z.{mjpg,idx}       one per minute
+ *   <rec>/YYYY-MM-DD/HH/YYYY-MM-DDTHH-MM-SSZ-redated.{...}    see recorder.c
+ * so a lookup opens only the files that can hold the time and keeps no list
+ * of paths. Listing the whole card (860 paths) used up the internal RAM the
+ * SD driver needs for its DMA buffer, and every read after that failed,
+ * the recorder's included.
+ *
+ * Plain C on stdio and dirent, so host tests run it on a real folder. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define CAMBOT_FOOTAGE_PATH 160
+
+/* The furthest a served picture may be from the time asked for. The Timeline
+ * shows whole minutes as recorded, so any time in a minute with at least one
+ * frame must find one: up to 59 s away. */
+#define CAMBOT_FOOTAGE_NEAREST_MS 60000
+
+/* Re-dated files are named after their first frame and can be long. Those
+ * that started up to this many hours before the time asked for are found. */
+#define CAMBOT_FOOTAGE_REDATED_HOURS 24
+
+typedef struct {
+    char mjpg[CAMBOT_FOOTAGE_PATH];
+    uint64_t t_ms; /* Unix ms */
+    uint32_t offset;
+    uint32_t length;
+} cambot_footage_frame_t;
+
+/* Card errors met on the way. A file that does not exist is not an error. */
+typedef struct {
+    unsigned opened; /* index files opened */
+    unsigned errors;
+    int err; /* errno of the first error */
+    char path[CAMBOT_FOOTAGE_PATH]; /* where */
+} cambot_footage_report_t;
+
+typedef enum {
+    CAMBOT_FOOTAGE_FOUND,
+    CAMBOT_FOOTAGE_NONE,   /* the card was read; nothing is near enough */
+    CAMBOT_FOOTAGE_FAILED, /* the card could not be read; see the report */
+} cambot_footage_result_t;
+
+/* The frame nearest when_ms, at most max_ms away. After a card error, a frame
+ * is returned only when it is within 2 s of when_ms; otherwise a nearer one
+ * may be in the file that failed, and the answer is FAILED. */
+cambot_footage_result_t cambot_footage_nearest(const char *rec, uint64_t when_ms, uint64_t max_ms,
+                                               cambot_footage_frame_t *frame, cambot_footage_report_t *report);
+
+/* Return false to stop. */
+typedef bool (*cambot_footage_fn)(const cambot_footage_frame_t *frame, void *ctx);
+
+/* Every frame from from_ms to to_ms (both included), file by file in time
+ * order. Skips files it cannot read and counts them in the report. */
+void cambot_footage_each(const char *rec, uint64_t from_ms, uint64_t to_ms, cambot_footage_fn fn, void *ctx,
+                         cambot_footage_report_t *report);

@@ -3,6 +3,7 @@
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #include "cambot_idx.h"
 #include "cambot_keyframe.h"
 #include "cambot_motion.h"
+#include "cambot_segment.h"
 #include "cambot_time.h"
 
 static bool sd_ready;
@@ -50,6 +52,14 @@ static bool high_perf;
 static unsigned capture_ms = 200;
 static unsigned fflush_every = 1;
 static unsigned since_fflush;
+static volatile bool sync_wanted;
+static SemaphoreHandle_t sync_done;
+/* FATFS writes a file's size only on sync or close, so this is about the most
+ * a restart or a power cut can take from the open minute. A sync of both files
+ * takes about 20 ms. Frames a minute on a FORIOT board: 235 without syncing,
+ * 232 at 5 s or 2 s, 229 at 1 s, 220 when syncing every frame. */
+#define SYNC_EVERY_MS 2000
+static int64_t last_sync_ms;
 #define MINUTE_SLOTS 720
 static uint16_t minute_frames[MINUTE_SLOTS];
 static time_t minute_at[MINUTE_SLOTS];
@@ -173,6 +183,17 @@ static void load_perf(void) {
     printf("perf=%s capture_ms=%u\n", high_perf ? "on" : "off", capture_ms);
 }
 
+void cambot_recorder_sync_open_minute(uint32_t wait_ms) {
+    if (!sync_done || !seg_mjpg) {
+        return;
+    }
+    xSemaphoreTake(sync_done, 0); /* left over from a caller that gave up */
+    sync_wanted = true;
+    if (xSemaphoreTake(sync_done, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+        printf("recording=sync_late wait_ms=%u\n", (unsigned)wait_ms);
+    }
+}
+
 static void close_segment(void) {
     if (seg_mjpg) {
         fflush(seg_mjpg);
@@ -186,6 +207,30 @@ static void close_segment(void) {
     }
     seg_minute = -1;
     since_fflush = 0;
+}
+
+static bool sync_file(FILE *file) {
+    return fflush(file) == 0 && fsync(fileno(file)) == 0;
+}
+
+/* On the recorder task, the only one that uses the open segment. */
+static void serve_sync(void) {
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    bool wanted = sync_wanted;
+    if (!wanted && (!seg_mjpg || now_ms - last_sync_ms < SYNC_EVERY_MS)) {
+        return;
+    }
+    sync_wanted = false;
+    last_sync_ms = now_ms;
+    /* Pictures before the index, so no index record points past the data. */
+    if (seg_mjpg && seg_idx && !(sync_file(seg_mjpg) && sync_file(seg_idx))) {
+        /* Reopened, and repaired if need be, on the next frame. */
+        printf("recording=fail err=sync errno=%d\n", errno);
+        close_segment();
+    }
+    if (wanted) {
+        xSemaphoreGive(sync_done);
+    }
 }
 
 static void delete_hour(const char *day, const char *hour) {
@@ -387,14 +432,24 @@ static bool open_segment(bool synced) {
     char mjpg[200], idx[200];
     snprintf(mjpg, sizeof mjpg, "%s.mjpg", path);
     snprintf(idx, sizeof idx, "%s.idx", path);
+    /* Not a new file after a restart within the minute, or a failed write. */
+    cambot_segment_repair_t repair;
+    if (!cambot_segment_repair(mjpg, idx, &repair)) {
+        printf("recording=fail err=repair errno=%d\n", errno);
+        return false;
+    }
+    if (repair.dropped > 0 || repair.torn_bytes > 0) {
+        printf("recording=repaired kept=%u dropped=%u torn_bytes=%u file=%s\n", (unsigned)repair.records,
+               (unsigned)repair.dropped, (unsigned)repair.torn_bytes, idx);
+    }
     seg_mjpg = fopen(mjpg, "ab");
     seg_idx = fopen(idx, "ab");
     if (!seg_mjpg || !seg_idx) {
         close_segment();
         return false;
     }
-    long idx_size = ftell(seg_idx);
-    seg_frame = idx_size > 0 ? (uint32_t)(idx_size / CAMBOT_IDX_SIZE) : 0;
+    seg_frame = repair.records;
+    last_sync_ms = esp_timer_get_time() / 1000;
     return true;
 }
 
@@ -552,6 +607,7 @@ static void recorder_task(void *arg) {
                 }
             }
         }
+        serve_sync();
         vTaskDelay(pdMS_TO_TICKS(capture_ms));
     }
 }
@@ -594,6 +650,7 @@ static esp_err_t mount_sd(void) {
 esp_err_t cambot_recorder_start(SemaphoreHandle_t lock) {
     camera_lock = lock;
     preview_lock = xSemaphoreCreateMutex();
+    sync_done = xSemaphoreCreateBinary();
     if (mount_sd() != ESP_OK) {
         return ESP_FAIL;
     }
