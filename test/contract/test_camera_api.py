@@ -121,3 +121,35 @@ def test_inspect_window_says_so_when_there_is_no_picture(authed, arguments):
     result = call(authed, "inspect_window", arguments)
     assert result["isError"]
     assert all(block["type"] == "text" for block in result["content"])
+
+
+def test_recordings_carry_peak_motion(authed, validate):
+    rows = authed.request("GET", "/api/v1/recordings?from=-10m&to=-0s")
+    assert rows.status == 200
+    rows = rows.json()
+    validate(rows, "Recordings")
+    if not rows:
+        pytest.skip("nothing recorded in the last 10 minutes")
+    assert all("motion_max" in row for row in rows)
+
+
+def test_motion_from_the_card_matches_ram(authed, validate):
+    ram = {r["minute"]: r for r in authed.request("GET", "/api/v1/recordings?from=-10m&to=-2m").json()}
+    reply = authed.request("GET", "/api/v1/recordings/motion?from=-10m&to=-2m")
+    assert reply.status == 200
+    body = reply.json()
+    validate(body["minutes"], "Recordings")
+    assert body["errors"] == 0
+    card = {r["minute"]: r for r in body["minutes"]}
+    # The first minute after a restart is only partly in RAM.
+    for minute in sorted(ram)[1:]:
+        assert card[minute] == ram[minute]
+
+
+@pytest.mark.parametrize("query", ["from=-2h&to=-0s", "from=-1m&to=-5m", "from=x&to=y", ""])
+def test_motion_range_is_limited(authed, query):
+    assert authed.request("GET", "/api/v1/recordings/motion?" + query).status == 400
+
+
+def test_motion_needs_a_token(camera):
+    assert camera.request("GET", "/api/v1/recordings/motion?from=-5m&to=-0s", auth=False).status == 401
