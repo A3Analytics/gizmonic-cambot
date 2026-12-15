@@ -3,6 +3,7 @@
 #pragma GCC diagnostic ignored "-Wformat-truncation"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,8 +18,8 @@
 #include "esp_http_server.h"
 #include "mbedtls/base64.h"
 #include "cambot_clock.h"
+#include "cambot_footage.h"
 #include "cambot_http_work.h"
-#include "cambot_idx.h"
 #include "cambot_noul_check.h"
 #include "cambot_privacy.h"
 #include "cambot_time.h"
@@ -43,132 +44,54 @@ static void deny(httpd_req_t *req) {
     httpd_resp_sendstr(req, "unauthorized\n");
 }
 
-static int cmp_path(const void *left, const void *right) {
-    return strcmp(*(char *const *)left, *(char *const *)right);
-}
+#define REC_ROOT CAMBOT_ROOT "/rec"
+#define JPEG_MAX 200000
 
-static char **list_idx(int *count) {
-    *count = 0;
-    int cap = 0;
-    char **paths = NULL;
-    DIR *days = opendir(CAMBOT_ROOT "/rec");
-    if (!days) {
+/* A picture from the card, in PSRAM: internal RAM is what the SD driver needs
+ * for its DMA buffer. NULL after a failure, which is logged. */
+static uint8_t *read_recorded(FILE *file, const cambot_footage_frame_t *frame) {
+    if (frame->length > JPEG_MAX) {
+        printf("footage=fail err=length length=%u file=%s\n", (unsigned)frame->length, frame->mjpg);
         return NULL;
     }
-    struct dirent *day;
-    while ((day = readdir(days)) != NULL) {
-        if (day->d_name[0] == '.') {
-            continue;
-        }
-        char day_path[160];
-        snprintf(day_path, sizeof day_path, CAMBOT_ROOT "/rec/%s", day->d_name);
-        DIR *hours = opendir(day_path);
-        if (!hours) {
-            char idx[192];
-            snprintf(idx, sizeof idx, "%s/unsynced.idx", day_path);
-            FILE *probe = fopen(idx, "rb");
-            if (probe) {
-                fclose(probe);
-                if (*count == cap) {
-                    cap = cap ? cap * 2 : 8;
-                    char **grown = realloc(paths, (size_t)cap * sizeof(char *));
-                    if (!grown) {
-                        break;
-                    }
-                    paths = grown;
-                }
-                paths[(*count)++] = strdup(idx);
-            }
-            continue;
-        }
-        struct dirent *hour;
-        while ((hour = readdir(hours)) != NULL) {
-            if (hour->d_name[0] == '.') {
-                continue;
-            }
-            char hour_path[192];
-            snprintf(hour_path, sizeof hour_path, "%s/%s", day_path, hour->d_name);
-            DIR *files = opendir(hour_path);
-            if (!files) {
-                continue;
-            }
-            struct dirent *file;
-            while ((file = readdir(files)) != NULL) {
-                size_t name_len = strlen(file->d_name);
-                if (name_len < 5 || strcmp(file->d_name + name_len - 4, ".idx") != 0) {
-                    continue;
-                }
-                if (*count == cap) {
-                    cap = cap ? cap * 2 : 8;
-                    char **grown = realloc(paths, (size_t)cap * sizeof(char *));
-                    if (!grown) {
-                        closedir(files);
-                        closedir(hours);
-                        closedir(days);
-                        goto done;
-                    }
-                    paths = grown;
-                }
-                char full[224];
-                snprintf(full, sizeof full, "%s/%s", hour_path, file->d_name);
-                paths[(*count)++] = strdup(full);
-            }
-            closedir(files);
-        }
-        closedir(hours);
+    uint8_t *jpeg = heap_caps_malloc(frame->length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    errno = 0;
+    if (!jpeg || fseek(file, (long)frame->offset, SEEK_SET) != 0 ||
+        fread(jpeg, 1, frame->length, file) != frame->length) {
+        printf("footage=fail err=%s errno=%d offset=%u length=%u file=%s\n", jpeg ? "read" : "memory", errno,
+               (unsigned)frame->offset, (unsigned)frame->length, frame->mjpg);
+        free(jpeg);
+        return NULL;
     }
-    closedir(days);
-done:
-    if (paths && *count > 1) {
-        qsort(paths, (size_t)*count, sizeof(char *), cmp_path);
-    }
-    return paths;
+    return jpeg;
 }
 
-static void free_paths(char **paths, int count) {
-    for (int i = 0; i < count; i++) {
-        free(paths[i]);
-    }
-    free(paths);
-}
-
-typedef void (*frame_fn)(const char *mjpg, uint64_t t_ms, uint32_t offset, uint32_t length, void *ctx);
-
-static void read_idx_file(const char *path, frame_fn fn, void *ctx) {
-    FILE *idx = fopen(path, "rb");
-    if (!idx) {
+static void log_footage_errors(const char *what, const cambot_footage_report_t *report) {
+    if (report->errors == 0) {
         return;
     }
-    char mjpg[224];
-    size_t len = strlen(path);
-    if (len < 5 || len >= sizeof mjpg) {
-        fclose(idx);
-        return;
-    }
-    memcpy(mjpg, path, len - 4);
-    memcpy(mjpg + len - 4, ".mjpg", 6);
-    uint8_t raw[18];
-    while (fread(raw, 1, sizeof raw, idx) == sizeof raw) {
-        uint64_t t_ms;
-        uint32_t offset, length;
-        memcpy(&t_ms, raw, 8);
-        memcpy(&offset, raw + 8, 4);
-        memcpy(&length, raw + 12, 4);
-        if (!cambot_idx_dated(t_ms)) {
-            continue; /* recorded before the clock was set */
-        }
-        fn(mjpg, t_ms, offset, length, ctx);
-    }
-    fclose(idx);
+    printf("footage=fail what=%s errors=%u errno=%d file=%s internal_free=%u internal_block=%u\n", what,
+           report->errors, report->err, report->path,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
 }
 
-static void each_synced_frame(frame_fn fn, void *ctx) {
-    int count = 0;
-    char **paths = list_idx(&count);
-    for (int i = 0; i < count; i++) {
-        read_idx_file(paths[i], fn, ctx);
+static esp_err_t send_text(httpd_req_t *req, const char *status, const char *text) {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, text);
+}
+
+static esp_err_t send_card_failed(httpd_req_t *req) {
+    return send_text(req, "503 Service Unavailable", "could not read the SD card\n");
+}
+
+/* Frames up to end are about to be read: include the minute still open. */
+static void sync_if_recent(time_t end) {
+    time_t now = time(NULL);
+    if (end >= now - now % 60) {
+        cambot_recorder_sync_open_minute(2000);
     }
-    free_paths(paths, count);
 }
 
 static bool query_range(httpd_req_t *req, time_t *start, time_t *end) {
@@ -237,30 +160,6 @@ static esp_err_t recordings_get(httpd_req_t *req) {
     return err;
 }
 
-struct nearest_ctx {
-    time_t target;
-    int64_t gap;
-    char mjpg[224];
-    uint32_t offset;
-    uint32_t length;
-    bool found;
-};
-
-static void consider_nearest(const char *mjpg, uint64_t t_ms, uint32_t offset, uint32_t length, void *ctx) {
-    struct nearest_ctx *best = ctx;
-    int64_t gap = (int64_t)(t_ms / 1000) - (int64_t)best->target;
-    if (gap < 0) {
-        gap = -gap;
-    }
-    if (!best->found || gap < best->gap) {
-        best->found = true;
-        best->gap = gap;
-        best->offset = offset;
-        best->length = length;
-        snprintf(best->mjpg, sizeof best->mjpg, "%s", mjpg);
-    }
-}
-
 static int hex_nibble(char ch) {
     if (ch >= '0' && ch <= '9') {
         return ch - '0';
@@ -309,53 +208,84 @@ static esp_err_t frame_at_get(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad time");
         return ESP_OK;
     }
-    struct nearest_ctx best = {.target = when};
-    each_synced_frame(consider_nearest, &best);
-    if (!best.found || best.length == 0 || best.length > 200000) {
-        httpd_resp_send_404(req);
-        return ESP_OK;
+    if (!cambot_sd_ready()) {
+        return send_text(req, "503 Service Unavailable", "no SD card\n");
     }
-    FILE *file = fopen(best.mjpg, "rb");
-    if (!file) {
-        httpd_resp_send_404(req);
-        return ESP_OK;
-    }
-    uint8_t *jpeg = malloc(best.length);
-    if (!jpeg || fseek(file, (long)best.offset, SEEK_SET) != 0 || fread(jpeg, 1, best.length, file) != best.length) {
-        free(jpeg);
+    sync_if_recent(when + CAMBOT_FOOTAGE_NEAREST_MS / 1000);
+    uint64_t when_ms = when > 0 ? (uint64_t)when * 1000 : 0;
+    cambot_footage_frame_t frame;
+    cambot_footage_report_t report;
+    uint8_t *jpeg = NULL;
+    for (int attempt = 0; attempt < 3 && !jpeg; attempt++) {
+        if (attempt > 0) {
+            vTaskDelay(pdMS_TO_TICKS(150)); /* the card or its DMA memory may be back */
+        }
+        cambot_footage_result_t found =
+            cambot_footage_nearest(REC_ROOT, when_ms, CAMBOT_FOOTAGE_NEAREST_MS, &frame, &report);
+        log_footage_errors("frame", &report);
+        if (found == CAMBOT_FOOTAGE_NONE) {
+            return send_text(req, "404 Not Found", "no picture within 60 s of that time\n");
+        }
+        if (found == CAMBOT_FOOTAGE_FAILED) {
+            continue;
+        }
+        FILE *file = fopen(frame.mjpg, "rb");
+        if (!file) {
+            printf("footage=fail err=open errno=%d file=%s\n", errno, frame.mjpg);
+            continue;
+        }
+        jpeg = read_recorded(file, &frame);
         fclose(file);
-        httpd_resp_send_500(req);
-        return ESP_OK;
     }
-    fclose(file);
-    esp_err_t err = cambot_privacy_httpd_send_jpeg(req, jpeg, best.length);
+    if (!jpeg) {
+        return send_card_failed(req);
+    }
+    struct tm utc;
+    char taken[40];
+    time_t sec = (time_t)(frame.t_ms / 1000);
+    gmtime_r(&sec, &utc);
+    strftime(taken, sizeof taken, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    httpd_resp_set_hdr(req, "X-Cambot-Time", taken);
+    esp_err_t err = cambot_privacy_httpd_send_jpeg(req, jpeg, frame.length);
     free(jpeg);
     return err;
 }
 
 struct clip_ctx {
     httpd_req_t *req;
-    time_t start;
-    time_t end;
+    FILE *file; /* the minute being sent */
+    char path[CAMBOT_FOOTAGE_PATH];
+    unsigned sent;
+    unsigned failed;
     esp_err_t err;
 };
 
-static void send_clip_frame(const char *mjpg, uint64_t t_ms, uint32_t offset, uint32_t length, void *ctx) {
+static bool send_clip_frame(const cambot_footage_frame_t *frame, void *ctx) {
     struct clip_ctx *clip = ctx;
-    time_t sec = (time_t)(t_ms / 1000);
-    if (clip->err != ESP_OK || sec < clip->start || sec > clip->end || length == 0 || length > 200000) {
-        return;
+    if (strcmp(clip->path, frame->mjpg) != 0) {
+        if (clip->file) {
+            fclose(clip->file);
+        }
+        snprintf(clip->path, sizeof clip->path, "%s", frame->mjpg);
+        clip->file = fopen(clip->path, "rb");
+        if (!clip->file) {
+            printf("footage=fail what=clip err=open errno=%d file=%s\n", errno, clip->path);
+        }
     }
-    FILE *file = fopen(mjpg, "rb");
-    if (!file) {
-        return;
+    if (!clip->file) {
+        clip->failed++;
+        return true;
     }
-    uint8_t *jpeg = malloc(length);
-    if (jpeg && fseek(file, (long)offset, SEEK_SET) == 0 && fread(jpeg, 1, length, file) == length) {
-        clip->err = cambot_privacy_httpd_send_chunk(clip->req, jpeg, length);
+    uint8_t *jpeg = read_recorded(clip->file, frame);
+    if (!jpeg) {
+        clip->failed++;
+        clearerr(clip->file);
+        return true;
     }
+    clip->err = cambot_privacy_httpd_send_chunk(clip->req, jpeg, frame->length);
+    clip->sent++;
     free(jpeg);
-    fclose(file);
+    return clip->err == ESP_OK;
 }
 
 static esp_err_t clip_get(httpd_req_t *req) {
@@ -364,13 +294,39 @@ static esp_err_t clip_get(httpd_req_t *req) {
         return ESP_OK;
     }
     time_t start, end;
-    if (!query_range(req, &start, &end)) {
+    if (!query_range(req, &start, &end) || start < 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad range");
         return ESP_OK;
     }
+    if (!cambot_sd_ready()) {
+        return send_text(req, "503 Service Unavailable", "no SD card\n");
+    }
+    time_t now = time(NULL);
+    if (end > now) {
+        end = now;
+    }
+    sync_if_recent(end);
+    struct clip_ctx clip = {.req = req, .err = ESP_OK};
+    cambot_footage_report_t report = {0};
     httpd_resp_set_type(req, "multipart/x-mixed-replace");
-    struct clip_ctx clip = {.req = req, .start = start, .end = end, .err = ESP_OK};
-    each_synced_frame(send_clip_frame, &clip);
+    if (end >= start) {
+        cambot_footage_each(REC_ROOT, (uint64_t)start * 1000, (uint64_t)end * 1000 + 999, send_clip_frame, &clip,
+                            &report);
+    }
+    if (clip.file) {
+        fclose(clip.file);
+    }
+    log_footage_errors("clip", &report);
+    if (clip.err != ESP_OK) {
+        return clip.err; /* the client went away */
+    }
+    if (clip.sent == 0) {
+        /* Nothing is on the wire yet, so the status can still say why. */
+        if (report.errors > 0 || clip.failed > 0) {
+            return send_card_failed(req);
+        }
+        return send_text(req, "404 Not Found", "no pictures in that range\n");
+    }
     return httpd_resp_send_chunk(req, NULL, 0);
 }
 
