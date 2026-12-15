@@ -17,6 +17,7 @@
 #include "esp_http_server.h"
 #include "mbedtls/base64.h"
 #include "cambot_clock.h"
+#include "cambot_http_work.h"
 #include "cambot_idx.h"
 #include "cambot_noul_check.h"
 #include "cambot_privacy.h"
@@ -382,12 +383,17 @@ static esp_err_t status_get(httpd_req_t *req) {
     if (cambot_privacy_status_json(privacy, sizeof privacy) < 0) {
         snprintf(privacy, sizeof privacy, "null");
     }
-    char body[640];
+    char work[128];
+    if (cambot_work_json(work, sizeof work) < 0) {
+        snprintf(work, sizeof work, "null");
+    }
+    char body[768];
     snprintf(body, sizeof body,
-             "{\"camera\":\"%s\",\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\",\"privacy\":%s}",
+             "{\"camera\":\"%s\",\"time_synced\":%s,\"recording\":%s,\"sd\":\"%s\",\"privacy\":%s,"
+             "\"slow_requests\":%s}",
              camera_ok ? "ok" : "fail", cambot_time_synced() ? "true" : "false",
              cambot_sd_ready() ? "true" : "false",
-             cambot_sd_ready() ? "ok" : "none", privacy);
+             cambot_sd_ready() ? "ok" : "none", privacy, work);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, body);
 }
@@ -1509,8 +1515,6 @@ void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req
     httpd_uri_t routes[] = {
         {.uri = "/api/v1/status", .method = HTTP_GET, .handler = status_get},
         {.uri = "/api/v1/recordings", .method = HTTP_GET, .handler = recordings_get},
-        {.uri = "/api/v1/frame/*", .method = HTTP_GET, .handler = frame_at_get},
-        {.uri = "/api/v1/clip.mjpg", .method = HTTP_GET, .handler = clip_get},
         {.uri = "/api/v1/index/latest", .method = HTTP_GET, .handler = latest_get},
         {.uri = "/api/v1/indexing", .method = HTTP_GET, .handler = indexing_get},
         {.uri = "/api/v1/indexing", .method = HTTP_POST, .handler = indexing_post},
@@ -1523,14 +1527,30 @@ void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req
         {.uri = "/api/v1/nouls", .method = HTTP_POST, .handler = noul_post},
         {.uri = "/api/v1/nouls/*", .method = HTTP_GET, .handler = noul_example_get},
         {.uri = "/api/v1/nouls/*", .method = HTTP_PUT, .handler = noul_example_put},
-        {.uri = "/api/v1/nouls/*", .method = HTTP_POST, .handler = noul_wild_post},
         {.uri = "/api/v1/nouls/*", .method = HTTP_DELETE, .handler = noul_delete},
-        {.uri = "/mcp", .method = HTTP_POST, .handler = mcp_post},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         esp_err_t err = httpd_register_uri_handler(server, &routes[i]);
         if (err != ESP_OK) {
             printf("httpd=route_fail uri=%s err=%s\n", routes[i].uri, esp_err_to_name(err));
+        }
+    }
+    /* Slow routes: they read the card or wait for a model. They run on the
+     * httpwork task, so the HTTP task stays free and the live view can say it
+     * is paused for them (cambot_http_work.h). */
+    static const struct {
+        httpd_uri_t uri;
+        const char *label;
+    } slow[] = {
+        {{.uri = "/api/v1/frame/*", .method = HTTP_GET, .handler = frame_at_get}, "frame"},
+        {{.uri = "/api/v1/clip.mjpg", .method = HTTP_GET, .handler = clip_get}, "clip"},
+        {{.uri = "/api/v1/nouls/*", .method = HTTP_POST, .handler = noul_wild_post}, "noul_test"},
+        {{.uri = "/mcp", .method = HTTP_POST, .handler = mcp_post}, "mcp"},
+    };
+    for (size_t i = 0; i < sizeof slow / sizeof slow[0]; i++) {
+        esp_err_t err = cambot_work_register(server, &slow[i].uri, slow[i].label);
+        if (err != ESP_OK) {
+            printf("httpd=route_fail uri=%s err=%s\n", slow[i].uri.uri, esp_err_to_name(err));
         }
     }
     printf("httpd=routes recordings,clip,mcp\n");

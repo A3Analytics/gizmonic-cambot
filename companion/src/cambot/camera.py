@@ -10,7 +10,8 @@ import urllib.request
 from dataclasses import dataclass, field
 
 # Headers from the camera that the UI needs, passed through by the proxy.
-PASS_HEADERS = ("Content-Type", "X-Cambot-Privacy", "X-Cambot-Preview", "Content-Disposition", "Retry-After")
+PASS_HEADERS = ("Content-Type", "X-Cambot-Privacy", "X-Cambot-Preview", "X-Cambot-Live", "Content-Disposition",
+                "Retry-After")
 MAX_RESPONSE = 4 * 1024 * 1024
 
 

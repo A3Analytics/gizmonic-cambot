@@ -88,6 +88,19 @@ Set `CAMBOT_HOME` to use another folder.
   ago", a stale state when the camera stops answering, an aim grid. Polling
   pauses while the tab is hidden. Checked against a camera on 13 Dec 2026:
   found by mDNS, faces masked in live view.
+- The live view gives way to other requests. While the camera reads a
+  recorded picture or a clip, tests a noul or answers an MCP call, it
+  answers live frames with 503 and `X-Cambot-Live: paused` instead of
+  searching for faces, and the view shows "Live view paused while the camera
+  answers another request (a clip). It resumes on its own." over the last
+  frame. The companion answers the same way itself while it holds a camera
+  for a recorded picture or clip, so older firmware does not stall either. A
+  frame request that takes over 4 s says the camera may be busy. Not yet
+  checked on a camera.
+- Pause live view / Resume live view button. Paused, the page requests no
+  frames, so the camera does no face search, frame copy or Wi-Fi transfer
+  for it; recording goes on. The view shows "Live view paused" with a Resume
+  button. The choice is kept across reloads.
 - Image orientation menu on the live view: rotated 180° (the firmware
   default, because the case holds the board upside down), upright, flipped
   vertically or mirrored. The camera applies it and keeps it, so face
