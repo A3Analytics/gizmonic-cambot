@@ -6,7 +6,7 @@ on `http://127.0.0.1:8766/` and talks to each camera's REST API. The camera
 records, indexes and masks faces without it.
 
 It replaces the LAN registrar in `fixr/registrar/` for the first public release
-(see `docs/src/mvp-requirements.md`, draft 2). It is in progress.
+(see `docs/src/mvp-requirements.md`). It is in progress.
 
 ## Run it
 
@@ -30,6 +30,9 @@ or when mDNS is blocked on the network, add cameras by IP address.
 
 `cambot --port N` picks another port; `--no-browser` does not open a window.
 
+For a camera that is not found, a forgotten password or a clock that is not set,
+see section 9 of [`fixr/SETUP.md`](../fixr/SETUP.md).
+
 ## Where things are kept
 
 Saved cameras are in `cameras.json`, their API tokens in `tokens.json`
@@ -46,7 +49,8 @@ Set `CAMBOT_HOME` to use another folder.
 ## What works so far
 
 - Add a camera by address and admin password, forget it, see which cameras
-  answer. Adding logs in once and saves a token named `cambot on <this
+  answer. Forgetting does not revoke the token on the camera, which holds at
+  most 8; `fixr/SETUP.md` section 9 shows how to free one. Adding logs in once and saves a token named `cambot on <this
   computer>`; the password is not kept. Adding the same camera again
   revokes the old token. A camera saved by an older companion, with its
   password, is moved to a token the first time it is used (by logging in
@@ -80,7 +84,8 @@ Set `CAMBOT_HOME` to use another folder.
   laptop's IANA zone by default, chosen from the zones the camera lists at
   `GET /api/v1/timezones`). The companion sends them with
   `POST /api/v1/settings`. Firmware without the settings API answers 404 and
-  the step reports that the time zone was not changed.
+  the step reports that the time zone was not changed. The companion does not
+  set the camera's clock yet.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras

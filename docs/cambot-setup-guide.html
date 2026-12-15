@@ -266,7 +266,8 @@ break-before: page;
 <p class="subtitle">For people and for coding agents (Cursor, Claude
 Code, Codex, …)</p>
 <p class="author">Gizmonic Cambot project · CC BY 4.0</p>
-<p class="date">Guide rev A · targets firmware v0.x · October 2026</p>
+<p class="date">Guide rev B · firmware and companion on main · December
+2026</p>
 </header>
 <nav id="TOC" role="doc-toc">
 <ul>
@@ -277,13 +278,14 @@ first)</a></li>
 need</a></li>
 <li><a href="#s1.-install-the-tools" id="toc-s1.-install-the-tools">S1.
 Install the tools</a></li>
-<li><a href="#s2.-insert-the-sd-card" id="toc-s2.-insert-the-sd-card">S2. Insert the SD card</a></li>
+<li><a href="#s2.-insert-the-sd-card-format-if-needed" id="toc-s2.-insert-the-sd-card-format-if-needed">S2. Insert the SD card
+⚠ (format if needed)</a></li>
 <li><a href="#s3.-connect-the-ttl-port" id="toc-s3.-connect-the-ttl-port">S3. Connect the TTL port</a></li>
 <li><a href="#s4.-flash-the-firmware" id="toc-s4.-flash-the-firmware">S4. Flash the firmware ⚠</a></li>
-<li><a href="#s5.-join-wi-fi" id="toc-s5.-join-wi-fi">S5. Join
-Wi-Fi</a></li>
-<li><a href="#s6.-verify-the-camera-sd-format-if-needed" id="toc-s6.-verify-the-camera-sd-format-if-needed">S6. Verify the camera
-⚠ (SD format if needed)</a></li>
+<li><a href="#s5.-join-wi-fi-and-choose-the-password" id="toc-s5.-join-wi-fi-and-choose-the-password">S5. Join Wi-Fi and
+choose the password</a></li>
+<li><a href="#s6.-verify-the-camera" id="toc-s6.-verify-the-camera">S6.
+Verify the camera</a></li>
 <li><a href="#s7.-connect-a-model-optional" id="toc-s7.-connect-a-model-optional">S7. Connect a model
 (optional)</a></li>
 <li><a href="#s8.-describe-the-scene-and-what-to-watch-for" id="toc-s8.-describe-the-scene-and-what-to-watch-for">S8. Describe the
@@ -292,25 +294,30 @@ scene and what to watch for</a></li>
 and aim</a></li>
 <li><a href="#s10.-add-the-camera-to-your-editor-mcp" id="toc-s10.-add-the-camera-to-your-editor-mcp">S10. Add the camera to
 your editor (MCP)</a></li>
-<li><a href="#troubleshooting-reference" id="toc-troubleshooting-reference">9. Troubleshooting reference</a></li>
+<li><a href="#troubleshooting" id="toc-troubleshooting">9.
+Troubleshooting</a></li>
 <li><a href="#appendix-a.-log-keys" id="toc-appendix-a.-log-keys">Appendix A. Log keys</a></li>
+<li><a href="#appendix-b.-planned-not-built" id="toc-appendix-b.-planned-not-built">Appendix B. Planned, not
+built</a></li>
 </ul>
 </nav>
 <div class="note">
-<p><strong>Status.</strong> This guide describes the v1 setup flow
-planned in the repository plan. Commands under <code>cambot</code> ship
-with milestone M2 and are not in this repository yet. Until then, flash
-the setup test in <code>firmware/</code> with a <code>secrets.h</code>
-(the dev-seed build). It joins Wi-Fi and registers with the registrar on
-this computer. A release build (no <code>secrets.h</code>) never
-registers; the cambot app finds it by mDNS. Do not invent
-<code>cambot</code> commands.</p>
+<p><strong>Status.</strong> Steps S1 to S10 use only what is in this
+repository today. You build the firmware from source, join Wi-Fi with a
+script over USB, and finish setup in the companion app. No release has
+been published yet, so there is no ready-made firmware to download.
+Today <code>cambot</code> only starts the companion app: subcommands
+such as <code>cambot flash</code> or <code>cambot provision</code> are
+planned and not built (Appendix B). Do not invent <code>cambot</code>
+commands.</p>
 </div>
 <h2 id="proven-on">Proven on</h2>
 <p>This guide was first carried out on the host documented in <a href="profiles/macos-arm64.json">profiles/macos-arm64.json</a>. Notes
 from that run are <a href="profiles/macos-arm64.md">profiles/macos-arm64.md</a>. Treat that
-pair as a worked example for Apple Silicon macOS, not as your
-machine.</p>
+pair as a worked example for Apple Silicon macOS, not as your machine.
+That run used a <code>secrets.h</code> and the registrar. The separate
+parts of the path below have been used on a camera, but nobody has yet
+walked an erased board through all of it in one go.</p>
 <p>An agent reads this file first, then the closest profile for the
 computer it is on. If these steps fail on another system, or you learn
 something useful for Linux, Windows, or another macOS layout, add
@@ -322,7 +329,8 @@ request so other agents can reuse the tips.</p>
 <p>This section is for coding agents. People can skip to section 1.</p>
 <p><strong>Goal:</strong> a Gizmonic Cambot is recording to its SD card,
 reachable on the user’s LAN at <code>http://cambot-XXXX.local/</code>,
-and registered as an MCP server in the user’s editor.</p>
+saved in the companion app, and registered as an MCP server in the
+user’s editor.</p>
 <p><strong>Ask the user for these before starting. Never guess
 them:</strong></p>
 <table>
@@ -349,29 +357,35 @@ Personal</td>
 </tr>
 <tr>
 <td>Model endpoint</td>
-<td>Base URL, model name, API key. Optional; recording works without
-it.</td>
+<td>Base URL, model name, API key. Optional; recording works without it.
+Today’s firmware can only caption with OpenAI (S7), so say so if the
+user names another endpoint.</td>
 </tr>
 <tr>
 <td>Time zone</td>
-<td>IANA name such as <code>America/Los_Angeles</code>; set
-<code>CAMBOT_TZ</code> or <code>TZ</code> on the host</td>
+<td>IANA name such as <code>America/Los_Angeles</code>; chosen in the
+companion in S5</td>
 </tr>
 <tr>
 <td>What the camera watches</td>
-<td>One or two sentences, for the scene profile</td>
+<td>One or two sentences, for the scene description</td>
 </tr>
 </tbody>
 </table>
+<p>The user also chooses the camera’s admin password, in S5. They type
+it into the companion themselves; do not ask for it in chat.</p>
 <p><strong>Rules:</strong></p>
 <ol type="1">
 <li><strong>Never print, log, echo or commit</strong> the Wi-Fi
-password, the model API key or the camera token. Pass them through
-environment variables, stdin (<code>-</code>) or a hidden prompt. If a
-secret appears in output, tell the user.</li>
+password, the model API key, the camera password or a camera token. Pass
+them through environment variables, stdin (<code>-</code>) or a hidden
+prompt. If a secret appears in output, tell the user. The one-time setup
+link from S5 lets whoever opens it first choose the camera’s password:
+give it to the user and write it nowhere else.</li>
 <li><strong>Ask before any destructive step.</strong> That means
-formatting an SD card, erasing flash, or rotating a token. These steps
-are marked ⚠ below.</li>
+formatting an SD card, erasing flash, or rotating a token. Resetting the
+camera’s password with the BOOT button counts, because it revokes every
+token. These steps are marked ⚠ below.</li>
 <li><strong>Physical steps belong to the user.</strong> Plugging cables,
 pressing BOOT/RST and inserting the card. Say exactly what to do and
 wait for confirmation.</li>
@@ -379,13 +393,12 @@ wait for confirmation.</li>
 before moving on. If a check fails, use that step’s <em>If it fails</em>
 table, then section 9. Stop after two failed attempts at the same step
 and report what you saw.</li>
-<li>Prefer <code>cambot</code> CLI commands over raw
-<code>esptool</code> or <code>curl</code>. Every command accepts
-<code>--json</code> for machine-readable output.</li>
+<li>Use the commands in this guide. Do not use the planned ones in
+Appendix B.</li>
 </ol>
 <p><strong>Step outline:</strong> S1 tools → S2 SD card → S3 connect →
-S4 flash → S5 Wi-Fi → S6 verify → S7 model → S8 scene → S9 mount and aim
-→ S10 editor (MCP).</p>
+S4 flash → S5 Wi-Fi and password → S6 verify → S7 model → S8 scene → S9
+mount and aim → S10 editor (MCP).</p>
 <h2 id="what-you-need">1. What you need</h2>
 <table>
 <colgroup>
@@ -401,10 +414,10 @@ S4 flash → S5 Wi-Fi → S6 verify → S7 model → S8 scene → S9 mount and a
 <tbody>
 <tr>
 <td>FORIOT ESP32-S3-CAM (OV3660, N16R8)</td>
-<td>Or another supported board; see <code>cambot boards</code></td>
+<td>The only board the firmware supports today</td>
 </tr>
 <tr>
-<td>microSD card, 8–128 GB</td>
+<td>microSD card, 8–128 GB, FAT32</td>
 <td>High-endurance recommended. 32 GB holds about 1.5 days at default
 settings.</td>
 </tr>
@@ -414,7 +427,8 @@ settings.</td>
 </tr>
 <tr>
 <td>Computer</td>
-<td>macOS 12+, Linux, or Windows 10+, with Python 3.10+</td>
+<td>macOS 12+, Linux, or Windows 10+, with Python 3.10+. Only macOS has
+been tried.</td>
 </tr>
 <tr>
 <td>2.4 GHz Wi-Fi</td>
@@ -428,13 +442,20 @@ name</td>
 </tbody>
 </table>
 <h2 id="s1.-install-the-tools">S1. Install the tools</h2>
-<p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-m</span> pip install <span class="at">--user</span> pipx <span class="kw">&amp;&amp;</span> <span class="ex">python3</span> <span class="at">-m</span> pipx ensurepath</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">pipx</span> install cambot-cli</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> doctor</span></code></pre></div>
-<p><strong>Expect:</strong> <code>doctor</code> ends with
-<code>doctor=ok</code>. It checks Python, esptool, serial drivers and
-ffmpeg (ffmpeg is only needed for MP4 export).</p>
+<p>You need two things: ESP-IDF 5.5 to build and flash the firmware, and
+the companion app.</p>
+<p><strong>ESP-IDF:</strong> install v5.5.x for the <code>esp32s3</code>
+target with <a href="https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/get-started/index.html">Espressif’s
+guide</a>. This guide assumes it is in <code>~/esp/esp-idf</code>. Then,
+in each new terminal:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="bu">.</span> <span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/esp/esp-idf/export.sh&quot;</span></span></code></pre></div>
+<p><strong>Companion</strong>, from the root of this repository, with
+Python 3.10 or newer:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-m</span> venv companion/.venv</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">companion/.venv/bin/pip</span> install <span class="at">-e</span> <span class="st">&#39;companion[discovery]&#39;</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="ex">companion/.venv/bin/cambot</span> <span class="at">--version</span></span></code></pre></div>
+<p><strong>Expect:</strong> <code>idf.py --version</code> prints v5.5,
+and <code>cambot --version</code> prints a version.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -448,30 +469,33 @@ ffmpeg (ffmpeg is only needed for MP4 export).</p>
 </thead>
 <tbody>
 <tr>
-<td><code>cambot: command not found</code></td>
-<td>Open a new terminal (pipx changed <code>PATH</code>), or run
-<code>python3 -m pipx run cambot-cli doctor</code></td>
+<td><code>python3</code> is older than 3.10 (common on macOS)</td>
+<td>Use a newer interpreter by its full path, for example
+<code>/opt/homebrew/bin/python3.13 -m venv companion/.venv</code></td>
 </tr>
 <tr>
-<td><code>driver=missing ch340</code> (Windows, older macOS)</td>
+<td><code>cmake</code> or <code>ninja</code> not found</td>
+<td>macOS <code>brew install cmake ninja</code>; Debian/Ubuntu
+<code>sudo apt install cmake ninja-build</code></td>
+</tr>
+<tr>
+<td>No serial port later on Windows or older macOS</td>
 <td>Install the WCH CH340/CH341 driver, then replug the board</td>
-</tr>
-<tr>
-<td><code>ffmpeg=missing</code></td>
-<td>Optional. macOS <code>brew install ffmpeg</code>; Debian/Ubuntu
-<code>sudo apt install ffmpeg</code>; Windows
-<code>winget install ffmpeg</code></td>
 </tr>
 </tbody>
 </table>
-<h2 id="s2.-insert-the-sd-card">S2. Insert the SD card</h2>
+<h2 id="s2.-insert-the-sd-card-format-if-needed">S2. Insert the SD card
+⚠ (format if needed)</h2>
+<p>The card must be formatted as <strong>FAT32</strong>. The camera does
+not format cards. It reports <code>sd=none</code> for a missing card, an
+unformatted one and an exFAT one alike. Cards of 64 GB and up are
+usually sold as exFAT.</p>
+<p>⚠ Formatting erases the card. Ask the user first, and have them pick
+the right disk. On Windows the built-in tool stops at 32 GB for FAT32,
+so a larger card needs another formatter.</p>
 <p><strong>User does:</strong> insert the microSD card into the slot on
 the <strong>back</strong> of the board, contacts facing the board, until
 it clicks. Do this with the board unplugged.</p>
-<p>You do not need to format the card on the computer. The camera checks
-it at boot and reports <code>sd=ok</code>, <code>sd=none</code> or
-<code>sd=unformatted</code>. If it needs formatting, step S6 handles it
-on the camera, which avoids erasing the wrong disk on the host.</p>
 <h2 id="s3.-connect-the-ttl-port">S3. Connect the TTL port</h2>
 <p>The board has two USB-C ports on its bottom edge. <strong>Use the one
 labeled TTL</strong> (a CH340 USB-serial chip). It flashes reliably and
@@ -479,13 +503,14 @@ carries the logs. The other port (OTG) is the ESP32’s native USB. It
 works, but it resets the chip every time a program opens it.</p>
 <p><strong>User does:</strong> plug a data cable into the
 <strong>TTL</strong> port.</p>
-<p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> ports <span class="at">--json</span></span></code></pre></div>
-<p><strong>Expect:</strong> exactly one entry with
-<code>&quot;kind&quot;: &quot;ttl&quot;</code>, VID <code>1a86</code>. Typical names are
+<p><strong>Run</strong> (macOS, then Linux; on Windows look in Device
+Manager under Ports):</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ls</span> /dev/cu.usbserial<span class="pp">*</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">ls</span> /dev/ttyUSB<span class="pp">*</span></span></code></pre></div>
+<p><strong>Expect:</strong> exactly one device, such as
 <code>/dev/cu.usbserial-XXXX</code> (macOS), <code>/dev/ttyUSB0</code>
-(Linux) or <code>COM5</code> (Windows). Use that device as
-<code>PORT</code> below, or pass <code>--port auto</code>.</p>
+(Linux) or <code>COM5</code> (Windows). Use it as <code>PORT</code>
+below.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -504,8 +529,10 @@ works, but it resets the chip every time a program opens it.</p>
 port. Avoid unpowered hubs.</td>
 </tr>
 <tr>
-<td>Only a <code>&quot;kind&quot;: &quot;otg&quot;</code> port (VID <code>303a</code>)</td>
-<td>The cable is in the OTG port. Move it to TTL.</td>
+<td>Only <code>/dev/cu.usbmodem*</code> or <code>/dev/ttyACM*</code>
+(VID <code>303a</code>)</td>
+<td>The cable is in the OTG port. Move it to TTL (VID
+<code>1a86</code>).</td>
 </tr>
 <tr>
 <td>Linux <code>permission denied</code></td>
@@ -515,15 +542,26 @@ in</td>
 </tbody>
 </table>
 <h2 id="s4.-flash-the-firmware">S4. Flash the firmware ⚠</h2>
-<p>Flashing erases the previous firmware on the board. Confirm with the
-user first if the board was in use.</p>
-<p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> flash <span class="at">--port</span> auto <span class="at">--board</span> foriot_s3cam</span></code></pre></div>
-<p>This downloads the latest release and runs esptool at <strong>115200
-baud</strong>. This board’s CH340 link drops at higher speeds. A full
-flash takes about two minutes.</p>
-<p><strong>Expect:</strong> the command ends with <code>flash=ok</code>
-and <code>boot=HELLO cambot</code>.</p>
+<p>Flashing replaces the firmware on the board. Confirm with the user
+first if the board was in use. A Cambot that was already set up keeps
+its Wi-Fi, password and settings.</p>
+<p>Build without <code>firmware/main/secrets.h</code>. That file is only
+for development with the registrar (see <a href="README.md">README.md</a>).</p>
+<p><strong>Run</strong>, in the terminal where you loaded ESP-IDF:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> firmware</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">idf.py</span> build</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="ex">idf.py</span> <span class="at">-p</span> PORT <span class="at">-b</span> 115200 flash monitor</span></code></pre></div>
+<p>Use <strong>115200 baud</strong>. This board’s CH340 link drops at
+higher speeds. The first build takes several minutes.</p>
+<p><strong>Expect</strong> in the log, then leave the monitor with
+Ctrl+]:</p>
+<pre class="text"><code>boot=HELLO cambot fw=setup board=foriot_s3cam id=cambot-XXXX
+chip=esp32s3 cores=2 rev=... flash_mb=16 psram_mb=8
+camera=ok pid=0x3660 bytes=... width=640 height=480
+sd=ok size_gb=...
+wifi=unset (no SSID saved; waiting for setup)</code></pre>
+<p><code>cambot-XXXX</code> is the camera’s id. Write it down; the steps
+below use <code>cambot-ab12</code>.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -540,37 +578,82 @@ and <code>boot=HELLO cambot</code>.</p>
 <td><code>Failed to connect to ESP32-S3</code> /
 <code>No serial data received</code></td>
 <td><strong>User does:</strong> hold <strong>BOOT</strong>, tap
-<strong>RST</strong>, release <strong>BOOT</strong>. Then rerun with
-<code>--no-reset</code>.</td>
+<strong>RST</strong>, release <strong>BOOT</strong>. Then rerun.</td>
 </tr>
 <tr>
 <td>Fails partway through</td>
-<td>Rerun once. Check the speed is still 115200
-(<code>--baud 115200</code>) and the cable is not loose.</td>
+<td>Rerun once. Check the speed is still 115200 and the cable is not
+loose.</td>
 </tr>
 <tr>
-<td><code>psram=0</code> in the boot line</td>
-<td>Wrong board profile. Rerun with the correct
-<code>--board</code>.</td>
+<td><code>psram_mb=0</code></td>
+<td>Not an N16R8 board, or a changed <code>sdkconfig</code>. Use the
+repository’s <code>sdkconfig.defaults</code>.</td>
+</tr>
+<tr>
+<td><code>camera=fail</code></td>
+<td>Unplug. Reseat the camera flex cable (contacts toward the board) and
+the module.</td>
+</tr>
+<tr>
+<td><code>sd=none</code></td>
+<td>Unplug and reseat the card. If it stays, the card is not FAT32
+(S2).</td>
+</tr>
+<tr>
+<td><code>wifi=connecting</code> instead of <code>wifi=unset</code></td>
+<td>The board was set up before. Skip to the last part of S5, or run the
+Wi-Fi script again to change network.</td>
+</tr>
+<tr>
+<td>Boots an old version, or not at all, on a board with very old Cambot
+firmware</td>
+<td>⚠ The partition layout changed. With the user’s OK,
+<code>idf.py -p PORT erase-flash</code> and flash again. This erases all
+its settings.</td>
 </tr>
 </tbody>
 </table>
-<p><em>No-install alternative for people:</em> open the web flasher at
-the project’s GitHub Pages site in Chrome or Edge, click
-<strong>Connect</strong>, and pick the TTL port. It flashes and then
-asks for Wi-Fi in the same page.</p>
-<h2 id="s5.-join-wi-fi">S5. Join Wi-Fi</h2>
-<p><strong>Run</strong> (the password never appears on the command
-line):</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> provision <span class="at">--port</span> auto <span class="at">--ssid</span> <span class="st">&quot;&lt;SSID from user&gt;&quot;</span> <span class="at">--tz</span> <span class="st">&quot;&lt;IANA zone&gt;&quot;</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="co"># prompts for the password, or reads CAMBOT_WIFI_PASSWORD if it is set</span></span></code></pre></div>
-<p><strong>Expect</strong> (JSON with <code>--json</code>):</p>
-<pre class="text"><code>wifi=ip=192.168.1.42
-mdns=cambot-ab12.local
-token=saved keychain:cambot/cambot-ab12
-provision=ok</code></pre>
-<p>The token is stored in the OS keychain and is not printed. Later
-commands look it up by camera name.</p>
+<h2 id="s5.-join-wi-fi-and-choose-the-password">S5. Join Wi-Fi and
+choose the password</h2>
+<p><strong>Wi-Fi.</strong> Run this from the repository root, in a
+terminal where ESP-IDF is loaded (it has the <code>pyserial</code>
+package the script needs). Close the serial monitor first. The Wi-Fi
+password never appears on the command line:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> firmware/tools/improv_wifi.py <span class="at">--port</span> PORT <span class="at">--ssid</span> <span class="st">&quot;&lt;SSID from user&gt;&quot;</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co"># prompts for the password, or reads CAMBOT_WIFI_PASSWORD if it is set</span></span></code></pre></div>
+<p>Without <code>--ssid</code> it lists the networks the camera can see
+and asks which one.</p>
+<p><strong>Expect:</strong>
+<code>Joined. The camera saved the network.</code> and a one-time link,
+<code>http://&lt;ip&gt;/setup#code=...</code>. The link works once, for
+30 minutes, and five wrong codes cancel it.
+<code>improv_wifi.py --info</code> shows the camera’s state and prints a
+fresh link, which replaces the last one.</p>
+<p><strong>Password.</strong> Start the companion:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">companion/.venv/bin/cambot</span></span></code></pre></div>
+<p>It opens <code>http://127.0.0.1:8766/</code>. <strong>User
+does:</strong></p>
+<ol type="1">
+<li>Choose <strong>Set up a new camera</strong> and paste the link. The
+camera may also be listed as <strong>New, needs setup</strong>; then
+only the 12-character code is needed. Instead of the code, the user can
+press and release <strong>BOOT</strong> on the running camera and choose
+<strong>I pressed BOOT on the camera</strong> within 2 minutes.</li>
+<li>Choose the camera’s admin password: 10 to 64 characters, no spaces.
+Keep it in a password manager. The companion does not save it; it keeps
+a token made for this computer.</li>
+<li>Enter a name and the time zone.</li>
+</ol>
+<p><strong>Expect:</strong> the camera appears in the companion with a
+live picture.</p>
+<p><em>Without the companion:</em> open the link in a browser on the
+same network and choose the password there. Add the camera to the
+companion later with <strong>Add camera</strong>, its address and that
+password.</p>
+<p><em>A camera that already has a password:</em> use <strong>Add
+camera</strong> with its address and password. If nobody knows the
+password, see section 9.</p>
 <table>
 <colgroup>
 <col style="width: 33%" />
@@ -579,80 +662,66 @@ commands look it up by camera name.</p>
 </colgroup>
 <thead>
 <tr>
-<th>If it fails (<code>wifi=disconnected reason=N</code>)</th>
+<th>If it fails</th>
 <th>Meaning</th>
 <th>Fix</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>201</code></td>
+<td><code>Failed: ... could not join that network</code></td>
+<td>The camera kept its old settings. The serial log says why:
+<code>wifi=disconnected reason=N</code></td>
+<td>See the next three rows</td>
+</tr>
+<tr>
+<td><code>reason=201</code></td>
 <td>Network not found</td>
 <td>Wrong SSID, or a 5 GHz-only network. Ask the user for the 2.4 GHz
 name.</td>
 </tr>
 <tr>
-<td><code>202</code>, <code>15</code> or <code>204</code></td>
+<td><code>reason=202</code>, <code>15</code> or <code>204</code></td>
 <td>Authentication or handshake failed</td>
-<td>Wrong password. Ask the user to re-enter it.</td>
+<td>Wrong password. Ask the user to re-enter it. One such line before
+<code>wifi=ip=</code> is harmless.</td>
 </tr>
 <tr>
-<td><code>203</code></td>
+<td><code>reason=203</code></td>
 <td>Association refused</td>
 <td>MAC filtering or a full access point; the user checks the
 router</td>
 </tr>
 <tr>
-<td><code>provision=timeout</code> with no reason</td>
-<td>Weak signal or captive portal</td>
-<td>Move closer for setup. Guest networks with sign-in pages are not
-supported.</td>
+<td><code>The camera did not answer</code></td>
+<td>Port busy, or the camera is still starting</td>
+<td>Close the serial monitor, wait 10 seconds, try again</td>
+</tr>
+<tr>
+<td>The companion cannot reach the camera</td>
+<td>Different network, or a guest network that separates its
+devices</td>
+<td>See <em>Camera not found</em> in section 9</td>
+</tr>
+<tr>
+<td>Code wrong, expired or used</td>
+<td></td>
+<td>Make a fresh link with <code>--info</code>, or use BOOT</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Until <code>cambot provision</code> ships</strong> (milestone
-M2), use the Improv client in this repository. It talks to the camera
-over the same USB cable:</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> firmware/tools/improv_wifi.py <span class="at">--ssid</span> <span class="st">&quot;&lt;SSID from user&gt;&quot;</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="co"># prompts for the password, or reads CAMBOT_WIFI_PASSWORD if it is set</span></span></code></pre></div>
-<p>It prints <code>Joined. The camera saved the network.</code> and a
-one-time link, <code>http://&lt;ip&gt;/setup#code=...</code>. Give the
-link to the user to open in a browser on the same network, where they
-choose the camera’s admin password (10 to 64 characters, no spaces). Do
-not log the link anywhere else: it works once, for 30 minutes. If the
-network does not join within 30 seconds, the script prints
-<code>could not join that network</code>, nothing is saved, and the
-camera keeps its old network. <code>--info</code> shows the camera’s
-state and prints a fresh link. Without <code>--ssid</code> it lists the
-networks the camera can see and asks which one.</p>
-<p><strong>Then check the name.</strong> The boot log shows
-<code>mdns=ok host=cambot-ab12.local service=_cambot._tcp configured=1</code>,
-and <code>curl http://cambot-ab12.local/api/v1/ping</code> returns the
-camera id, firmware version and <code>configured</code>.
-<code>curl http://cambot-ab12.local/health</code> (no password) reports
-<code>status</code> and a <code>problems</code> list such as
-<code>no_sd</code>, <code>time_not_synced</code> or
-<code>wifi_weak</code>; opening <code>http://cambot-ab12.local/</code>
-in a browser shows the same facts and the next step. After setup, expect
-<code>&quot;status&quot;:&quot;ok&quot;</code> once the clock has synced and a minute of
-video is written. On macOS, <code>dns-sd -B _cambot._tcp</code> lists
-the camera. If the name does not resolve, use the IP address from the
-Improv output (see the S6 table).</p>
-<p><em>Fallback without a computer:</em> hold <strong>BOOT</strong> for
-5 seconds after power-on. The camera opens a Wi-Fi network
-<code>Cambot-Setup-XXXX</code>. Join it from a phone and use the page at
-<code>http://192.168.4.1</code>.</p>
-<h2 id="s6.-verify-the-camera-sd-format-if-needed">S6. Verify the camera
-⚠ (SD format if needed)</h2>
+<p>Guest networks with a sign-in page are not supported.</p>
+<h2 id="s6.-verify-the-camera">S6. Verify the camera</h2>
 <p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> status cambot-ab12 <span class="at">--json</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> snap cambot-ab12 <span class="at">-o</span> cambot-test.jpg</span></code></pre></div>
-<p><strong>Expect</strong> in <code>status</code>:
-<code>&quot;wifi.rssi&quot;</code> better than −75,
-<code>&quot;time.synced&quot;: true</code>, <code>&quot;sd.state&quot;: &quot;ok&quot;</code>,
-<code>&quot;recording&quot;: true</code>. <code>cambot-test.jpg</code> is a sharp,
-correctly colored image. <strong>Agents:</strong> open the image and
-describe it to the user to confirm the camera works.</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> http://cambot-ab12.local/health</span></code></pre></div>
+<p>No password is needed. Opening <code>http://cambot-ab12.local/</code>
+in a browser shows the same facts. If the name does not resolve, use the
+IP address from S5.</p>
+<p><strong>Expect:</strong> <code>&quot;status&quot;:&quot;ok&quot;</code> and an empty
+<code>problems</code> list, a minute or two after the camera joins
+Wi-Fi. In the companion, the <strong>Live</strong> tab shows a sharp,
+correctly colored, upright picture. <strong>Agents:</strong> look at the
+picture yourself if you can, or ask the user to describe it.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -660,60 +729,106 @@ describe it to the user to confirm the camera works.</p>
 </colgroup>
 <thead>
 <tr>
-<th>If it fails</th>
+<th>In <code>problems</code></th>
 <th>Fix</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>&quot;sd.state&quot;: &quot;none&quot;</code></td>
-<td>Card not seated. Unplug the board, reseat the card, replug.</td>
+<td><code>no_sd</code></td>
+<td>Card not seated, or not FAT32 (S2)</td>
 </tr>
 <tr>
-<td><code>&quot;sd.state&quot;: &quot;unformatted&quot;</code></td>
-<td>⚠ With the user’s OK:
-<code>cambot sd format cambot-ab12 --confirm</code>. This erases the
+<td><code>sd_error</code></td>
+<td>The card was found but cannot be used. Reseat it, then try another
 card.</td>
 </tr>
 <tr>
-<td><code>&quot;time_synced&quot;: false</code> after 2 minutes</td>
-<td>The camera tries the NTP server from the router, then
-<code>pool.ntp.org</code> and <code>time.google.com</code>, then after
-30 s the <code>Date</code> header of plain-HTTP connectivity checks. If
-none works, the network blocks both: opening the cambot app sets the
-camera’s clock from the phone or computer
-(<code>&quot;time_source&quot;: &quot;companion&quot;</code>). The boot log shows
-<code>time=http_fail</code> lines for each failed web check.</td>
+<td><code>time_not_synced</code></td>
+<td>Still there after 2 minutes: see <em>Clock not set</em> in section
+9</td>
 </tr>
 <tr>
-<td>Image green or tinted</td>
-<td>Normal for the first few seconds after boot; snap again</td>
+<td><code>not_recording</code></td>
+<td>Shown for the first minute, and for as long as the clock is not set,
+even though video is being written. Fix the clock first.</td>
 </tr>
 <tr>
-<td>Image black or <code>camera=fail</code></td>
+<td><code>camera_fail</code></td>
 <td>Unplug. Reseat the camera flex cable (contacts toward the board) and
 the module.</td>
 </tr>
 <tr>
-<td><code>mdns</code> name does not resolve</td>
-<td>Use the IP from S5. Windows without Bonjour, and some routers, block
-mDNS.</td>
+<td><code>wifi_weak</code></td>
+<td>Signal below −80 dBm. Move the camera or the access point.</td>
+</tr>
+<tr>
+<td><code>not_configured</code></td>
+<td>No admin password yet. Finish S5.</td>
+</tr>
+</tbody>
+</table>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>In the picture</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Green or tinted</td>
+<td>Normal for the first few seconds after boot</td>
+</tr>
+<tr>
+<td>Upside down or mirrored</td>
+<td>Change the orientation under the live view. The default, <em>rotated
+180°</em>, suits the printed case.</td>
 </tr>
 </tbody>
 </table>
 <h2 id="s7.-connect-a-model-optional">S7. Connect a model
 (optional)</h2>
-<p>Recording, live view and clips work without a model. The semantic
-index and <code>ask</code> need one. Any OpenAI-compatible endpoint
-works, including a model server on your own network.</p>
-<p><strong>Run</strong> (the key is read from stdin, never from an
-argument):</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 model.base_url <span class="st">&quot;&lt;base URL&gt;&quot;</span> model.name <span class="st">&quot;&lt;vision model&gt;&quot;</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;%s&#39;</span> <span class="st">&quot;</span><span class="va">$CAMBOT_MODEL_KEY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">cambot</span> config set cambot-ab12 model.api_key <span class="at">-</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> config set cambot-ab12 budget.frames_per_day 2000</span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> ask cambot-ab12 <span class="st">&quot;What do you see right now?&quot;</span></span></code></pre></div>
-<p><strong>Expect:</strong> a one-paragraph description of the scene,
-and <code>model=ok</code> in <code>cambot status</code>.</p>
+<p>Recording, live view and clips work without a model. Captions need an
+OpenAI API key. Watch questions (“nouls”) need a JEV key from TypeSafe.
+The camera calls <code>api.openai.com</code> and
+<code>api.typesafe.ai</code> itself; the endpoint cannot be changed yet.
+Asking questions in plain language is not on the camera yet: the
+registrar does it (<a href="README.md">README.md</a>), or your editor
+through S10.</p>
+<p>The companion has no page for this yet, so it takes the camera’s API.
+Masked frames leave your network once indexing is on; make sure the user
+knows.</p>
+<p><strong>Make an API token.</strong> The user runs this in their own
+terminal. It asks for the camera password in a hidden prompt and saves
+the token in a file only they can read:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="va">CAM</span><span class="op">=</span>http://cambot-ab12.local</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">&quot;</span> <span class="st">&quot;editor on my laptop&quot;</span> <span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.cambot-token&quot;</span> <span class="op">&lt;&lt;&#39;EOF&#39;</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="st">import getpass, json, os, sys, urllib.request</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="st">camera, name, path = sys.argv[1:]</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="st">body = json.dumps({&quot;password&quot;: getpass.getpass(&quot;Camera password: &quot;), &quot;name&quot;: name})</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="st">request = urllib.request.Request(camera + &quot;/api/v1/tokens&quot;, body.encode(),</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="st">                                 {&quot;Content-Type&quot;: &quot;application/json&quot;})</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="st">token = json.load(urllib.request.urlopen(request))[&quot;token&quot;]</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="st">with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), &quot;w&quot;) as f:</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="st">    f.write(token)</span></span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="st">print(&quot;Token saved in&quot;, path)</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a><span class="op">EOF</span></span></code></pre></div>
+<p>Then, in bash or zsh, load it and define a helper that keeps it off
+the command line:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">CAMBOT_TOKEN</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$(</span><span class="fu">cat</span> <span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.cambot-token&quot;</span><span class="va">)</span><span class="st">&quot;</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">camapi()</span> <span class="kw">{</span> <span class="ex">curl</span> <span class="at">-sS</span> <span class="at">-H</span> @<span class="op">&lt;(</span><span class="bu">printf</span> <span class="st">&#39;Authorization: Bearer %s&#39;</span> <span class="st">&quot;</span><span class="va">$CAMBOT_TOKEN</span><span class="st">&quot;</span><span class="op">)</span> <span class="at">-H</span> <span class="st">&#39;Content-Type: application/json&#39;</span> <span class="st">&quot;</span><span class="va">$@</span><span class="st">&quot;</span><span class="kw">;</span> <span class="kw">}</span></span></code></pre></div>
+<p><strong>Save the key and turn captions on.</strong> The user sets
+<code>CAMBOT_MODEL_KEY</code> in their own shell first:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;{&quot;key&quot;:&quot;%s&quot;}&#39;</span> <span class="st">&quot;</span><span class="va">$CAMBOT_MODEL_KEY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">camapi</span> <span class="at">-X</span> PUT <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/keys/openai&quot;</span> <span class="at">--data-binary</span> @-</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="ex">camapi</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/settings&quot;</span> <span class="at">-d</span> <span class="st">&#39;{&quot;indexing&quot;:{&quot;enabled&quot;:true,&quot;daily_cap&quot;:2000}}&#39;</span></span></code></pre></div>
+<p><strong>Expect:</strong> after something moves in front of the
+camera, <code>camapi &quot;$CAM/api/v1/index/latest&quot;</code> shows a record
+with a caption.</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -727,49 +842,44 @@ and <code>model=ok</code> in <code>cambot status</code>.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>model=auth</code></td>
-<td>Wrong key. The user re-enters it.</td>
+<td>No captions</td>
+<td><code>camapi &quot;$CAM/api/v1/health&quot;</code> shows the last model error
+under <code>model</code>, and how many frames were used today</td>
 </tr>
 <tr>
-<td><code>model=no_vision</code></td>
-<td>The chosen model does not accept images. Pick one listed in
-<code>docs/models.md</code>.</td>
+<td>No records at all</td>
+<td>Indexing needs the SD card and a set clock (S6)</td>
 </tr>
 <tr>
-<td><code>model=tls</code></td>
-<td>Private server with its own CA:
-<code>cambot config set cambot-ab12 model.ca_pem @ca.pem</code></td>
+<td>Captions stopped after a restart</td>
+<td>Indexing is always off after the camera restarts, so it never starts
+spending by itself. Send the settings call again.</td>
+</tr>
+<tr>
+<td>HTTP 401 from the API</td>
+<td>Wrong or revoked token. The camera password is not accepted as a
+token.</td>
 </tr>
 </tbody>
 </table>
+<p><code>daily_cap</code> limits indexed frames per day (5000 if you do
+not set it). At the cap, captions and watch questions stop until 00:00
+UTC; recording goes on.</p>
 <h2 id="s8.-describe-the-scene-and-what-to-watch-for">S8. Describe the
 scene and what to watch for</h2>
-<p>The scene profile and watch list are what make search accurate. Write
-them with the user.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> profile set cambot-ab12 <span class="at">--file</span> scene.yaml</span></code></pre></div>
-<div class="sourceCode" id="cb10"><pre class="sourceCode yaml"><code class="sourceCode yaml"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># scene.yaml</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">profile</span><span class="kw">: </span><span class="ch">&gt;</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  Overhead view of an Opentrons OT-2 liquid handler. Tip racks are in slots</span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>  1-3 on the left, a 96-well plate is in slot 5, and the trash is top right.</span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="fu">watch</span><span class="kw">:</span></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip pickup</span></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> tip eject</span></span>
-<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> liquid dispense into plate</span></span>
-<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> person or hand in frame</span></span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="kw">-</span><span class="at"> error light on</span></span>
-<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="fu">index</span><span class="kw">:</span></span>
-<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">active_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">3</span></span>
-<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="at">  </span><span class="fu">idle_s</span><span class="kw">:</span><span class="at"> </span><span class="dv">60</span></span></code></pre></div>
-<p><strong>Expect:</strong> <code>profile=ok</code>. After a few minutes
-of activity, <code>cambot events cambot-ab12 --since -10m</code> lists
-events.</p>
-<p><strong>Robot marks (recommended):</strong> have the robot’s
-controller call the camera whenever it starts a step. This gives exact,
-searchable labels:</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-s</span> <span class="at">-X</span> POST http://cambot-ab12.local/api/v1/marks <span class="dt">\</span></span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Authorization: Bearer </span><span class="va">$CAMBOT_TOKEN</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">-H</span> <span class="st">&quot;Content-Type: application/json&quot;</span> <span class="dt">\</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">-d</span> <span class="st">&#39;{&quot;label&quot;:&quot;step 12: pick tip&quot;}&#39;</span></span></code></pre></div>
+<p>The scene description opens the caption prompt, and the watch
+questions are scored on every indexed frame. They make search accurate.
+Write them with the user.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="ex">camapi</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/settings&quot;</span> <span class="at">-d</span> <span class="st">&#39;{&quot;scene&quot;:&quot;Overhead view of a liquid handler. Tip racks are on the left, a 96-well plate is in the middle, and the trash is top right.&quot;}&#39;</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="ex">camapi</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/nouls&quot;</span> <span class="at">-d</span> <span class="st">&#39;{&quot;name&quot;:&quot;tip_pickup&quot;,&quot;label&quot;:&quot;Tip pickup&quot;,&quot;instructions&quot;:&quot;Is the pipette picking up a tip from a rack?&quot;}&#39;</span></span></code></pre></div>
+<p>The scene can be up to 400 bytes. There can be 8 watch questions,
+each with up to 4 example images. Watch questions need the JEV key
+(<code>PUT /api/v1/keys/jev</code>, as for OpenAI) and their own
+switch:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="ex">camapi</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/settings&quot;</span> <span class="at">-d</span> <span class="st">&#39;{&quot;indexing&quot;:{&quot;watch&quot;:true}}&#39;</span></span></code></pre></div>
+<p><strong>Expect:</strong> the Timeline tab in the companion shows
+captions and a score lane for each watch question after a few minutes of
+activity.</p>
 <h2 id="s9.-mount-and-aim">S9. Mount and aim</h2>
 <ol type="1">
 <li>Choose a foot: the <strong>screw clamp</strong> for edges up to 35
@@ -777,9 +887,8 @@ mm, the <strong>magnet puck</strong> for steel, or any GoPro-style
 mount.</li>
 <li>Join the foot to the camera’s knuckle with the M5 bolt, leaving it
 loose.</li>
-<li>Open the live view at <code>http://cambot-ab12.local/</code> (or run
-<code>cambot live cambot-ab12</code>) and aim the camera. Then tighten
-the bolt.</li>
+<li>Open the <strong>Live</strong> tab in the companion, turn on the aim
+grid, and aim the camera. Then tighten the bolt.</li>
 </ol>
 <p><strong>Placement rules:</strong></p>
 <ul>
@@ -788,42 +897,88 @@ the tip rack, in the middle third of the image.</li>
 <li>Keep bright windows and lamps out of the frame; backlight ruins
 exposure.</li>
 <li>Point the antenna end (top of the case) away from metal, and keep it
-at least 10 mm clear of steel surfaces. Check <code>&quot;wifi.rssi&quot;</code>
-after mounting.</li>
+at least 10 mm clear of steel surfaces. Check that <code>/health</code>
+does not list <code>wifi_weak</code> after mounting.</li>
 <li>Do not cover the side vents.</li>
 </ul>
 <p><strong>Agents:</strong> fetch a snapshot after mounting and confirm
 the watched objects are visible and in focus.</p>
 <h2 id="s10.-add-the-camera-to-your-editor-mcp">S10. Add the camera to
 your editor (MCP)</h2>
-<p><strong>Run:</strong></p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="ex">cambot</span> mcp-config cambot-ab12</span></code></pre></div>
-<p>It prints an entry for <code>.cursor/mcp.json</code> (project) or
-<code>~/.cursor/mcp.json</code> (global):</p>
-<div class="sourceCode" id="cb13"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mcpServers&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cambot-ab12&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;url&quot;</span><span class="fu">:</span> <span class="st">&quot;http://cambot-ab12.local/mcp&quot;</span><span class="fu">,</span></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;headers&quot;</span><span class="fu">:</span> <span class="fu">{</span> <span class="dt">&quot;Authorization&quot;</span><span class="fu">:</span> <span class="st">&quot;Bearer ${env:CAMBOT_TOKEN}&quot;</span> <span class="fu">}</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<p>Use the API token from S7, or make one the same way. Add this to
+<code>.cursor/mcp.json</code> (project) or
+<code>~/.cursor/mcp.json</code> (global). Other editors take the same
+URL and header in their own format:</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;mcpServers&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;cambot-ab12&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;url&quot;</span><span class="fu">:</span> <span class="st">&quot;http://cambot-ab12.local/mcp&quot;</span><span class="fu">,</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;headers&quot;</span><span class="fu">:</span> <span class="fu">{</span> <span class="dt">&quot;Authorization&quot;</span><span class="fu">:</span> <span class="st">&quot;Bearer ${env:CAMBOT_TOKEN}&quot;</span> <span class="fu">}</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>The token is referenced through an environment variable, so it is
-never written into the file. <code>CAMBOT_TOKEN</code> is an API token
-(<code>cbt_...</code>) made for this editor, not the camera password:
-the camera never accepts its password as a Bearer value. Until
-<code>cambot token export</code> ships, make one with
-<code>POST /api/v1/tokens</code>
-(<code>{&quot;password&quot;: ..., &quot;name&quot;: &quot;Cursor on &lt;host&gt;&quot;}</code>),
-sending the password from stdin or a hidden prompt, never the command
-line. Export <code>CAMBOT_TOKEN</code> from the keychain with
-<code>cambot token export cambot-ab12</code> in the shell that launches
-the editor.</p>
+never written into the file. Export <code>CAMBOT_TOKEN</code> (S7) in
+the shell that launches the editor. It is an API token
+(<code>cbt_...</code>), not the camera password: the camera never
+accepts its password as a Bearer value.</p>
 <p><strong>Expect:</strong> the editor lists tools such as
-<code>search_index</code>, <code>inspect_window</code> and
+<code>search_index</code>, <code>read_index_page</code> and
 <code>make_clip</code>. Test it by asking the agent: <em>“Using
-cambot-ab12, show me the last time something moved.”</em></p>
-<h2 id="troubleshooting-reference">9. Troubleshooting reference</h2>
+cambot-ab12, what were the last captions?”</em>
+<code>inspect_window</code> returns the current picture whatever window
+you give it; for a past moment, use <code>make_clip</code> or the
+companion’s Timeline.</p>
+<h2 id="troubleshooting">9. Troubleshooting</h2>
+<h3 id="forgotten-camera-password">Forgotten camera password ⚠</h3>
+<p>The password cannot be read back, but someone at the camera can set a
+new one. Wi-Fi, settings and recordings are kept. <strong>Every API
+token is revoked</strong>, so other computers, editors and scripts have
+to be added again. Agents: ask first.</p>
+<ol type="1">
+<li>In the companion, choose <strong>Add</strong>, then <strong>Forgot
+the password? Reset it with the BOOT button</strong>.</li>
+<li><strong>User does:</strong> press and release <strong>BOOT</strong>
+while the camera is running. Do not press RST, and do not hold BOOT
+while powering on (that starts download mode).</li>
+<li>Within 2 minutes, choose the new password in the form.</li>
+</ol>
+<p>A setup link or code does not work on a camera that already has a
+password.</p>
+<h3 id="clock-not-set">Clock not set</h3>
+<p>The camera has no battery for its clock, so it needs the time after
+every start. It tries the router’s NTP server, <code>pool.ntp.org</code>
+and <code>time.google.com</code>, and after 30 seconds the
+<code>Date</code> header of a few plain-HTTP sites. <code>/health</code>
+shows <code>time_not_synced</code>, and the serial log shows
+<code>time=http_fail</code> lines, when none answers.</p>
+<p>Until then video is still written, but captions, watch questions and
+the Timeline wait. The video is dated correctly if the clock is set
+before the camera restarts.</p>
+<p>Fix it by letting the camera reach NTP (UDP port 123) or plain HTTP
+(TCP port 80). The companion does not set the clock yet. To set it by
+hand until the next restart, with the helper from S7:</p>
+<div class="sourceCode" id="cb15"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ex">camapi</span> <span class="st">&quot;</span><span class="va">$CAM</span><span class="st">/api/v1/time&quot;</span> <span class="at">-d</span> <span class="st">&quot;{</span><span class="dt">\&quot;</span><span class="st">epoch_s</span><span class="dt">\&quot;</span><span class="st">:</span><span class="va">$(</span><span class="fu">date</span> +%s<span class="va">)</span><span class="st">}&quot;</span></span></code></pre></div>
+<h3 id="camera-not-found">Camera not found</h3>
+<p>Work down this list:</p>
+<ol type="1">
+<li>The computer and the camera must be on the same network. Guest
+networks, VPNs and “client isolation” keep them apart.</li>
+<li>Finding cameras by name needs the <code>[discovery]</code> extra
+(S1) and a network that allows mDNS. On macOS,
+<code>dns-sd -B _cambot._tcp</code> shows what the computer sees.</li>
+<li>Add the camera by IP address instead. Get the address from the
+router, or over USB from the <code>wifi=ip=</code> line in the serial
+log when the camera starts.</li>
+<li>No <code>wifi=ip=</code> line means it is not on Wi-Fi: see the
+<code>reason=</code> rows in S5. If the network changed, run
+<code>improv_wifi.py</code> again; the password, settings and recordings
+stay.</li>
+</ol>
+<p>If the router gives a saved camera a new address, the companion looks
+for it by name and updates the address itself. Where mDNS is blocked,
+forget the camera and add it at the new address.</p>
+<h3 id="other-problems">Other problems</h3>
 <table>
 <colgroup>
 <col style="width: 33%" />
@@ -844,43 +999,49 @@ cambot-ab12, show me the last time something moved.”</em></p>
 <td>Use the TTL port for logs</td>
 </tr>
 <tr>
-<td>Upload fails at 921600</td>
+<td>Upload fails at 460800 or 921600</td>
 <td>CH340 limit on this board</td>
-<td>Use 115200 (the CLI default)</td>
+<td>Use 115200</td>
 </tr>
 <tr>
-<td>Random reboots with SD inserted</td>
-<td>SD driver started with default pins, which overlap PSRAM</td>
-<td>Firmware bug; report it with <code>cambot logs</code> output</td>
+<td>Adding the camera fails because it has too many tokens</td>
+<td>The camera holds 8. Forgetting a camera in the companion does not
+free its token.</td>
+<td>⚠ <code>camapi &quot;$CAM/api/v1/tokens&quot;</code> lists them by name;
+<code>camapi -X DELETE &quot;$CAM/api/v1/tokens/&lt;id&gt;&quot;</code> revokes
+one</td>
 </tr>
 <tr>
-<td><code>recording=false</code>, <code>sd.full=true</code></td>
-<td>Eviction disabled or the card is too small</td>
-<td><code>cambot config set storage.reserve_pct 10</code></td>
+<td>Lost token</td>
+<td>Tokens are shown once</td>
+<td>Make a new one (S7) and revoke the old one ⚠</td>
 </tr>
 <tr>
 <td>Index stopped, recording fine</td>
-<td>Daily budget reached</td>
-<td>Shown in <code>status.budget</code>; raise it or wait for the
-reset</td>
+<td>The camera restarted, or the daily cap was reached</td>
+<td>See S7</td>
+</tr>
+<tr>
+<td>Live view says it is paused</td>
+<td>The camera is reading a recording or answering another request</td>
+<td>It resumes on its own</td>
 </tr>
 <tr>
 <td>Clips stutter in the browser</td>
 <td>Wi-Fi throughput</td>
-<td>Use <code>cambot pull</code> / <code>export</code>, or lower
-<code>capture.fps</code></td>
+<td>Use <strong>Download clip</strong> in the Timeline and play the
+file</td>
 </tr>
 <tr>
-<td>Lost token</td>
+<td>Random reboots</td>
 <td></td>
-<td>⚠ <code>cambot token rotate cambot-ab12 --port auto</code> over
-USB</td>
+<td>Report it with the serial log from before the reboot</td>
 </tr>
 </tbody>
 </table>
 <h2 id="appendix-a.-log-keys">Appendix A. Log keys</h2>
-<p>The TTL log at 115200 uses one <code>key=value</code> record per
-line, so it can be grepped:</p>
+<p>The TTL log at 115200 uses <code>key=value</code> records, so it can
+be grepped:</p>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -895,7 +1056,17 @@ line, so it can be grepped:</p>
 <tbody>
 <tr>
 <td><code>boot</code></td>
-<td><code>HELLO cambot</code>, firmware version, board</td>
+<td><code>HELLO cambot</code>, firmware version, board, id</td>
+</tr>
+<tr>
+<td><code>config</code></td>
+<td><code>empty...</code> (nothing saved yet),
+<code>seeded source=secrets.h</code></td>
+</tr>
+<tr>
+<td><code>auth</code></td>
+<td><code>password=set</code> or <code>unset</code>,
+<code>tokens=N</code>; <code>boot_pressed</code></td>
 </tr>
 <tr>
 <td><code>camera</code></td>
@@ -903,8 +1074,13 @@ line, so it can be grepped:</p>
 </tr>
 <tr>
 <td><code>sd</code></td>
-<td><code>ok size_gb=29.7</code>, <code>none</code>,
-<code>unformatted</code></td>
+<td><code>ok size_gb=29.7</code>, <code>none err=...</code> (no card, or
+not FAT32)</td>
+</tr>
+<tr>
+<td><code>recording</code></td>
+<td><code>ok frames=... synced=yes</code> or <code>no</code>,
+<code>fail err=...</code>, <code>off (no camera)</code></td>
 </tr>
 <tr>
 <td><code>wifi</code></td>
@@ -919,28 +1095,94 @@ saved; waiting for setup)</td>
 <tr>
 <td><code>setup</code></td>
 <td><code>link_ready</code> (a new one-time setup link was made; the
-code is never logged)</td>
+code is never logged), <code>password_set via=code</code> or
+<code>boot</code>, <code>refused reason=...</code></td>
 </tr>
 <tr>
 <td><code>mdns</code></td>
-<td><code>cambot-XXXX.local</code></td>
+<td><code>ok host=cambot-XXXX.local service=_cambot._tcp configured=0</code>
+or <code>1</code></td>
 </tr>
 <tr>
 <td><code>time</code></td>
-<td><code>synced</code>, <code>unsynced</code></td>
-</tr>
-<tr>
-<td><code>rec</code></td>
-<td><code>segment=... frames=300 dropped=0</code></td>
+<td><code>start</code>, <code>synced source=...</code>,
+<code>http_fail</code>, <code>http_retry in_s=...</code>,
+<code>companion result=...</code></td>
 </tr>
 <tr>
 <td><code>index</code></td>
-<td><code>keyframes=... budget_left=...</code></td>
+<td><code>ok t=...</code>, <code>paused frames_today=...</code> (daily
+cap), <code>dropped</code></td>
 </tr>
 <tr>
-<td><code>model</code></td>
-<td><code>ok</code>, <code>auth</code>, <code>tls</code>,
-<code>no_vision</code>, <code>rate_limited</code></td>
+<td><code>jev</code></td>
+<td><code>fail...</code></td>
+</tr>
+<tr>
+<td><code>register</code></td>
+<td><code>ok</code>, <code>fail</code>, <code>off</code> (development
+builds with a registrar URL only)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="appendix-b.-planned-not-built">Appendix B. Planned, not
+built</h2>
+<p>None of these exist yet. They are listed so that nobody mistakes them
+for missing software on their computer.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Planned</th>
+<th>Use today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pipx install</code> of the app,
+<code>cambot doctor</code></td>
+<td>Install from this repository (S1)</td>
+</tr>
+<tr>
+<td><code>cambot ports</code>, <code>cambot flash</code>, a web flasher,
+downloadable firmware</td>
+<td><code>idf.py</code> (S3, S4)</td>
+</tr>
+<tr>
+<td><code>cambot provision</code>, Wi-Fi setup over Bluetooth or in a
+web page</td>
+<td><code>firmware/tools/improv_wifi.py</code> (S5)</td>
+</tr>
+<tr>
+<td>Holding BOOT for 5 seconds to open a <code>Cambot-Setup-XXXX</code>
+network</td>
+<td>USB (S5)</td>
+</tr>
+<tr>
+<td><code>cambot status</code>, <code>snap</code>, <code>logs</code>,
+<code>live</code></td>
+<td><code>/health</code>, the companion, the serial log</td>
+</tr>
+<tr>
+<td><code>cambot sd format</code></td>
+<td>Format on a computer (S2)</td>
+</tr>
+<tr>
+<td><code>cambot config</code>, <code>profile</code>,
+<code>token</code>, <code>mcp-config</code></td>
+<td>The API (S7, S8, S10)</td>
+</tr>
+<tr>
+<td><code>cambot ask</code>, <code>events</code>, <code>pull</code>,
+<code>export</code></td>
+<td>The companion’s Timeline; your editor (S10)</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/marks</code> for a robot to label its steps</td>
+<td>Nothing yet</td>
 </tr>
 </tbody>
 </table>

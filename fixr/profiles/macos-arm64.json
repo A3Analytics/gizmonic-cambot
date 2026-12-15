@@ -61,9 +61,9 @@
     }
   },
   "ask_before_setup": [
-    "Wi-Fi SSID (2.4 GHz) and password via CAMBOT_WIFI_PASSWORD or fixr/run/secrets.env",
-    "Camera access password via CAMBOT_CAMERA_PASSWORD or fixr/run/secrets.env",
-    "IANA time zone for the host (also set CAMBOT_TZ or TZ for the registrar)",
+    "Wi-Fi SSID (2.4 GHz) and password via a hidden prompt or CAMBOT_WIFI_PASSWORD",
+    "Camera admin password: the user types it into the companion, not into chat",
+    "IANA time zone for the camera (also set CAMBOT_TZ or TZ if using the registrar)",
     "One or two sentences describing what the camera watches",
     "Optional model endpoint and CAMBOT_MODEL_KEY"
   ],
