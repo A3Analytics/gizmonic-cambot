@@ -224,6 +224,8 @@ Pilot success measures</a></li>
 needed</a></li>
 <li><a href="#license-options" id="toc-license-options">11. License
 options</a></li>
+<li><a href="#status-on-main-15-december-2026" id="toc-status-on-main-15-december-2026">12. Status on main (15 December
+2026)</a></li>
 </ul>
 </nav>
 <div class="note">
@@ -232,10 +234,10 @@ scope for the first public release. It changes the architecture in
 <code>firmware-repo-plan.md</code>: the camera records, indexes and
 masks on its own, and people use it through <code>cambot</code>, a
 companion app installed with pip that replaces the LAN registrar. The
-camera no longer registers itself; the app finds it. That plan,
-<code>fixr/SETUP.md</code> and <code>AGENTS.md</code> are revised once
-the decisions in section 10 are made. Items marked <strong>TBV</strong>
-are not verified on hardware yet.</p>
+camera no longer registers itself; the app finds it. Sections 1 to 11
+say what the release needs. <strong>Section 12 says what is built and
+what has been tested on a camera.</strong> Items marked
+<strong>TBV</strong> are not verified on hardware yet.</p>
 </div>
 <div class="note">
 <p><strong>Changed in draft 2.</strong> Draft 1 put the admin page, live
@@ -824,7 +826,7 @@ clock.</td>
 <td>P-5</td>
 <td>Live frame: one masked JPEG per new recorder frame, cached and
 shared by every caller, so three open viewers cost one face search, not
-three. Today <code>frame.jpg</code> masks again for each request.</td>
+three.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -943,9 +945,8 @@ network trouble (existing rule).</td>
 </tbody>
 </table>
 <h3 id="privacy-face-masking-f">4.5 Privacy: face masking (F)</h3>
-<p>Top priority before release. The prototype on
-<code>claude/face-blur-78da52</code> (component <code>privacy</code>,
-esp-dl face detector) is the starting point.</p>
+<p>Top priority before release. Built in the component
+<code>privacy</code> (esp-dl face detector) and on by default.</p>
 <table style="width:100%;">
 <colgroup>
 <col style="width: 7%" />
@@ -1355,12 +1356,14 @@ Wi-Fi.</td>
 or the setup page and know within minutes whether they broke something,
 without a camera on the desk. Runs on a dev board catch what the
 simulator cannot.</p>
-<p><strong>Today:</strong> 58 host tests pass (Python plus small C
-programs compiled on the host for motion, frame index and LLM request
-bodies). There is no CI, and the hardware checks in
-<code>test/hil/</code> are run by hand. Most firmware logic sits in
-files that need ESP-IDF to compile (<code>recorder_http.c</code>,
-<code>indexer.c</code>, <code>bringup.c</code>), so it has no tests.</p>
+<p><strong>Today:</strong> CI runs the host tests and builds the
+firmware on every pull request: Python code, the companion against fake
+cameras, and the plain-C firmware logic with sanitizers. The contract
+suite (<code>test/contract/</code>) and the checks in
+<code>test/hil/</code> are run by hand against a camera. Logic that
+still sits in files that need ESP-IDF to compile
+(<code>recorder_http.c</code>, <code>indexer.c</code>,
+<code>bringup.c</code>) has no host tests.</p>
 <p><strong>Rule for contributors:</strong> every bug fix adds a test at
 the lowest layer that would have caught it. A change to the recorder,
 face masking or the flash layout needs a hardware run before merge.</p>
@@ -1601,8 +1604,7 @@ says otherwise.</td>
 </tr>
 <tr>
 <td>Face-blur prototype branch</td>
-<td>Merged first, before other firmware work, because it touches
-<code>bringup.c</code> and <code>recorder_http.c</code>.</td>
+<td>Merged; masking is in the default build.</td>
 </tr>
 </tbody>
 </table>
@@ -1625,8 +1627,8 @@ says otherwise.</td>
 <tbody>
 <tr>
 <td>App image</td>
-<td>2.2 MB in a 6 MB slot</td>
-<td>NimBLE, mDNS; the admin UI only if A-14 is built</td>
+<td>2.9 MB in a 6 MB slot</td>
+<td>NimBLE; the admin UI only if A-14 is built</td>
 <td>R-2 done</td>
 </tr>
 <tr>
@@ -1863,5 +1865,222 @@ Relicensing is simple only while all contributors agree; do it before
 outside contributions arrive. A license change applies only to versions
 published after it: anyone who downloads the repo before then keeps
 today’s terms for that copy.</p>
+<h2 id="status-on-main-15-december-2026">12. Status on main (15 December
+2026)</h2>
+<p>Checked against the code on <code>main</code>. <strong>Built</strong>
+means the code is there. <strong>Tried on a camera</strong> means
+someone ran it on a real board; passing against a fake camera or in host
+tests does not count. Where this differs from the status note in section
+8, this table is newer. Requirements not listed are not started.</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 47%" />
+<col style="width: 39%" />
+</colgroup>
+<thead>
+<tr>
+<th>ID</th>
+<th>Built</th>
+<th>Tried on a camera</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S-1</td>
+<td>Yes. A build without <code>secrets.h</code> boots unconfigured and
+waits for Wi-Fi over USB</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>S-3</td>
+<td>Partly. A command-line script (<code>improv_wifi.py</code>), not a
+web page</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>S-4</td>
+<td>Partly. The script prints a one-time link with the address and
+code</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>S-8</td>
+<td>Yes, in <code>fixr/SETUP.md</code></td>
+<td>Not applicable</td>
+</tr>
+<tr>
+<td>S-9</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>L-1, L-3</td>
+<td>Not yet. The release workflow makes the files they need, but nothing
+is published</td>
+<td>No</td>
+</tr>
+<tr>
+<td>A-1</td>
+<td>Partly. Runs from a checkout; not on PyPI</td>
+<td>Not applicable</td>
+</tr>
+<tr>
+<td>A-2, A-3</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>A-4</td>
+<td>Yes, including a camera whose address changed</td>
+<td>Finding and adding: yes. Address change: no</td>
+</tr>
+<tr>
+<td>A-5</td>
+<td>Partly. Code, link or BOOT; password, name, time zone. No model keys
+step; the token goes in a file, not the OS keychain</td>
+<td>Not from an erased board to the end</td>
+</tr>
+<tr>
+<td>A-6</td>
+<td>Yes, plus pause and orientation</td>
+<td>Yes, except pausing and giving way to slow requests</td>
+</tr>
+<tr>
+<td>A-7</td>
+<td>Camera side only (P-2). No page, no <strong>Test</strong>
+button</td>
+<td>See P-2</td>
+</tr>
+<tr>
+<td>A-9</td>
+<td>Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or
+Health page</td>
+<td>Partly. Recorded pictures, 10-second clips and the sync of recorded
+minutes: yes. The Timeline’s picture panel in a browser: fake camera
+only</td>
+</tr>
+<tr>
+<td>A-10</td>
+<td>Camera side only (P-1). The registrar still has the editor</td>
+<td>See P-1</td>
+</tr>
+<tr>
+<td>A-11</td>
+<td>Camera side only (P-4). No page, and the companion does not set the
+clock</td>
+<td>See P-4</td>
+</tr>
+<tr>
+<td>A-12</td>
+<td>Yes</td>
+<td>Partly. Copying the index from a card: no</td>
+</tr>
+<tr>
+<td>P-1, P-2, P-3</td>
+<td>Yes</td>
+<td>Yes, with the contract suite</td>
+</tr>
+<tr>
+<td>P-4</td>
+<td>Yes</td>
+<td>Yes, with the contract suite</td>
+</tr>
+<tr>
+<td>P-5</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>C-6</td>
+<td>Not in the companion. <code>fixr/SETUP.md</code> S10 has the
+config</td>
+<td>No</td>
+</tr>
+<tr>
+<td>I-1</td>
+<td>Camera side only, through the API</td>
+<td>Yes, with the contract suite</td>
+</tr>
+<tr>
+<td>I-4</td>
+<td>Partly. The cap pauses indexing until midnight UTC, not local
+time</td>
+<td>No record of a test</td>
+</tr>
+<tr>
+<td>F-1, F-3, F-4, F-5</td>
+<td>Yes</td>
+<td>Yes, except a long clip</td>
+</tr>
+<tr>
+<td>F-2</td>
+<td>Yes</td>
+<td>Failure paths: no</td>
+</tr>
+<tr>
+<td>F-6, F-11</td>
+<td>Partly. Times are measured; there is no miss rate on a test set</td>
+<td>Yes, informally</td>
+</tr>
+<tr>
+<td>F-7, F-8, F-9, F-10</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>X-1</td>
+<td>Partly. Tokens work; revoking them is only in the API, not the
+companion</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>X-2, X-3</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>X-4</td>
+<td>Yes for what exists; there is no support bundle yet</td>
+<td>Yes, with the contract suite</td>
+</tr>
+<tr>
+<td>R-2</td>
+<td>Yes</td>
+<td>Layout: yes. Rollback: no record of a test</td>
+</tr>
+<tr>
+<td>R-3</td>
+<td>Yes, the workflow</td>
+<td>Never run; no board flashed from its files</td>
+</tr>
+<tr>
+<td>T-1</td>
+<td>Yes, for the release and development builds</td>
+<td>Not applicable</td>
+</tr>
+<tr>
+<td>T-2</td>
+<td>Yes, as a rule for new code</td>
+<td>Not applicable</td>
+</tr>
+<tr>
+<td>T-3</td>
+<td>Partly. Spec and contract suite; no simulator to run it against in
+CI</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<p>Also built, without a requirement of its own: resetting a forgotten
+password with the BOOT button, from the companion. It was tried on a
+camera.</p>
+<p>Not started: Bluetooth (S-2), setup mode and factory reset (S-5, S-6,
+P-6), SoftAP (S-7), the setup page (S-10, S-11), the browser flasher and
+the clean laptop tests (L-2, L-4, L-5), provider choice (A-8), the
+support bundle (A-13), chat (C-1 to C-5), schedules and cost (I-2, I-3),
+updates, crash counter and LED (R-1, R-4, R-5), the simulator,
+end-to-end and dev-board test commands and the rest of testing (T-4 to
+T-10), the docs site (D) and pilot operations (O).</p>
 </body>
 </html>
