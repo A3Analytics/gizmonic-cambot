@@ -1,0 +1,37 @@
+[
+  {
+    "file": "case_v7_M3.3mf",
+    "sha256": "ad1aeb14c12fc95aeb879e2b0bc706450e01c80525143f08862e590b696822ce",
+    "preview": "case_v7_M3.png"
+  },
+  {
+    "file": "cover_v7_solid_10mm.3mf",
+    "sha256": "735b35e1133ad79e0acd67c51a191dd5d78681ea825f6b06a5539c810e744d71",
+    "preview": "cover_v7_solid_10mm.png"
+  },
+  {
+    "file": "dual_magnet_foot.3mf",
+    "sha256": "18465fb1baade696f4164cb590ae2aa9120e8c5ed06fcf49418b27ab0eed60ec",
+    "preview": "dual_magnet_foot.png"
+  },
+  {
+    "file": "rod_male_25.3mf",
+    "sha256": "d983fe376160a7be5d7ecf1531cd953ceff511abf66d272d84e5501b9b52869c",
+    "preview": "rod_male_25.png"
+  },
+  {
+    "file": "rod_male_50.3mf",
+    "sha256": "1902d2b5ca2e19d85f8ccddd425685c565fbca3d65f70551804a801ed9a65b03",
+    "preview": "rod_male_50.png"
+  },
+  {
+    "file": "rod_female_25_6-32.3mf",
+    "sha256": "828a16cb523ba4073859fa3d1ac4dbca4f35d89953ecbe8b735aeeea9e9246cf",
+    "preview": "rod_female_25_6-32.png"
+  },
+  {
+    "file": "rod_female_50_6-32.3mf",
+    "sha256": "4d3782c5f7cf6858c42cc98dd93dfb6fdfff609770f239392bd4a02ffa454384",
+    "preview": "rod_female_50_6-32.png"
+  }
+]

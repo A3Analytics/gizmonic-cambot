@@ -4,6 +4,8 @@ Release: 2026-12-14. Seven printed pieces: M3 screw case, solid-hold-down cover,
 
 ## Print
 
+Browse the [visual parts index](3mf/README.md) to identify each 3MF before downloading.
+
 Open the three files in `plates/`, select your material profile, and configure supports as described below. Each layout fits within 180 × 180 mm before adding brim/support margins. Alternatively use individual files in `3mf/`. Files contain millimeter geometry and orientation, not printer settings or G-code.
 
 |Plate|Parts|Quantity|
