@@ -20,8 +20,8 @@
 #include "esp_http_server.h"
 
 typedef enum {
-    CAMBOT_PRIVACY_PASS = 0, /* masking off (build flag or setting): bytes unchanged */
-    CAMBOT_PRIVACY_CLEAR,    /* detector ran and found no face: bytes unchanged */
+    CAMBOT_PRIVACY_PASS = 0, /* masking off (build flag or setting): not masked */
+    CAMBOT_PRIVACY_CLEAR,    /* detector ran and found no face: not masked */
     CAMBOT_PRIVACY_MASKED,   /* faces found and masked, re-encoded */
     CAMBOT_PRIVACY_WHOLE,    /* no usable detector result: whole frame masked */
 } cambot_privacy_outcome_t;
@@ -48,7 +48,19 @@ bool cambot_privacy_wait_ready(uint32_t timeout_ms);
  * Any other result: send nothing. Never call from the recorder task. */
 esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out);
 
+/* The same without the turn below, for a picture that did not come straight
+ * from the sensor or the recordings and is already the right way up. */
+esp_err_t cambot_privacy_filter_upright(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out);
+
 void cambot_privacy_done(cambot_privacy_frame_t *frame);
+
+/* Clockwise degrees (0, 90, 180 or 270) by which every frame from the sensor
+ * or the recordings is turned on its way out, for a camera mounted on its
+ * side: the sensor can flip and mirror but not turn by 90. Recordings stay as
+ * the sensor wrote them. A turned frame is decoded and encoded again, in the
+ * worker, even with masking off. */
+void cambot_privacy_set_turn(int degrees);
+int cambot_privacy_turn(void);
 
 const char *cambot_privacy_outcome_name(cambot_privacy_outcome_t outcome);
 

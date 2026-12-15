@@ -284,7 +284,7 @@ you can, or ask the user to describe it.
 | In the picture | Fix |
 |---|---|
 | Green or tinted | Normal for the first few seconds after boot |
-| Upside down or mirrored | Change the orientation under the live view. The default, *rotated 180°*, suits the printed case. |
+| Upside down, sideways or mirrored | Change the orientation under the live view. The default, *rotated 180°*, suits the printed case. |
 
 ## S7. Connect a model (optional)
 

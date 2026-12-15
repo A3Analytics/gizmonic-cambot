@@ -27,7 +27,7 @@ typedef struct {
     char api_token[80];      /* Bearer token for the camera API; empty denies all */
     char registrar_url[128]; /* empty, or http(s)://... */
     char tz[64];             /* IANA zone, for example America/Los_Angeles */
-    char orientation[12];    /* normal, flip, mirror or rotate180 */
+    char orientation[12];    /* a name cambot_orientation_parse() knows */
     char face_mask[4];       /* on or off: mask faces in frames that leave the camera */
     char face_model[10];     /* fast or accurate; read at boot */
     char openai_key[200];
@@ -108,8 +108,17 @@ bool cambot_config_key_last4(const char *key, char out[5]);
  *   mirror     left and right swapped
  *   rotate180  both, which turns the picture half a turn; the default,
  *              because the case holds the board upside down
+ *   rotate90   a quarter turn clockwise, for a camera mounted on its side
+ *   rotate270  a quarter turn anticlockwise
+ * The sensor cannot do a quarter turn. For those two it reads out as
+ * rotate180 and cambot_orientation_turn() gives the rest, which is applied to
+ * frames as they leave the camera. So footage recorded with the default is
+ * also turned when the owner picks one of them later.
  * Returns false and leaves the outputs alone for any other name. */
 bool cambot_orientation_parse(const char *name, bool *vflip, bool *hmirror);
+
+/* Clockwise degrees still to turn after the sensor: 0, 90 or 270. */
+int cambot_orientation_turn(const char *name);
 
 #ifdef __cplusplus
 }

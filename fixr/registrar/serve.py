@@ -107,7 +107,7 @@ HIGH_PERF_PATH = RUN / "high_perf.json"
 POLL_MS_DEFAULT = 2000
 POLL_MS_HIGH_PERF = 500
 # Sensor readout orientations the camera accepts at /api/v1/orientation.
-ORIENTATIONS = ("normal", "flip", "mirror", "rotate180")
+ORIENTATIONS = ("normal", "flip", "mirror", "rotate90", "rotate180", "rotate270")
 # Face masking models the camera accepts at /api/v1/privacy (loaded at boot).
 FACE_MODELS = ("fast", "accurate")
 SWITCH_SYNC_MS = 30_000
@@ -1075,7 +1075,7 @@ function ensureCard(cam) {
   const orient = document.createElement("select");
   orient.className = "small";
   orient.title = "Image orientation, applied on the camera";
-  for (const [value, label] of [["normal", "Upright"], ["rotate180", "Rotate 180°"], ["flip", "Flip vertical"], ["mirror", "Mirror"]]) {
+  for (const [value, label] of [["normal", "Upright"], ["rotate90", "Rotate 90°"], ["rotate180", "Rotate 180°"], ["rotate270", "Rotate 270°"], ["flip", "Flip vertical"], ["mirror", "Mirror"]]) {
     const opt = document.createElement("option");
     opt.value = value;
     opt.textContent = label;

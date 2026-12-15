@@ -262,7 +262,7 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `GET /api/v1/timezones` | IANA zones the camera can use (`components/timebase/tz.c`) |
 | `GET /api/v1/keys` | Model keys (P-2): `set` and, for keys of 16+ characters, `last4`. Never a value |
 | `PUT`/`DELETE /api/v1/keys/{openai,anthropic,jev}` | Set `{key}` or clear a key; applies at once |
-| `GET`/`POST /api/v1/orientation` | Image orientation: `rotate180` (default), `normal`, `flip`, `mirror` |
+| `GET`/`POST /api/v1/orientation` | Image orientation: `rotate180` (default), `normal`, `flip`, `mirror` (by the sensor), `rotate90`, `rotate270` (turned as frames leave the camera) |
 | `GET`/`POST /api/v1/privacy` | Face masking switch and counters |
 | `GET`/`POST /api/v1/perf` | High performance mode |
 | `POST /mcp` | MCP endpoint |

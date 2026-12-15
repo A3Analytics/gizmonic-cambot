@@ -113,8 +113,8 @@ Set `CAMBOT_HOME` to use another folder.
   for it; recording goes on. The view shows "Live view paused" with a Resume
   button. The choice is kept across reloads.
 - Image orientation menu on the live view: rotated 180° (the firmware
-  default, because the case holds the board upside down), upright, flipped
-  vertically or mirrored. The camera applies it and keeps it, so face
+  default, because the case holds the board upside down), rotated 90° or 270°
+  (for a camera on its side), upright, flipped vertically or mirrored. The camera applies it and keeps it, so face
   masking sees upright faces. A vertical flip alone leaves the picture
   mirror-imaged.
 

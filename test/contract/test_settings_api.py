@@ -109,7 +109,7 @@ def test_settings_change_and_restore(authed, validate):
         ({"name": " leading"}, "invalid", "name"),
         ({"name": "x" * 32}, "invalid", "name"),
         ({"scene": "x" * 401}, "invalid", "scene"),
-        ({"orientation": "rotate90"}, "invalid", "orientation"),
+        ({"orientation": "rotate45"}, "invalid", "orientation"),
         ({"face_mask": "maybe"}, "invalid", "face_mask"),
         ({"indexing": {"active_s": 0}}, "invalid", "active_s"),
         ({"indexing": {"idle_s": 1.5}}, "invalid", "idle_s"),

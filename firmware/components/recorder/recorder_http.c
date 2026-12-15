@@ -1645,8 +1645,18 @@ static esp_err_t noul_example_get(httpd_req_t *req) {
         return ESP_OK;
     }
     fclose(file);
-    /* Examples stored before masking existed may still hold faces. */
-    err = cambot_privacy_httpd_send_jpeg(req, (const uint8_t *)body, (size_t)size);
+    /* Examples stored before masking existed may still hold faces. They were
+     * turned the right way up before they were stored. */
+    cambot_privacy_frame_t safe;
+    if (cambot_privacy_filter_upright((const uint8_t *)body, (size_t)size, &safe) != ESP_OK) {
+        free(body);
+        httpd_resp_set_hdr(req, "X-Cambot-Privacy", "dropped");
+        return send_text(req, "503 Service Unavailable", "privacy=dropped\n");
+    }
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "X-Cambot-Privacy", cambot_privacy_outcome_name(safe.outcome));
+    err = httpd_resp_send(req, (const char *)safe.jpeg, (ssize_t)safe.len);
+    cambot_privacy_done(&safe);
     free(body);
     return err;
 }
@@ -1678,7 +1688,7 @@ static esp_err_t noul_example_put(httpd_req_t *req) {
         return ESP_OK;
     }
     cambot_privacy_frame_t safe;
-    if (cambot_privacy_filter((const uint8_t *)body, len, &safe) != ESP_OK) {
+    if (cambot_privacy_filter_upright((const uint8_t *)body, len, &safe) != ESP_OK) {
         free(body);
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "privacy check failed; example not stored");
         return ESP_OK;
