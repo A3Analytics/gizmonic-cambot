@@ -302,12 +302,12 @@ async function scan() {
       host.textContent = cam.host;
       meta.append(host);
       const isNew = cam.configured === false;
-      if (isNew) {
+      if (isNew || cam.configured === true) {
         const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = "New, needs setup";
+        tag.className = isNew ? "tag" : "tag tag-quiet";
+        tag.textContent = isNew ? "New, needs setup" : "Set up, needs its password";
         meta.prepend(tag);
-        btn.title = "Set up this camera";
+        btn.title = isNew ? "Set up this camera" : "Add this camera with its admin password";
       }
       btn.append(name, meta);
       btn.addEventListener("click", () => {
@@ -394,18 +394,32 @@ function clearSecrets() {
   for (const id of ["setup-code", "setup-password", "setup-confirm"]) $(id).value = "";
 }
 
-function openSetup(host = "") {
+// mode "reset": replace the password of a camera that is already set up.
+// Only a BOOT press can do that, so the code option is hidden.
+function openSetup(host = "", mode = "setup") {
   if ($("add-dialog").open) $("add-dialog").close();
+  const reset = mode === "reset";
+  $("setup-form").dataset.mode = mode;
   clearSecrets();
   $("setup-host").value = host;
-  $("proof-code").checked = true;
+  $("setup-title").textContent = reset ? "Reset the camera password" : "Set up a new camera";
+  $("setup-lead").hidden = reset;
+  $("reset-lead").hidden = !reset;
+  $("proof-code-option").hidden = reset;
+  $("setup-code").hidden = reset;
+  $("setup-submit").textContent = reset ? "Reset password" : "Set up camera";
+  $(reset ? "proof-boot" : "proof-code").checked = true;
   showProof();
   $("setup-error").hidden = true;
   $("setup-is-configured").hidden = true;
   $("setup-form").hidden = false;
   $("details-form").hidden = true;
   $("setup-dialog").showModal();
-  (host ? $("setup-code") : $("setup-host")).focus();
+  (host ? (reset ? $("setup-password") : $("setup-code")) : $("setup-host")).focus();
+}
+
+function isReset() {
+  return $("setup-form").dataset.mode === "reset";
 }
 
 function closeSetup() {
@@ -448,8 +462,9 @@ async function submitSetup(event) {
   const body = { host: $("setup-host").value, password: $("setup-password").value };
   if (setupProof() === "boot") body.boot = true;
   else body.code = parseSetupInput($("setup-code").value).code;
+  if (isReset()) body.reset = true;
   button.disabled = true;
-  button.textContent = "Setting up…";
+  button.textContent = isReset() ? "Resetting…" : "Setting up…";
   try {
     const cam = await api("/api/cameras/setup", {
       method: "POST",
@@ -470,7 +485,7 @@ async function submitSetup(event) {
   } finally {
     body.password = "";
     button.disabled = false;
-    button.textContent = "Set up camera";
+    button.textContent = isReset() ? "Reset password" : "Set up camera";
   }
 }
 
@@ -566,6 +581,8 @@ function init() {
   $("setup-form").addEventListener("submit", submitSetup);
   $("setup-cancel").addEventListener("click", closeSetup);
   $("setup-to-add").addEventListener("click", () => openAdd($("setup-host").value.trim()));
+  $("setup-to-reset").addEventListener("click", () => openSetup($("setup-host").value.trim(), "reset"));
+  $("add-reset").addEventListener("click", () => openSetup($("add-host").value.trim(), "reset"));
   $("setup-code").addEventListener("input", onCodeInput);
   $("proof-code").addEventListener("change", showProof);
   $("proof-boot").addEventListener("change", showProof);

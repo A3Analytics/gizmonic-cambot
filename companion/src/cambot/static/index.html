@@ -158,6 +158,10 @@
         <span>Camera password</span>
         <input id="add-password" name="password" type="password" autocomplete="off" required>
       </label>
+      <p class="form-switch">
+        <button class="btn btn-quiet btn-small" id="add-reset" type="button">Forgot the password?
+          Reset it with the BOOT button</button>
+      </p>
       <p class="form-error" id="add-error" role="alert" hidden></p>
       <p class="form-switch" id="add-needs-setup" hidden>
         <button class="btn btn-small" id="add-to-setup" type="button">Set up this camera</button>
@@ -173,9 +177,13 @@
 
   <dialog class="dialog" id="setup-dialog">
     <form id="setup-form" novalidate>
-      <h2>Set up a new camera</h2>
-      <p class="dialog-lead">Choose the admin password for a camera that has just joined Wi-Fi.
-        This computer stays signed in to it.</p>
+      <h2 id="setup-title">Set up a new camera</h2>
+      <p class="dialog-lead" id="setup-lead">Choose the admin password for a camera that has just
+        joined Wi-Fi. This computer stays signed in to it.</p>
+      <p class="dialog-lead" id="reset-lead" hidden>Choose a new admin password for a camera that
+        is already set up. Every computer and app signed in to it is signed out, and needs the
+        new password to add it again. This computer stays signed in. Wi-Fi, settings and
+        recordings are kept.</p>
 
       <label class="field">
         <span>Address</span>
@@ -185,7 +193,7 @@
 
       <fieldset class="proof">
         <legend>Show you are next to the camera</legend>
-        <label class="radio">
+        <label class="radio" id="proof-code-option">
           <input type="radio" name="proof" value="code" id="proof-code" checked>
           <span>Setup code or link</span>
         </label>
@@ -214,6 +222,7 @@
       <p class="form-error" id="setup-error" role="alert" hidden></p>
       <p class="form-switch" id="setup-is-configured" hidden>
         <button class="btn btn-small" id="setup-to-add" type="button">Add it with its password</button>
+        <button class="btn btn-small" id="setup-to-reset" type="button">Reset its password with BOOT</button>
       </p>
 
       <div class="dialog-actions">
