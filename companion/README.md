@@ -68,7 +68,14 @@ Set `CAMBOT_HOME` to use another folder.
   `Retry-After` wait); firmware without setup. A camera that already has a
   password is refused before anything is sent, because setup would replace
   its password and revoke every token; the form offers to add it with its
-  password instead, and adding a new camera by password offers setup.
+  password or to reset that password, and adding a new camera by password
+  offers setup.
+- Resetting a forgotten password. **Forgot the password? Reset it with the
+  BOOT button** in the add form sets a new admin password on a camera that is
+  already set up. It needs a BOOT press within the last 2 minutes; a setup
+  code is not accepted. The camera revokes every token, so every other
+  computer and app has to add it again with the new password. This computer
+  keeps the new token.
 - After setup, an optional step for the camera's name and time zone (the
   laptop's IANA zone by default, chosen from the zones the camera lists at
   `GET /api/v1/timezones`). The companion sends them with
