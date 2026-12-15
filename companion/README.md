@@ -68,13 +68,19 @@ Set `CAMBOT_HOME` to use another folder.
   `Retry-After` wait); firmware without setup. A camera that already has a
   password is refused before anything is sent, because setup would replace
   its password and revoke every token; the form offers to add it with its
-  password instead, and adding a new camera by password offers setup.
+  password or to reset that password, and adding a new camera by password
+  offers setup.
+- Resetting a forgotten password. **Forgot the password? Reset it with the
+  BOOT button** in the add form sets a new admin password on a camera that is
+  already set up. It needs a BOOT press within the last 2 minutes; a setup
+  code is not accepted. The camera revokes every token, so every other
+  computer and app has to add it again with the new password. This computer
+  keeps the new token.
 - After setup, an optional step for the camera's name and time zone (the
-  laptop's IANA zone by default). The name is kept in this app. The camera
-  does not take them yet: the settings API (P-1) is not in the spec, so this
-  step is marked as a later step in the UI. The companion already sends
-  `PUT /api/v1/settings {"name", "tz"}` and reports "not supported yet" on
-  404; change `camera.write_settings` when the spec lands.
+  laptop's IANA zone by default, chosen from the zones the camera lists at
+  `GET /api/v1/timezones`). The companion sends them with
+  `POST /api/v1/settings`. Firmware without the settings API answers 404 and
+  the step reports that the time zone was not changed.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras

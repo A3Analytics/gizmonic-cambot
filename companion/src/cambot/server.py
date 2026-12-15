@@ -8,7 +8,9 @@ Routes
                                     by mDNS in the background (relocate.py)
   POST /api/cameras                 add a camera: {"host", "password"}
   POST /api/cameras/setup           set up a new camera: {"host", "password",
-                                    "code"} or {"host", "password", "boot": true}
+                                    "code"} or {"host", "password", "boot": true};
+                                    with "reset": true and a BOOT press, also
+                                    replace the password of a set-up camera
   POST /api/cameras/<id>/details    after setup: {"name", "tz"}
   DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
@@ -292,9 +294,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _setup_camera(self) -> None:
         """First-run setup (A-5): set the admin password with the setup code
-        or a BOOT press, and keep the token the camera returns. The password
-        and code are only passed on to the camera; they are never saved or
-        put in a message."""
+        or a BOOT press, and keep the token the camera returns. With
+        `"reset": true` and a BOOT press it also replaces the password of a
+        camera that is already set up (a forgotten password); the camera then
+        revokes every token, this computer's included, and this computer keeps
+        the new one. The password and code are only passed on to the camera;
+        they are never saved or put in a message."""
         data = self._json_body()
         if data is None:
             return self._error(400, "Send JSON with host, password and code.")
@@ -306,6 +311,9 @@ class Handler(BaseHTTPRequestHandler):
         problem = camera.password_problem(password)
         if problem:
             return self._error(400, problem, "password")
+        reset = data.get("reset") is True
+        if reset and data.get("boot") is not True:
+            return self._error(400, "Resetting a camera's password needs the BOOT button.", "code_format")
         code: str | None = None
         if data.get("boot") is not True:
             try:
@@ -314,11 +322,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(exc), "code_format")
         try:
             info = camera.ping(host)
-            if camera.is_configured(host) is True:
-                # The camera would take a code or BOOT press and replace the
-                # password, revoking every token. That is a reset, not setup.
+            if camera.is_configured(host) is True and not reset:
+                # The camera would take a BOOT press and replace the password,
+                # revoking every token. That is a reset, which the user asks
+                # for explicitly ("reset": true), never a side effect of setup.
                 return self._error(
-                    409, "This camera is already set up. Add it with its admin password instead.", "configured")
+                    409, "This camera is already set up. Add it with its admin password, "
+                    "or reset the password with the BOOT button.", "configured")
             camera_id, token = camera.setup(host, password, code)
         except camera.CameraError as exc:
             return self._camera_error(exc)

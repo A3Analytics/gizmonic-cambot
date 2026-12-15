@@ -282,13 +282,13 @@ def setup(host: str, password: str, code: str | None = None, name: str | None = 
 # ---- camera settings after setup ------------------------------------------
 
 def write_settings(host: str, token: str, values: dict) -> bool:
-    """Save name and time zone on the camera. False if the firmware has no settings API yet.
+    """Save name and time zone on the camera with `POST /api/v1/settings`.
+    False if the firmware is older and has no settings API.
 
-    The settings API (requirement P-1) is not in docs/api/camera-openapi.yaml
-    yet. This assumes `PUT /api/v1/settings` with a JSON object of the fields
-    to change, answering 200; adjust it here when the spec lands.
+    The camera takes only the zones `GET /api/v1/timezones` lists; any other
+    `tz` is refused with 400 and nothing changes.
     """
-    resp = request(host, "/api/v1/settings", token=token, method="PUT",
+    resp = request(host, "/api/v1/settings", token=token, method="POST",
                    body=json.dumps(values).encode(), content_type="application/json")
     if resp.status in (404, 405, 501):
         return False
@@ -296,6 +296,17 @@ def write_settings(host: str, token: str, values: dict) -> bool:
         return True
     if resp.status == 401:
         raise CameraError("The camera did not accept this computer's token.", status=401)
+    if resp.status == 400:
+        try:
+            data = json.loads(resp.body) if resp.body else {}
+        except ValueError:
+            data = {}
+        field_name = data.get("field") if isinstance(data, dict) else None
+        if field_name == "tz":
+            raise CameraError(f"The camera does not know the time zone {values.get('tz')}. "
+                              "Pick one from the list.", status=400, code="tz")
+        if field_name == "name":
+            raise CameraError("The camera refused that name.", status=400, code="name")
     raise CameraError(f"The camera answered HTTP {resp.status} when saving settings.", status=resp.status)
 
 

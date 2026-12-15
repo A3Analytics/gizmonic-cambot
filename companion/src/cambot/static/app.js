@@ -384,12 +384,12 @@ async function scan() {
       host.textContent = cam.host;
       meta.append(host);
       const isNew = cam.configured === false;
-      if (isNew) {
+      if (isNew || cam.configured === true) {
         const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = "New, needs setup";
+        tag.className = isNew ? "tag" : "tag tag-quiet";
+        tag.textContent = isNew ? "New, needs setup" : "Set up, needs its password";
         meta.prepend(tag);
-        btn.title = "Set up this camera";
+        btn.title = isNew ? "Set up this camera" : "Add this camera with its admin password";
       }
       btn.append(name, meta);
       btn.addEventListener("click", () => {
@@ -476,18 +476,32 @@ function clearSecrets() {
   for (const id of ["setup-code", "setup-password", "setup-confirm"]) $(id).value = "";
 }
 
-function openSetup(host = "") {
+// mode "reset": replace the password of a camera that is already set up.
+// Only a BOOT press can do that, so the code option is hidden.
+function openSetup(host = "", mode = "setup") {
   if ($("add-dialog").open) $("add-dialog").close();
+  const reset = mode === "reset";
+  $("setup-form").dataset.mode = mode;
   clearSecrets();
   $("setup-host").value = host;
-  $("proof-code").checked = true;
+  $("setup-title").textContent = reset ? "Reset the camera password" : "Set up a new camera";
+  $("setup-lead").hidden = reset;
+  $("reset-lead").hidden = !reset;
+  $("proof-code-option").hidden = reset;
+  $("setup-code").hidden = reset;
+  $("setup-submit").textContent = reset ? "Reset password" : "Set up camera";
+  $(reset ? "proof-boot" : "proof-code").checked = true;
   showProof();
   $("setup-error").hidden = true;
   $("setup-is-configured").hidden = true;
   $("setup-form").hidden = false;
   $("details-form").hidden = true;
   $("setup-dialog").showModal();
-  (host ? $("setup-code") : $("setup-host")).focus();
+  (host ? (reset ? $("setup-password") : $("setup-code")) : $("setup-host")).focus();
+}
+
+function isReset() {
+  return $("setup-form").dataset.mode === "reset";
 }
 
 function closeSetup() {
@@ -530,8 +544,9 @@ async function submitSetup(event) {
   const body = { host: $("setup-host").value, password: $("setup-password").value };
   if (setupProof() === "boot") body.boot = true;
   else body.code = parseSetupInput($("setup-code").value).code;
+  if (isReset()) body.reset = true;
   button.disabled = true;
-  button.textContent = "Setting up…";
+  button.textContent = isReset() ? "Resetting…" : "Setting up…";
   try {
     const cam = await api("/api/cameras/setup", {
       method: "POST",
@@ -552,7 +567,7 @@ async function submitSetup(event) {
   } finally {
     body.password = "";
     button.disabled = false;
-    button.textContent = "Set up camera";
+    button.textContent = isReset() ? "Reset password" : "Set up camera";
   }
 }
 
@@ -568,15 +583,25 @@ function showDetails(cam) {
   $("details-submit").textContent = "Save";
   $("details-submit").dataset.done = "";
   $("details-skip").hidden = false;
-  const list = $("tz-list");
-  if (!list.childElementCount && Intl.supportedValuesOf) {
-    for (const zone of Intl.supportedValuesOf("timeZone")) {
-      const opt = document.createElement("option");
-      opt.value = zone;
-      list.append(opt);
-    }
-  }
+  fillTimeZones(cam.id);
   $("details-name").focus();
+}
+
+// The camera knows only the zones it lists; fall back to the browser's list
+// for firmware without /api/v1/timezones.
+async function fillTimeZones(id) {
+  const list = $("tz-list");
+  let zones = [];
+  try {
+    const resp = await fetch(`${cameraBase(id)}/api/v1/timezones`);
+    if (resp.ok) zones = (await resp.json()).zones || [];
+  } catch (err) { /* use the browser's list */ }
+  if (!zones.length && Intl.supportedValuesOf) zones = Intl.supportedValuesOf("timeZone");
+  list.replaceChildren(...zones.map((zone) => {
+    const opt = document.createElement("option");
+    opt.value = zone;
+    return opt;
+  }));
 }
 
 async function submitDetails(event) {
@@ -598,7 +623,7 @@ async function submitDetails(event) {
     await loadCameras();
     if (result.camera === "saved" || result.camera === "unchanged") return closeSetup();
     notice.textContent = result.camera === "later"
-      ? "Name saved in this app. This camera\u2019s firmware cannot take settings from the app yet, so its time zone was not changed."
+      ? "Name saved in this app. This camera\u2019s firmware is too old to take settings from the app, so its time zone was not changed."
       : `Name saved in this app. The camera did not take the settings: ${result.message}`;
     notice.hidden = false;
     button.textContent = "Done";
@@ -638,6 +663,8 @@ function init() {
   $("setup-form").addEventListener("submit", submitSetup);
   $("setup-cancel").addEventListener("click", closeSetup);
   $("setup-to-add").addEventListener("click", () => openAdd($("setup-host").value.trim()));
+  $("setup-to-reset").addEventListener("click", () => openSetup($("setup-host").value.trim(), "reset"));
+  $("add-reset").addEventListener("click", () => openSetup($("add-host").value.trim(), "reset"));
   $("setup-code").addEventListener("input", onCodeInput);
   $("proof-code").addEventListener("change", showProof);
   $("proof-boot").addEventListener("change", showProof);

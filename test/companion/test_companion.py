@@ -38,8 +38,9 @@ class FakeCamera(BaseHTTPRequestHandler):
     boot_pressed = False
     setup_limited = False  # answer 429 with only a Retry-After header
     setup_gives_token = True
-    has_settings = False  # the settings API (P-1) is not in the firmware yet
+    has_settings = False  # firmware older than the settings API answers 404
     settings: dict = {}
+    zones = ["America/New_York", "Europe/London", "UTC"]
     password = PASSWORD
 
     def log_message(self, *args):
@@ -99,6 +100,14 @@ class FakeCamera(BaseHTTPRequestHandler):
             return self._send(201, json.dumps(reply).encode())
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
+        if self.path == "/api/v1/settings":
+            if not FakeCamera.has_settings:
+                return self._send(404, b"Nothing matches the given URI", "text/plain")
+            data = json.loads(body)
+            if "tz" in data and data["tz"] not in FakeCamera.zones:
+                return self._send(400, b'{"error":"invalid","field":"tz"}')
+            FakeCamera.settings.update(data)
+            return self._send(200, json.dumps(FakeCamera.settings).encode())
         return self._send(200, body)
 
     def _new_token(self):
@@ -131,16 +140,6 @@ class FakeCamera(BaseHTTPRequestHandler):
             reply.update(token=self._new_token(), token_id=1, created=None)
         return self._send(200, json.dumps(reply).encode())
 
-    def do_PUT(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length)
-        FakeCamera.seen.append(("PUT", self.path, body.decode()))
-        if not self._authed():
-            return self._send(401, b"unauthorized\n", "text/plain")
-        if self.path == "/api/v1/settings" and FakeCamera.has_settings:
-            FakeCamera.settings.update(json.loads(body))
-            return self._send(200, json.dumps(FakeCamera.settings).encode())
-        return self._send(404, b"Nothing matches the given URI", "text/plain")
 
     def do_DELETE(self):
         FakeCamera.seen.append(("DELETE", self.path, ""))
@@ -480,6 +479,40 @@ def test_setup_refuses_configured_camera(companion, fake_camera):
     assert setup_calls() == []
 
 
+def test_reset_configured_camera_with_boot(companion, fake_camera):
+    # A forgotten password: BOOT press plus an explicit reset.
+    FakeCamera.boot_pressed = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "reset": True, "password": NEW_PASSWORD})
+    assert status == 200, body
+    assert "code" not in setup_calls()[0]
+    assert FakeCamera.password == NEW_PASSWORD
+    assert companion.store.token("cambot-ab12") == TOKEN
+    assert_no_secrets(companion, body)
+
+
+def test_reset_without_boot_press(companion, fake_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "reset": True, "password": NEW_PASSWORD})
+    assert status == 403 and json.loads(body)["code"] == "boot"
+    assert companion.store.list() == []
+
+
+def test_reset_needs_boot_not_code(companion, fake_camera):
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "code": SETUP_CODE, "reset": True, "password": NEW_PASSWORD})
+    assert status == 400 and "BOOT" in json.loads(body)["error"]
+    assert setup_calls() == []
+
+
+def test_setup_refuses_boot_on_configured_camera_without_reset(companion, fake_camera):
+    FakeCamera.boot_pressed = True
+    status, body, _ = call(companion, "/api/cameras/setup", "POST",
+                           {"host": fake_camera, "boot": True, "password": NEW_PASSWORD})
+    assert status == 409 and json.loads(body)["code"] == "configured"
+    assert setup_calls() == []
+
+
 @pytest.mark.parametrize("password", ["short", "has spaces in it", "x" * 65])
 def test_setup_checks_password_before_calling_camera(companion, new_camera, password):
     status, body, _ = call(companion, "/api/cameras/setup", "POST",
@@ -539,7 +572,18 @@ def test_details_with_settings_api(companion, new_camera):
                            {"name": "Bench OT-2", "tz": "America/New_York"})
     assert status == 200 and json.loads(body)["camera"] == "saved"
     assert FakeCamera.settings == {"name": "Bench OT-2", "tz": "America/New_York"}
-    assert ("PUT", "/api/v1/settings", json.dumps(FakeCamera.settings)) in FakeCamera.seen
+    assert ("POST", "/api/v1/settings", json.dumps(FakeCamera.settings)) in FakeCamera.seen
+
+
+def test_details_zone_the_camera_lacks(companion, new_camera):
+    FakeCamera.has_settings = True
+    setup_done(companion, new_camera)
+    status, body, _ = call(companion, "/api/cameras/cambot-ab12/details", "POST",
+                           {"name": "Bench OT-2", "tz": "Asia/Kathmandu"})
+    reply = json.loads(body)
+    assert status == 200 and reply["camera"] == "error"
+    assert "Asia/Kathmandu" in reply["message"]
+    assert FakeCamera.settings == {}
 
 
 @pytest.mark.parametrize("payload", [{"tz": "not a zone"}, {"tz": "../etc"}, {"name": "x" * 65}])
