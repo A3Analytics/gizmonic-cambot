@@ -453,7 +453,7 @@ static const char *TOOLS =
     "\"from\":{\"type\":\"string\",\"description\":\"Start: " TIME_FORMS "\"},"
     "\"to\":{\"type\":\"string\",\"description\":\"End: " TIME_FORMS ". Leave out for one picture.\"},"
     "\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":6,\"default\":4,"
-    "\"description\":\"How many pictures. Each takes 1 to 3 seconds.\"}}}},"
+    "\"description\":\"How many pictures. Each can take several seconds on slow Wi-Fi.\"}}}},"
     "{\"name\":\"make_clip\",\"description\":\"A link to download the video of a time range, for a program or a "
     "person. Returns no pictures; to look at the video yourself use inspect_window. Downloading is slow: allow "
     "8 seconds for each second of video.\",\"inputSchema\":" RANGE_SCHEMA "},"

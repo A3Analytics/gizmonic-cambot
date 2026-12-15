@@ -1,6 +1,5 @@
 #include "privacy_internal.h"
 
-#include <stdbool.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -49,9 +48,8 @@ esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, int turn, uint8_t 
             io.outbuf = out;
             if (jpeg_dec_process(dec, &io) == JPEG_ERR_OK) {
                 *rgb = out;
-                bool side = turn == 90 || turn == 270;
-                *w = side ? info.height : info.width;
-                *h = side ? info.width : info.height;
+                *w = info.width; /* the header gives the turned size */
+                *h = info.height;
                 err = ESP_OK;
             } else {
                 heap_caps_free(out);
