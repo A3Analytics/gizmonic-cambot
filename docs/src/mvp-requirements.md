@@ -488,7 +488,7 @@ partition layout, or the docs pages marked P0.
 **After the MVP, in order:** firmware updates over Wi-Fi (R-1), then the setup
 chat (C-3) if pilots show people struggle to write nouls, then the cost
 estimate (I-2), then inference from outside the camera with two-way annotation
-sync (I-7, I-8). Settle license terms (Q-1) before any unit ships. Revisit
+sync (I-7, I-8). Revisit
 enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 
 ## 9. Pilot success measures
@@ -504,7 +504,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 
 | # | Decision | Recommendation |
 |----|------------------------------|------------------------------|
-| Q-1 | License terms (section 11) | Decide after the MVP build, before any unit ships or the release is announced |
+| Q-1 | License terms (section 11) | **Decided for now (December 2026):** Apache-2.0 for the software, with a use policy that is a request and not a license term (`USE_POLICY.md`) |
 | Q-2 | Can a user turn face masking off? | **Decided (December 2026):** yes, from the camera card, with a confirmation; on by default (F-7) |
 | Q-3 | Cambot Cloud at SLAS? | Not in the public setup path. Show it at the booth as a preview only if it is solid by week 4 |
 | Q-4 | Is iPhone-only setup a P0? | P1 (SoftAP). Pilot users almost all have a laptop with Chrome |
@@ -515,6 +515,10 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
 ## 11. License options
+
+**Decided for now (December 2026):** keep the licenses below and add
+`USE_POLICY.md`, which asks people to watch equipment, not people. It does not
+change the licenses. The other options stay here for reference.
 
 Today: software Apache-2.0, hardware CERN-OHL-P-2.0, docs CC BY 4.0. All are
 permissive: anyone, including a company, may sell modified cameras or run the
@@ -527,7 +531,7 @@ software as a closed service.
 | Require improvements to come back | Software to GPL-3.0 (or AGPL-3.0 to cover hosted services), hardware to CERN-OHL-S-2.0. Harder for companies to adopt, and still open source. |
 | Forbid commercial use | A non-commercial license (for example PolyForm Noncommercial). It is not open source by the usual definition, so the project could no longer be called that. |
 
-Whatever the choice, before release: add a `NOTICE` file, check the licenses of
+Still to do before release: add a `NOTICE` file, check the licenses of
 the face model weights and esp-dl, ESP Web Tools, and the companion's Python and UI dependencies,
 and add a plain disclaimer that the camera is not a safety or security device.
 Relicensing is simple only while all contributors agree; do it before outside
@@ -578,7 +582,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
-| R-3 | Yes, the workflow | Never run; no board flashed from its files |
+| R-3 | Yes, the workflow. It ran once, for a trial draft (`v0.1.0-rc1`) | No board flashed from its files |
 | T-1 | Yes, for the release and development builds | Not applicable |
 | T-2 | Yes, as a rule for new code | Not applicable |
 | T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |

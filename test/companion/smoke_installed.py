@@ -6,7 +6,8 @@
     python test/companion/smoke_installed.py --run uvx --from /path/x.whl cambot
 
 --dist: the wheel and the sdist hold every file that is under
-companion/src/cambot in this checkout, and nothing that looks like a secret.
+companion/src/cambot in this checkout, the license text, and nothing that looks
+like a secret.
 
 --run: start the command on a free port, from an empty folder with an empty
 CAMBOT_HOME and no PYTHONPATH, and fetch every file in static/ over HTTP.
@@ -30,7 +31,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-PACKAGE = Path(__file__).resolve().parents[2] / "companion" / "src" / "cambot"
+REPO = Path(__file__).resolve().parents[2]
+PACKAGE = REPO / "companion" / "src" / "cambot"
 VERSION = re.search(r'__version__ = "([^"]+)"', (PACKAGE / "__init__.py").read_text()).group(1)
 SUSPECT = re.compile(r"(^|/)(\.env|secrets\..*|.*(_pw|_password|_api_key)\.txt|cameras\.json|tokens\.json|.*\.sqlite)$")
 START_TIMEOUT_S = 120  # uvx may have to download an interpreter first
@@ -63,6 +65,9 @@ def check_dist(dist: Path) -> None:
         wrong = [n for n, data in source.items() if held.get(prefix + n) != data]
         if wrong:
             raise SystemExit(f"{label}: missing or different: {', '.join(wrong)}")
+        text = (REPO / "licenses" / "Apache-2.0.txt").read_bytes()
+        if not any(n.endswith("LICENSE.txt") and data == text for n, data in held.items()):
+            raise SystemExit(f"{label}: has no copy of licenses/Apache-2.0.txt")
         suspect = [n for n in held if SUSPECT.search(n)]
         if suspect:
             raise SystemExit(f"{label}: should not be packaged: {', '.join(suspect)}")

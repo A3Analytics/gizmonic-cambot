@@ -4,13 +4,13 @@ What is left to do before the first firmware release and the first `cambot`
 package on PyPI. Nothing here has been published. Steps marked **Owner** need
 the owner's GitHub or PyPI account.
 
-## 1. License (blocks both releases)
+## 1. License
 
-- [ ] The new license is merged (`LICENSE.md`, `licenses/`).
-- [ ] `companion/pyproject.toml`: replace `license = "Apache-2.0"`. Use an SPDX
-      id, or `LicenseRef-<name>` for a license that has none.
-- [ ] Put a copy of the license text in `companion/` and name it in
-      `license-files = ["LICENSE.txt"]`, so the wheel and sdist carry it.
+The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
+
+- [x] The license is decided and on `main` (`LICENSE.md`, `licenses/`).
+- [x] The `cambot` package says `Apache-2.0` and carries the license text
+      (`companion/LICENSE.txt`).
 - [ ] Add the license, and the notices for the libraries in the firmware, to the
       release files or the release notes. The release has none today.
 

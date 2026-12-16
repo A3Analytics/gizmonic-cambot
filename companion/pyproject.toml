@@ -9,10 +9,8 @@ name = "cambot"
 dynamic = ["version"]  # __version__ in src/cambot/__init__.py
 description = "Companion app for Gizmonic Cambot cameras: find, set up, watch and ask"
 readme = "README.md"
-# RELEASE STEP: the project's license is changing. Set this, and add the
-# license text with `license-files`, before the first upload
-# (docs/src/release-checklist.md, step 1).
 license = "Apache-2.0"
+license-files = ["LICENSE.txt"]  # a copy of licenses/Apache-2.0.txt
 requires-python = ">=3.10"
 authors = [{ name = "Gizmonic Cambot contributors" }]
 keywords = ["camera", "esp32", "esp32-s3", "lab", "timelapse"]

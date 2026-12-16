@@ -281,3 +281,11 @@ python test/companion/smoke_installed.py --dist companion/dist
 
 To publish it, follow
 [`docs/src/release-checklist.md`](https://github.com/A3Analytics/gizmonic-cambot/blob/main/docs/src/release-checklist.md).
+
+## License and use
+
+`cambot` is licensed under
+[Apache-2.0](https://github.com/A3Analytics/gizmonic-cambot/blob/main/licenses/Apache-2.0.txt).
+We also ask that you follow our
+[use policy](https://github.com/A3Analytics/gizmonic-cambot/blob/main/USE_POLICY.md):
+equipment, not people. It is a request, not a license term.
