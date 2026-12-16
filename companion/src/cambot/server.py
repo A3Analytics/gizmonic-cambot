@@ -23,9 +23,13 @@ Routes
                                     minutes, index records, sync state (A-9, A-12)
   POST /api/cameras/<id>/sync       run a history sync pass soon
   GET  /api/cameras/<id>/frame?t=   the recorded frame nearest a Unix time
-  POST /api/cameras/<id>/clip       {"from", "to", "download"}: a short-lived
-                                    /clip/<ticket> URL for an <img> or a link
-  GET  /clip/<ticket>               the clip, played (multipart) or downloaded
+  GET  /api/cameras/<id>/clip?from=&to=
+                                    the recorded pictures from one Unix time up
+                                    to another, JPEGs back to back, for the
+                                    Timeline's player
+  POST /api/cameras/<id>/clip       {"from", "to"}: a short-lived /clip/<ticket>
+                                    URL for a download link
+  GET  /clip/<ticket>               the clip as a file
   *    /cam/<id>/api/v1/..., /mcp   forwarded to the camera with its token
 
 The UI calls camera routes as `<base>/api/v1/...`, where base is `/cam/<id>`
@@ -72,7 +76,6 @@ _CLIP_ROUTE = re.compile(r"^/clip/([A-Za-z0-9_-]{20,64})$")
 MAX_TIMELINE_S = 8 * 86400   # one request covers at most this much history
 MAX_CLIP_S = 10 * 60         # the camera streams a clip on its only HTTP task
 CLIP_TICKET_S = 120.0
-CLIP_BOUNDARY = "cambotframe"
 # Camera errors the UI can act on keep their status; anything else is 502.
 _PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
@@ -203,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         c = _CLIP_ROUTE.match(path)
         if c and method == "GET":
-            return self._clip_stream(c.group(1))
+            return self._clip_download(c.group(1))
         m = _CAM_ROUTE.match(path)
         if m:
             return self._proxy(method, m.group(1), m.group(2), parts.query)
@@ -234,6 +237,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._sync_now(h.group(1))
             if route == ("GET", "frame"):
                 return self._frame_at(h.group(1), query)
+            if route == ("GET", "clip"):
+                return self._clip_piece(h.group(1), query)
             if route == ("POST", "clip"):
                 return self._clip_ticket(h.group(1))
             return self._error(405, "Method not allowed.")
@@ -555,80 +560,74 @@ class Handler(BaseHTTPRequestHandler):
         for key in [k for k, v in tickets.items() if v["expires"] < now]:
             tickets.pop(key, None)
         ticket = secrets.token_urlsafe(24)
-        frames = sum(m["frames"] for m in self.server.history.minutes(camera_id, start, end))
         tickets[ticket] = {"camera": camera_id, "from": int(start), "to": int(end) + (end % 1 > 0),
-                           "download": bool(data.get("download")), "expires": now + CLIP_TICKET_S,
-                           "frames": frames}
+                           "expires": now + CLIP_TICKET_S}
         self._json(200, {"url": f"/clip/{ticket}"})
 
-    def _clip_stream(self, ticket: str) -> None:
-        """Stream a clip from the camera. Play: multipart/x-mixed-replace that
-        an <img> shows, paced to about the recorded frame rate. Download: the
-        masked JPEGs back to back (.mjpg, plays in VLC or `ffplay -f mjpeg`)."""
+    def _clip_download(self, ticket: str) -> None:
+        """The masked JPEGs back to back (.mjpg, plays in VLC or `ffplay -f
+        mjpeg`). A link cannot send the client header, hence the ticket."""
         info = self.server.clip_tickets.get(ticket)
         if not info or info["expires"] < time.time():
             return self._error(404, "That clip link has expired. Choose the range again.")
-        cam = self.server.store.get(info["camera"])
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(info["from"]))
+        self._clip_relay(info["camera"], info["from"], info["to"], {
+            "Content-Disposition": f'attachment; filename="{info["camera"]}-{stamp}.mjpg"'})
+
+    def _clip_piece(self, camera_id: str, query: dict) -> None:
+        """The pictures of [from, to), whole seconds, so that pieces played one
+        after the other do not repeat any. X-Cambot-Frames is about how many
+        will come, to show progress."""
+        start, end = self._number(query, "from"), self._number(query, "to")
+        if start is None or end is None or not 0 <= start < end <= 1e11:
+            return self._error(400, "Give from and to as Unix seconds, to after from.")
+        start, end = int(start), int(end) + (end % 1 > 0)
+        if end - start > MAX_CLIP_S:
+            return self._error(400, "Choose at most 10 minutes for a clip.", "too_long")
+        frames = sum(m["frames"] * max(0, min(end, m["t"] + 60) - max(start, m["t"])) / 60
+                     for m in self.server.history.minutes(camera_id, start, end))
+        # The camera includes the whole last second.
+        self._clip_relay(camera_id, start, end - 1, {"X-Cambot-Frames": str(round(frames))})
+
+    def _clip_relay(self, camera_id: str, start: int, end: int, extra: dict) -> None:
+        cam = self.server.store.get(camera_id)
         if cam is None:
             return self._error(404, "No such camera.")
         lock = self.server.camera_lock(cam.id)
         if not lock.acquire(timeout=2.0):
-            return self._error(409, "The camera is still busy with another picture or clip.")
+            return self._error(409, "The camera is still busy with another picture or clip.", "busy")
         self.server.camera_busy[cam.id] = "clip"
         try:
-            path = f"/api/v1/clip.mjpg?from={iso(info['from'])}&to={iso(info['to'])}"
+            path = f"/api/v1/clip.mjpg?from={iso(start)}&to={iso(end)}"
             try:
                 upstream = camera.open_stream(cam.host, path, self._credential(cam), timeout=30.0)
             except camera.CameraError as exc:
-                return self._error(exc.status if exc.status in (400, 401, 404) else 502, str(exc))
+                return self._error(exc.status if exc.status in (400, 401, 404) else 502, str(exc),
+                                   "no_frames" if exc.status == 404 else "")
             with upstream:
-                self._relay_clip(upstream, info, cam.id)
+                self._relay_clip(upstream, extra)
         finally:
             lock.release()
 
-    def _relay_clip(self, upstream, info: dict, camera_id: str) -> None:
-        download = info["download"]
+    def _relay_clip(self, upstream, extra: dict) -> None:
+        """Chunked, so that a clip the camera broke off is not taken for a
+        complete one: the last chunk is sent only after the camera's."""
         self.send_response(200)
-        if download:
-            stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(info["from"]))
-            self.send_header("Content-Type", "video/x-motion-jpeg")
-            self.send_header("Content-Disposition", f'attachment; filename="{camera_id}-{stamp}.mjpg"')
-        else:
-            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={CLIP_BOUNDARY}")
+        self.send_header("Content-Type", "video/x-motion-jpeg")
+        self.send_header("Transfer-Encoding", "chunked")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Connection", "close")
+        for key, value in extra.items():
+            self.send_header(key, value)
         self.end_headers()
         self.close_connection = True
-        # Play at about the recorded rate; the camera may be slower (it masks every frame).
-        span = max(1, info["to"] - info["from"])
-        gap = span / info["frames"] if info["frames"] else 0.0
-        gap = min(gap, 2.0)
-        splitter = camera.JpegSplitter()
-        next_at = time.monotonic()
         try:
-            while True:
-                chunk = upstream.read(16384)
-                frames = splitter.feed(chunk) if chunk else splitter.finish()
-                for jpeg in frames:
-                    if download:
-                        self.wfile.write(jpeg)
-                        continue
-                    wait = next_at - time.monotonic()
-                    if wait > 0:
-                        time.sleep(wait)
-                    next_at = max(next_at, time.monotonic()) + gap
-                    self.wfile.write(
-                        f"--{CLIP_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(jpeg)}\r\n\r\n".encode()
-                        + jpeg + b"\r\n")
-                    self.wfile.flush()
-                if not chunk:
-                    break
-            if not download:
-                self.wfile.write(f"--{CLIP_BOUNDARY}--\r\n".encode())
+            while chunk := upstream.read1(65536):
+                self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
         except (OSError, TimeoutError, http.client.HTTPException):
             pass  # the viewer closed the page, or the camera stopped sending
-
 
     def _proxy(self, method: str, camera_id: str, path: str, query: str) -> None:
         if method not in ("GET", "POST", "PUT"):

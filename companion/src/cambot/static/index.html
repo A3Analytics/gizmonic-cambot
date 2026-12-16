@@ -6,6 +6,7 @@
   <title>Cambot</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/picture.js" defer></script>
+  <script src="/static/player.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -121,6 +122,11 @@
               <div class="frame-state" id="tl-frame-state" role="status" hidden>
                 <span class="spinner" id="tl-frame-spinner" aria-hidden="true" hidden></span>
                 <span id="tl-frame-text"></span>
+              </div>
+              <span class="tl-stamp" id="tl-stamp" title="About when this picture was taken" hidden></span>
+              <div class="tl-progress" id="tl-progress" role="img" aria-label="Clip: played and loaded" hidden>
+                <i class="loaded" id="tl-loaded"></i>
+                <i class="played" id="tl-played"></i>
               </div>
             </div>
             <div class="tl-step">
