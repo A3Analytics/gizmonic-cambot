@@ -1,20 +1,48 @@
 [build-system]
-requires = ["setuptools>=68"]
+# 77 is the first version that takes `license` as an SPDX string.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 # Package name is decision Q-7 in docs/src/mvp-requirements.md.
 name = "cambot"
-version = "0.1.0"
+dynamic = ["version"]  # __version__ in src/cambot/__init__.py
 description = "Companion app for Gizmonic Cambot cameras: find, set up, watch and ask"
 readme = "README.md"
+# RELEASE STEP: the project's license is changing. Set this, and add the
+# license text with `license-files`, before the first upload
+# (docs/src/release-checklist.md, step 1).
 license = "Apache-2.0"
 requires-python = ">=3.10"
-dependencies = []
+authors = [{ name = "Gizmonic Cambot contributors" }]
+keywords = ["camera", "esp32", "esp32-s3", "lab", "timelapse"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Video :: Capture",
+]
+# mDNS discovery, so that plain `pipx install cambot` finds cameras. The app
+# still runs without it (from a checkout), with Add by IP address.
+dependencies = ["zeroconf>=0.132"]
 
 [project.optional-dependencies]
-# mDNS discovery. Without it the app still works with Add by IP address.
-discovery = ["zeroconf>=0.132"]
+# Kept so that older instructions, `cambot[discovery]`, still install.
+discovery = []
+
+[project.urls]
+Homepage = "https://github.com/A3Analytics/gizmonic-cambot"
+"Setup guide" = "https://github.com/A3Analytics/gizmonic-cambot/blob/main/fixr/SETUP.md"
+Issues = "https://github.com/A3Analytics/gizmonic-cambot/issues"
 
 [project.scripts]
 cambot = "cambot.cli:main"
@@ -22,5 +50,10 @@ cambot = "cambot.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.dynamic]
+version = { attr = "cambot.__version__" }
+
 [tool.setuptools.package-data]
-cambot = ["static/*"]
+# Everything under static/, at any depth, so new pages ship without a change
+# here. test/companion/smoke_installed.py checks it.
+cambot = ["static/**/*"]

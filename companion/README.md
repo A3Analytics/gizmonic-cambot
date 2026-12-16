@@ -31,7 +31,7 @@ or when mDNS is blocked on the network, add cameras by IP address.
 `cambot --port N` picks another port; `--no-browser` does not open a window.
 
 For a camera that is not found, a forgotten password or a clock that is not set,
-see section 9 of [`fixr/SETUP.md`](../fixr/SETUP.md).
+see section 9 of [`fixr/SETUP.md`](https://github.com/A3Analytics/gizmonic-cambot/blob/main/fixr/SETUP.md).
 
 ## Where things are kept
 

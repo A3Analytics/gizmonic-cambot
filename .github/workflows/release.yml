@@ -93,6 +93,8 @@ jobs:
             echo
             echo "## Flash with esptool"
             echo
+            echo "**The merged image erases the camera's Wi-Fi, password, tokens and settings.** Use it for a new camera. Recordings on the SD card stay."
+            echo
             echo '```bash'
             echo "python -m pip install esptool"
             echo "curl -LO $base/cambot-esp32s3-merged.bin -LO $base/SHA256SUMS"
@@ -100,8 +102,13 @@ jobs:
             echo "python -m esptool --chip esp32s3 --baud 115200 write_flash 0x0 cambot-esp32s3-merged.bin"
             echo '```'
             echo
-            echo "The separate images and their offsets are in \`flash_args\` (\`esptool write_flash @flash_args\`)."
-            echo "\`manifest.json\` is the ESP Web Tools manifest for the browser flasher; it names the merged image by relative path."
+            echo "To update a camera and keep its settings, download every file below into one folder and run this there instead:"
+            echo
+            echo '```bash'
+            echo "python -m esptool --chip esp32s3 --baud 115200 write_flash @flash_args"
+            echo '```'
+            echo
+            echo "\`manifest.json\` is the ESP Web Tools manifest for the browser flasher; it names the separate images by relative path, so an update keeps the settings."
           } > notes.md
       - name: Create or update the draft release
         run: |
@@ -121,3 +128,8 @@ jobs:
               --title "Cambot firmware $TAG" \
               --notes-file notes.md
           fi
+      - name: Confirm it is still a draft
+        run: |
+          gh release view "$TAG" --json isDraft,isPrerelease,url,assets \
+            --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) files=\(.assets | length) \(.url)"'
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "true" ]]

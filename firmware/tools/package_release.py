@@ -4,13 +4,21 @@
 Reads BUILD_DIR/flasher_args.json from an ESP-IDF build and writes to OUT_DIR:
 
   cambot-esp32s3-merged.bin            every image in one file, flash at 0x0
+                                       (a first install: erases the settings)
   cambot-esp32s3-bootloader.bin        the separate images, for esptool users
   cambot-esp32s3-partition-table.bin   who flash part by part (offsets in
   cambot-esp32s3-ota-data-initial.bin  flash_args)
   cambot-esp32s3-app.bin
   flash_args                           esptool.py write_flash @flash_args
+                                       (an update: keeps the settings)
   manifest.json                        ESP Web Tools manifest (browser flasher)
   SHA256SUMS                           sha256sum -c SHA256SUMS
+
+The merged image is padded with 0xFF between the images, and the NVS
+partition lies in one of those gaps, so flashing it clears the camera's Wi-Fi,
+password, tokens and settings. The separate images leave NVS alone, so the
+manifest lists those: the browser flasher can then update a camera without
+resetting it.
 
 The names carry no version, so .../releases/latest/download/<name> stays
 stable. The version is in the tag, in manifest.json, and in the app image.
@@ -30,6 +38,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +79,22 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 16), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def nvs_kept(parts: list[tuple[int, str]], out: Path) -> None:
+    """Fail if a separate image, rounded up to whole 4 KB sectors, touches NVS."""
+    table = next((out / name).read_bytes() for _, name in parts if name == ROLES["partition-table"])
+    for i in range(0, len(table), 32):
+        magic, ptype, subtype, start, size = struct.unpack_from("<HBBII", table, i)
+        if magic != 0x50AA:
+            break
+        if (ptype, subtype) == (1, 2):  # data, nvs
+            for off, name in parts:
+                end = -(-(off + (out / name).stat().st_size) // 4096) * 4096
+                if off < start + size and end > start:
+                    raise SystemExit(f"{name} at {hex(off)} would overwrite NVS at {hex(start)}")
+            return
+    raise SystemExit("no NVS partition in the partition table")
 
 
 def main() -> int:
@@ -126,6 +151,7 @@ def main() -> int:
         " ".join(flash_opts) + "\n" + "".join(f"{hex(off)} {name}\n" for off, name in parts)
     )
 
+    nvs_kept(parts, out)
     manifest = {
         "name": "Cambot",
         "version": version,
@@ -136,8 +162,9 @@ def main() -> int:
             {
                 "chipFamily": "ESP32-S3",
                 # Relative to the manifest's own URL, so the setup page can
-                # host the pair wherever it serves them from.
-                "parts": [{"path": MERGED, "offset": 0}],
+                # host the files wherever it serves them from. Not the merged
+                # image, which would erase the settings on every update.
+                "parts": [{"path": name, "offset": off} for off, name in parts],
             }
         ],
     }
