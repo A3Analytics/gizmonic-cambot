@@ -91,6 +91,8 @@ jobs:
             echo
             echo "Built by the Release workflow from \`$GITHUB_SHA\` with ESP-IDF v5.5.6, release configuration (no \`secrets.h\`): the camera boots unconfigured."
             echo
+            echo "**Cambot is not a safety or security device.** Don't rely on it to protect people or property, or to raise an alarm."
+            echo
             echo "## Flash with esptool"
             echo
             echo "**The merged image erases the camera's Wi-Fi, password, tokens and settings.** Use it for a new camera. Recordings on the SD card stay."

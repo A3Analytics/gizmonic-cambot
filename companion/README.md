@@ -5,6 +5,9 @@ cameras. It runs on a laptop on the same network as the camera, serves its UI
 on `http://127.0.0.1:8766/` and talks to each camera's REST API. The camera
 records, indexes and masks faces without it.
 
+**Cambot is not a safety or security device.** Don't rely on it to protect people
+or property, or to raise an alarm.
+
 It replaces the LAN registrar in `fixr/registrar/` for the first public release
 (see `docs/src/mvp-requirements.md`). It is in progress.
 
