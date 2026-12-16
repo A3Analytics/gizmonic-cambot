@@ -8,6 +8,9 @@ you find it again — for example "show me between 12:00 and 12:30 where the
 machine picks up a pipette tip." Faces are masked before a picture leaves the
 camera.
 
+**Cambot is for watching equipment, not people.** Please don't use it for
+surveillance. See [how we want Cambot to be used](USE_POLICY.md).
+
 You use it through `cambot`, a companion app on a computer on the same network
 ([`companion/`](companion/README.md)). It is in progress. Today it finds
 cameras, sets up a new one, resets a forgotten password, and shows live view and
@@ -126,3 +129,6 @@ pull request so other agents can reuse them.
 
 See [`LICENSE.md`](LICENSE.md) for the split. The printable kit also has
 [`hardware/cambot-minimum-petg-kit/LICENSE.md`](hardware/cambot-minimum-petg-kit/LICENSE.md).
+
+We also ask that you follow our [use policy](USE_POLICY.md): equipment, not
+people. It is a request, not a license term.
