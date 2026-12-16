@@ -2,6 +2,8 @@
 
 Routes
   GET  /, /static/*                 UI bundle
+  GET  /setup/*                     the browser setup page (S-11): flashing and
+                                    Wi-Fi over USB, from static/setup/
   GET  /api/app                     version and whether mDNS discovery works
   GET  /api/cameras                 saved cameras with online state; a camera
                                     that does not answer is looked up again
@@ -14,6 +16,8 @@ Routes
   POST /api/cameras/<id>/details    after setup: {"name", "tz"}
   DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
+  GET  /api/probe?host=             whether a camera answers there: its id, and
+                                    if it has a password and is saved here
   GET  /api/cameras/<id>/timeline?from=&to=
                                     history between two Unix times: recorded
                                     minutes, index records, sync state (A-9, A-12)
@@ -56,7 +60,10 @@ from cambot.store import Camera, CameraStore, mdns_name, normalize_host, now_iso
 CLIENT_HEADER = "X-Cambot-Client"
 MAX_BODY = 256 * 1024
 _CAM_ROUTE = re.compile(r"^/cam/([A-Za-z0-9_-]{1,64})(/.*)$")
-_STATIC_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_STATIC_NAME = re.compile(r"^(setup/|setup/vendor/|setup/firmware/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+# Windows can map .js to text/plain in its registry, and browsers refuse that.
+_TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
+          ".bin": "application/octet-stream"}
 _DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
 _TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
@@ -200,8 +207,12 @@ class Handler(BaseHTTPRequestHandler):
         m = _CAM_ROUTE.match(path)
         if m:
             return self._proxy(method, m.group(1), m.group(2), parts.query)
-        if method == "GET" and (path == "/" or path.startswith("/static/")):
+        if method == "GET" and (path == "/" or (path.startswith("/static/") and path.count("/") == 2)):
             return self._static("index.html" if path == "/" else path[len("/static/"):])
+        if method == "GET" and path == "/setup":
+            return self._send(302, b"", "text/plain", {"Location": "/setup/"})
+        if method == "GET" and path.startswith("/setup/"):
+            return self._static(path[1:] + ("index.html" if path == "/setup/" else ""))
         if path == "/api/app" and method == "GET":
             return self._json(200, {"version": __version__, "discovery": discovery.available()})
         if path == "/api/cameras" and method == "GET":
@@ -234,6 +245,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if path == "/api/discover" and method == "GET":
             return self._discover()
+        if path == "/api/probe" and method == "GET":
+            return self._probe(parse_qs(parts.query))
         self._error(404, "Not found.")
 
     # ---- routes --------------------------------------------------------
@@ -244,11 +257,11 @@ class Handler(BaseHTTPRequestHandler):
             data = resources.files("cambot").joinpath("static", name).read_bytes()
         except (FileNotFoundError, IsADirectoryError, OSError):
             return self._error(404, "Not found.")
-        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript",):
+        ctype = _TYPES.get(name[name.rfind("."):]) or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if ctype.startswith("text/"):
             ctype += "; charset=utf-8"
         extra = {}
-        if name == "index.html":
+        if name.endswith("index.html"):
             extra["Content-Security-Policy"] = (
                 "default-src 'self'; img-src 'self' blob:; style-src 'self'; "
                 "script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
@@ -420,6 +433,21 @@ class Handler(BaseHTTPRequestHandler):
                 for item, value in zip(unknown, states):
                     item["configured"] = value
         self._json(200, {"available": True, "cameras": found})
+
+    def _probe(self, query: dict) -> None:
+        """After Wi-Fi setup: can this computer reach the camera, and does it
+        still need a password? Asks the camera only for public facts."""
+        try:
+            host = normalize_host(query.get("host", [""])[0])
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        try:
+            camera_id = str(camera.ping(host)["id"])
+            configured = camera.is_configured(host)
+        except camera.CameraError as exc:
+            return self._camera_error(exc)
+        self._json(200, {"id": camera_id, "host": host, "configured": configured,
+                         "saved": valid_camera_id(camera_id) and self.server.store.get(camera_id) is not None})
 
     # ---- history and timeline (A-9, A-12) --------------------------------
     @staticmethod

@@ -506,6 +506,36 @@ function openSetup(host = "", mode = "setup") {
   (host ? (reset ? $("setup-password") : $("setup-code")) : $("setup-host")).focus();
 }
 
+// The setup page (/setup/) leaves the link of a camera that just joined Wi-Fi
+// in this tab's storage. Read it once, then ask for the camera's password (S-11).
+async function takeHandover() {
+  let handed = null;
+  try { handed = JSON.parse(sessionStorage.getItem("cambot.setup")); } catch { /* not ours */ }
+  sessionStorage.removeItem("cambot.setup");
+  const { host } = parseSetupInput(String(handed?.link || ""));
+  if (!host) return;
+  openSetup(host);
+  $("setup-code").value = handed.link;
+  $("setup-password").focus();
+  const error = $("setup-error");
+  let found = null;
+  for (let i = 0; i < 3 && !found; i++) { // it joined a moment ago
+    try { found = await api(`/api/probe?host=${encodeURIComponent(host)}`); } catch { /* not yet */ }
+  }
+  if (!$("setup-dialog").open || $("setup-host").value !== host) return; // the user moved on
+  if (!found || found.id !== handed.id) {
+    error.textContent = "The camera joined Wi-Fi, but this computer cannot reach it. Put both on the same network. " +
+      "Some guest and office networks keep devices apart; those do not work.";
+    error.hidden = false;
+    return;
+  }
+  if (!found.configured) return;
+  if (!found.saved) return openAdd(host); // set up before: it needs its password
+  closeSetup();
+  await loadCameras();
+  select(found.id);
+}
+
 function isReset() {
   return $("setup-form").dataset.mode === "reset";
 }
@@ -590,7 +620,7 @@ function showDetails(cam) {
   $("details-submit").dataset.done = "";
   $("details-skip").hidden = false;
   fillTimeZones(cam.id);
-  $("details-name").focus();
+  $("details-name").select(); // typing replaces the serial name
 }
 
 // The camera knows only the zones it lists; fall back to the browser's list
@@ -665,7 +695,6 @@ function init() {
   $("add-form").addEventListener("submit", submitAdd);
   $("add-new").addEventListener("click", () => openSetup($("add-host").value.trim()));
   $("add-to-setup").addEventListener("click", () => openSetup($("add-host").value.trim()));
-  $("setup-camera-empty").addEventListener("click", () => openSetup());
   $("setup-form").addEventListener("submit", submitSetup);
   $("setup-cancel").addEventListener("click", closeSetup);
   $("setup-to-add").addEventListener("click", () => openAdd($("setup-host").value.trim()));
@@ -689,7 +718,7 @@ function init() {
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);
   api("/api/app").then((app) => { $("app-version").textContent = `v${app.version}`; }).catch(() => {});
-  loadCameras();
+  loadCameras().then(takeHandover);
 }
 
 // Refresh online dots without restarting the live view.
