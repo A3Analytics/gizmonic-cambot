@@ -508,7 +508,8 @@ static bool append_jpeg(const uint8_t *jpeg, size_t len, uint16_t motion_milli, 
     }
     seg_frame++;
     if (synced) {
-        time_t minute = time(NULL);
+        /* The minute of the frame's own time, as a reader of the index counts it. */
+        time_t minute = (time_t)(t_ms / 1000);
         minute -= minute % 60;
         unsigned slot = (unsigned)((minute / 60) % MINUTE_SLOTS);
         if (first_minute == 0) {

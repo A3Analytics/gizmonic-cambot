@@ -164,9 +164,10 @@ CMD 38, D0 40 (FORIOT ESP32-S3-CAM map).
    off. A minute is summed up by its peak: an average over about 200 frames
    hides a movement of a second. The change is averaged over the whole
    picture, so small movements score low. Scored from copies of one OT-2
-   run's pictures (15 Dec 2026, 480×640; not yet compared with the values on
-   the card): nothing obvious moving 1 to 2 thousandths, pipette movements
-   3 to 12, the gantry crossing the picture 35 to 157.
+   run's pictures (15 Dec 2026, 480×640): nothing obvious moving 1 to 2
+   thousandths, pipette movements 3 to 12, the gantry crossing the picture
+   35 to 157. The minute peaks on the camera's card agree: 2 to 3 in still
+   minutes, 99 and 156 in the two minutes when the gantry crossed.
 2. **Keyframe.** First frame; then every ~3 s while motion stays above
    threshold; else every ~60 s.
 3. **GPT** (optional). Caption keyframe with `gpt-4.1-mini` into structured
