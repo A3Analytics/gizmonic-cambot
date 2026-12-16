@@ -105,11 +105,13 @@ def check_run(command: list[str]) -> None:
             static = files_in(PACKAGE / "static")
             for path in static:
                 name = path.relative_to(PACKAGE / "static").as_posix()
-                body, ctype = get(f"{url}/static/{name}")
+                # static/x is served at /static/x, and static/setup/x at /setup/x.
+                route = f"/{name}" if "/" in name else f"/static/{name}"
+                body, ctype = get(url + route)
                 if body != path.read_bytes():
-                    raise SystemExit(f"/static/{name} differs from the source file")
+                    raise SystemExit(f"{route} differs from the source file")
                 if path.suffix == ".js" and "javascript" not in ctype:
-                    raise SystemExit(f"/static/{name} is served as {ctype}; browsers refuse it")
+                    raise SystemExit(f"{route} is served as {ctype}; browsers refuse it")
             if get(url + "/")[0] != (PACKAGE / "static" / "index.html").read_bytes():
                 raise SystemExit("/ is not index.html")
             print(f"ok {' '.join(command)}: cambot {version}, {len(static)} static files")

@@ -13,6 +13,10 @@ on:
         description: Version to publish, as in companion/src/cambot/__init__.py (for example 0.1.0)
         required: true
         type: string
+      firmware:
+        description: Published firmware release to put in the setup page (for example v0.1.0)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ inputs.version }}
+      FIRMWARE: ${{ inputs.firmware }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Only from main
         if: github.ref != 'refs/heads/main'
@@ -37,6 +43,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Add the released firmware to the setup page
+        # The setup page flashes what is in this folder, and the folder is not
+        # in git. This job's token cannot see drafts, so the release has to be
+        # published first.
+        run: |
+          if [[ ! -f companion/src/cambot/static/setup/index.html ]]; then
+            echo "::error::The setup page is not on main yet"
+            exit 1
+          fi
+          dir=companion/src/cambot/static/setup/firmware
+          mkdir -p "$dir"
+          gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+            -p manifest.json -p cambot-esp32s3-merged.bin -p SHA256SUMS
+          cd "$dir"
+          sha256sum -c --ignore-missing SHA256SUMS
+          [[ "$(jq -r .version manifest.json)" == "$FIRMWARE" ]]
+          ls -l
       - name: Build the wheel and the sdist
         run: |
           python -m pip install build twine

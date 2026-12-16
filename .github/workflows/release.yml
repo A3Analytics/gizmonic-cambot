@@ -108,7 +108,7 @@ jobs:
             echo "python -m esptool --chip esp32s3 --baud 115200 write_flash @flash_args"
             echo '```'
             echo
-            echo "\`manifest.json\` is the ESP Web Tools manifest for the browser flasher; it names the separate images by relative path, so an update keeps the settings."
+            echo "\`manifest.json\` is for the Cambot setup page, which can keep the settings. Other browser flashers that read it erase them."
           } > notes.md
       - name: Create or update the draft release
         run: |

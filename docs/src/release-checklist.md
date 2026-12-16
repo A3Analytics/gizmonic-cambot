@@ -77,8 +77,10 @@ name; only the first upload does.
       branch.
 - [ ] Check the version in `companion/src/cambot/__init__.py`. PyPI never accepts
       the same version twice, even after a delete.
+- [ ] The browser setup page is on `main` and the firmware release above is
+      published. The workflow puts that release's firmware in the package.
 - [ ] **Owner:** start the upload from **Actions > Publish companion to PyPI >
-      Run workflow**, on `main`, with that version. Approve it when GitHub asks.
+      Run workflow**, on `main`, with that version and the firmware tag. Approve it when GitHub asks.
 - [ ] On a computer without this repository, run `pipx install cambot`, then
       `cambot`. Then try `uvx cambot`.
 - [ ] Change the install steps to `pipx install cambot` in
