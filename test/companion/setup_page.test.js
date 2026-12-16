@@ -9,6 +9,7 @@ import { Reader, packet, parseSetupLink, wifiPayload } from "../../companion/src
 import { md5 } from "../../companion/src/cambot/static/setup/md5.js";
 import { agentPrompt, classify, problem } from "../../companion/src/cambot/static/setup/problems.js";
 import { without } from "../../companion/src/cambot/static/setup/flash.js";
+import { Link } from "../../companion/src/cambot/static/setup/serial.js";
 
 const NEW = fakeImage("v9.9.9");
 const OLD = fakeImage("v1.0.0");
@@ -287,4 +288,13 @@ test("the agent prompt names the failure and the guide, and no network", () => {
   assert.match(prompt, /fixr\/SETUP\.md/);
   assert.match(prompt, /did not enter download mode/);
   assert.equal(classify(new Error("boom"), "talk").id, "unexpected");
+});
+
+test("a message waits for the one before it to finish sending", async () => {
+  const sent = [];
+  const port = { writable: new WritableStream({ write: async (b) => { await new Promise((r) => setTimeout(r, 30)); sent.push(b[0]); } }) };
+  const link = new Link(port);
+  await Promise.all([link.send(new Uint8Array([1])), link.send(new Uint8Array([2]))]);
+  assert.deepEqual(sent, [1, 2]);
+  assert.equal(port.writable.locked, false);
 });

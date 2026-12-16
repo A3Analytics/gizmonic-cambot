@@ -57,10 +57,16 @@ export class Link {
 
   listen(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
-  async send(bytes) {
-    if (!this.port.writable) throw new PortLost();
-    const writer = this.port.writable.getWriter();
-    try { await writer.write(bytes); } finally { writer.releaseLock(); }
+  // One at a time: the camera can answer before the browser reports the write
+  // as finished, and the port allows one writer.
+  send(bytes) {
+    const sent = (this.sending || Promise.resolve()).then(async () => {
+      if (this.closing || !this.port.writable) throw new PortLost();
+      const writer = this.port.writable.getWriter();
+      try { await writer.write(bytes); } finally { writer.releaseLock(); }
+    });
+    this.sending = sent.catch(() => {});
+    return sent;
   }
 
   async close() {
