@@ -488,7 +488,7 @@ partition layout, or the docs pages marked P0.
 **After the MVP, in order:** firmware updates over Wi-Fi (R-1), then the setup
 chat (C-3) if pilots show people struggle to write nouls, then the cost
 estimate (I-2), then inference from outside the camera with two-way annotation
-sync (I-7, I-8). Settle license terms (Q-1) before any unit ships. Revisit
+sync (I-7, I-8). Revisit
 enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 
 ## 9. Pilot success measures
@@ -504,17 +504,21 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 
 | # | Decision | Recommendation |
 |----|------------------------------|------------------------------|
-| Q-1 | License terms (section 11) | Decide after the MVP build, before any unit ships or the release is announced |
+| Q-1 | License terms (section 11) | **Decided for now (December 2026):** Apache-2.0 for the software, with a use policy that is a request and not a license term (`USE_POLICY.md`) |
 | Q-2 | Can a user turn face masking off? | **Decided (December 2026):** yes, from the camera card, with a confirmation; on by default (F-7) |
 | Q-3 | Cambot Cloud at SLAS? | Not in the public setup path. Show it at the booth as a preview only if it is solid by week 4 |
 | Q-4 | Is iPhone-only setup a P0? | P1 (SoftAP). Pilot users almost all have a laptop with Chrome |
 | Q-5 | Proxy model calls through the camera, or let the browser call providers? | **Settled by draft 2:** the companion calls providers directly; no proxy on the camera |
 | Q-6 | Do pilot labs pay for their own model usage? | Yes, with their own keys; we provide a cost table in the docs and a default daily cap |
-| Q-7 | Package name and install command | `cambot` if free on PyPI (unchecked), else `gizmonic-cambot` with a `cambot` command. Document `pipx install` first, `uvx` second |
+| Q-7 | Package name and install command | `cambot`: free on PyPI when checked on 16 December 2026, and not reserved until the first upload. Document `pipx install` first, `uvx` second |
 | Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The same setup page runs on the website and in the companion (S-11). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
 | Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
 ## 11. License options
+
+**Decided for now (December 2026):** keep the licenses below and add
+`USE_POLICY.md`, which asks people to watch equipment, not people. It does not
+change the licenses. The other options stay here for reference.
 
 Today: software Apache-2.0, hardware CERN-OHL-P-2.0, docs CC BY 4.0. All are
 permissive: anyone, including a company, may sell modified cameras or run the
@@ -527,7 +531,7 @@ software as a closed service.
 | Require improvements to come back | Software to GPL-3.0 (or AGPL-3.0 to cover hosted services), hardware to CERN-OHL-S-2.0. Harder for companies to adopt, and still open source. |
 | Forbid commercial use | A non-commercial license (for example PolyForm Noncommercial). It is not open source by the usual definition, so the project could no longer be called that. |
 
-Whatever the choice, before release: add a `NOTICE` file, check the licenses of
+Still to do before release: add a `NOTICE` file, check the licenses of
 the face model weights and esp-dl, ESP Web Tools, and the companion's Python and UI dependencies,
 and add a plain disclaimer that the camera is not a safety or security device.
 Relicensing is simple only while all contributors agree; do it before outside
@@ -535,7 +539,7 @@ contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for
 that copy.
 
-## 12. Status on main (15 December 2026)
+## 12. Status on main (16 December 2026)
 
 Checked against the code on `main`. **Built** means the code is there.
 **Tried on a camera** means someone ran it on a real board; passing against a
@@ -553,8 +557,8 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-11 | Partly. The companion serves the page and takes over the new camera. The website is not deployed | Yes, from the companion |
 | L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
-| L-3 | Not yet. The release workflow makes the files, but nothing is published | No |
-| A-1 | Partly. Runs from a checkout; not on PyPI | Not applicable |
+| L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
+| A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Yes, from an erased board to a live picture |
@@ -578,7 +582,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
-| R-3 | Yes, the workflow | Never run; no board flashed from its files |
+| R-3 | Yes, the workflow. It ran once, for a trial draft (`v0.1.0-rc1`) | No board flashed from its files |
 | T-1 | Yes, for the release and development builds | Not applicable |
 | T-2 | Yes, as a rule for new code | Not applicable |
 | T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |

@@ -122,6 +122,21 @@
       "step": "registrar",
       "result": "ok",
       "detail": "fixr/registrar/serve.py --check registered a local client, listed it, and served the page. Frame fetch returns 503 until CAMBOT_CAMERA_PASSWORD is set."
+    },
+    {
+      "step": "s1-esptool-pip",
+      "result": "ok",
+      "detail": "16 December 2026: pip installed esptool 5.7.0 and pyserial 3.5 in a Homebrew Python 3.13 venv, without ESP-IDF. It accepts the write_flash commands in SETUP.md S4 option A; 5.x also spells it write-flash."
+    },
+    {
+      "step": "s4-release-flash",
+      "result": "untested",
+      "detail": "No release is published. The release files were built and their checksums verified with shasum -a 256 on this computer, but no camera has been flashed from them."
+    },
+    {
+      "step": "s1-pipx-cambot",
+      "result": "ok",
+      "detail": "pipx 1.7.1 installed a locally built cambot wheel with Homebrew Python 3.12 and 3.14, and the app ran. The package is not on PyPI yet."
     }
   ]
 }

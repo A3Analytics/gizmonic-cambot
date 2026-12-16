@@ -10,11 +10,15 @@ It replaces the LAN registrar in `fixr/registrar/` for the first public release
 
 ## Run it
 
+Once it is on PyPI (it is not yet), one command will install it, with Python
+3.10 or newer: `pipx install cambot`, then `cambot`. Or run it without
+installing: `uvx cambot`.
+
 From this repo, in its own virtual environment:
 
 ```bash
 python3 -m venv companion/.venv
-companion/.venv/bin/pip install -e 'companion[discovery]'
+companion/.venv/bin/pip install -e companion
 companion/.venv/bin/cambot
 ```
 
@@ -24,14 +28,14 @@ or without installing:
 PYTHONPATH=companion/src python3 -m cambot
 ```
 
-Add `[discovery]` (`pip install -e 'companion[discovery]'`) to find cameras by
-mDNS. Cameras advertise `_cambot._tcp` (requirement S-9). Without the extra,
-or when mDNS is blocked on the network, add cameras by IP address.
+Installing it also installs `zeroconf`, which finds cameras by mDNS. Cameras
+advertise `_cambot._tcp` (requirement S-9). Without it, or when mDNS is blocked
+on the network, add cameras by IP address.
 
 `cambot --port N` picks another port; `--no-browser` does not open a window.
 
 For a camera that is not found, a forgotten password or a clock that is not set,
-see section 9 of [`fixr/SETUP.md`](../fixr/SETUP.md).
+see section 9 of [`fixr/SETUP.md`](https://github.com/A3Analytics/gizmonic-cambot/blob/main/fixr/SETUP.md).
 
 ## Where things are kept
 
@@ -91,7 +95,7 @@ Set `CAMBOT_HOME` to use another folder.
   `POST /api/v1/settings`. Firmware without the settings API answers 404 and
   the step reports that the time zone was not changed. The companion does not
   set the camera's clock yet.
-- mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
+- mDNS discovery when `zeroconf` is installed, as it is by default. It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras
   are saved by address and by mDNS name (`cambot-xxxx.local`). When a camera
@@ -262,3 +266,26 @@ in a scratch `CAMBOT_HOME`, add `cambot-f00d` at `127.0.0.1:8901` to
 python test/companion/fake_history_camera.py --port 8901   # a busy morning
 python test/companion/fake_history_camera.py --port 8901 --no-clock --indexing-off --empty
 ```
+
+## Package
+
+The version is `__version__` in `src/cambot/__init__.py`, and nowhere else.
+Every file under `src/cambot/static/` is packaged. To build the package and
+check it the way CI does:
+
+```bash
+python -m pip install build
+python -m build companion
+python test/companion/smoke_installed.py --dist companion/dist
+```
+
+To publish it, follow
+[`docs/src/release-checklist.md`](https://github.com/A3Analytics/gizmonic-cambot/blob/main/docs/src/release-checklist.md).
+
+## License and use
+
+`cambot` is licensed under
+[Apache-2.0](https://github.com/A3Analytics/gizmonic-cambot/blob/main/licenses/Apache-2.0.txt).
+We also ask that you follow our
+[use policy](https://github.com/A3Analytics/gizmonic-cambot/blob/main/USE_POLICY.md):
+equipment, not people. It is a request, not a license term.

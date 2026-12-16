@@ -239,7 +239,7 @@ enforces a daily frame budget; recording continues when indexing pauses.
 
 ## Open source plan and roadmap
 
-| Item | License (proposed) |
+| Item | License |
 |---|---|
 | Firmware, host libraries, registrar | Apache-2.0 |
 | Case, mounts, CAD source and STL | CERN-OHL-P-2.0 |

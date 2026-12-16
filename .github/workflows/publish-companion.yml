@@ -1,0 +1,104 @@
+name: Publish companion to PyPI
+
+# Uploads the `cambot` package. It runs only when someone starts it by hand:
+# Actions > Publish companion to PyPI > Run workflow. It uses PyPI trusted
+# publishing, so there is no API token to keep. It works only after the steps
+# in docs/src/release-checklist.md are done; before that PyPI refuses it.
+# An upload is permanent: PyPI never accepts the same version twice.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, as in companion/src/cambot/__init__.py (for example 0.1.0)
+        required: true
+        type: string
+      firmware:
+        description: Published firmware release to put in the setup page (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-companion
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+      FIRMWARE: ${{ inputs.firmware }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Start this workflow from main, not $GITHUB_REF"
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Add the released firmware to the setup page
+        # The setup page flashes what is in this folder, and the folder is not
+        # in git. This job's token cannot see drafts, so the release has to be
+        # published first.
+        run: |
+          if [[ ! -f companion/src/cambot/static/setup/index.html ]]; then
+            echo "::error::The setup page is not on main yet"
+            exit 1
+          fi
+          dir=companion/src/cambot/static/setup/firmware
+          mkdir -p "$dir"
+          cd "$dir"
+          get() { gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" -p "$1"; }
+          get manifest.json
+          get SHA256SUMS
+          jq -er '.builds[].parts[].path' manifest.json > "$RUNNER_TEMP/images"
+          while read -r image; do get "$image"; done < "$RUNNER_TEMP/images"
+          sha256sum -c --ignore-missing SHA256SUMS
+          [[ "$(jq -r .version manifest.json)" == "$FIRMWARE" ]]
+          ls -l
+      - name: Build the wheel and the sdist
+        run: |
+          python -m pip install build twine
+          python -m build companion --outdir dist
+          python -m twine check --strict dist/*
+      - name: Check the version, the contents and that it runs
+        run: |
+          ls dist
+          if [[ ! -f "dist/cambot-$VERSION-py3-none-any.whl" ]]; then
+            echo "::error::The package is not version $VERSION"
+            exit 1
+          fi
+          python test/companion/smoke_installed.py --dist dist
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
+          python test/companion/smoke_installed.py --run "$RUNNER_TEMP/venv/bin/cambot"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Upload to PyPI
+    needs: build
+    runs-on: ubuntu-24.04
+    # Must match the trusted publisher on PyPI. Give this environment a
+    # required reviewer, so the upload waits for a person.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cambot/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: companion-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
