@@ -12,6 +12,9 @@ Reads BUILD_DIR/flasher_args.json from an ESP-IDF build and writes to OUT_DIR:
   flash_args                           esptool.py write_flash @flash_args
                                        (an update: keeps the settings)
   manifest.json                        ESP Web Tools manifest (browser flasher)
+  LICENSE.txt                          Cambot's own license (Apache-2.0)
+  THIRD_PARTY_NOTICES.txt              licenses of the libraries in the images
+                                       (third_party_notices.py)
   SHA256SUMS                           sha256sum -c SHA256SUMS
 
 The merged image is padded with 0xFF between the images, and the NVS
@@ -45,6 +48,7 @@ from pathlib import Path
 
 PREFIX = "cambot-esp32s3"
 MERGED = f"{PREFIX}-merged.bin"
+LICENSE = Path(__file__).resolve().parents[2] / "licenses" / "Apache-2.0.txt"
 
 # flasher_args.json key -> released file name.
 ROLES = {
@@ -169,6 +173,11 @@ def main() -> int:
         ],
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+    shutil.copyfile(LICENSE, out / "LICENSE.txt")
+    import third_party_notices  # beside this script
+
+    (out / "THIRD_PARTY_NOTICES.txt").write_text(third_party_notices.notices(args.build_dir), encoding="utf-8")
 
     files = sorted(p.name for p in out.iterdir())
     (out / "SHA256SUMS").write_text("".join(f"{sha256(out / n)}  {n}\n" for n in files))

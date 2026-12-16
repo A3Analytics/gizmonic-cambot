@@ -11,8 +11,9 @@ The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
 - [x] The license is decided and on `main` (`LICENSE.md`, `licenses/`).
 - [x] The `cambot` package says `Apache-2.0` and carries the license text
       (`companion/LICENSE.txt`).
-- [ ] Add the license, and the notices for the libraries in the firmware, to the
-      release files or the release notes. The release has none today.
+- [x] The firmware release carries `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`.
+      `firmware/tools/third_party_notices.py` writes the notices from the build,
+      and CI fails when the firmware links a library whose license is not known.
 
 ## 2. Firmware release
 

@@ -209,8 +209,8 @@ install the companion.
 | `vendor/` | esptool-js, pinned; its README has the license and why not ESP Web Tools |
 
 **Firmware.** The page installs what is in `setup/firmware/`, which is not in
-git. Copy `manifest.json`, the images it names and `SHA256SUMS` there from a
-release, or from `firmware/tools/package_release.py`. Without them the
+git. Copy `manifest.json`, the images it names, `SHA256SUMS`, `LICENSE.txt` and
+`THIRD_PARTY_NOTICES.txt` there from a release, or from `firmware/tools/package_release.py`. Without them the
 page still sets up Wi-Fi.
 
 **Settings.** Before writing, the page checks the board. If it finds saved

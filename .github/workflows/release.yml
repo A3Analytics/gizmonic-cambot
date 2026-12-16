@@ -109,6 +109,10 @@ jobs:
             echo '```'
             echo
             echo "\`manifest.json\` is for browser flashers such as the Cambot setup page. It names the separate images, so an update can keep the settings."
+            echo
+            echo "## License"
+            echo
+            echo "Cambot is licensed under Apache-2.0 (\`LICENSE.txt\`). The libraries in the images have their own licenses, in \`THIRD_PARTY_NOTICES.txt\`. Keep both files with the images if you pass them on."
           } > notes.md
       - name: Create or update the draft release
         run: |

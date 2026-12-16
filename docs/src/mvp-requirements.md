@@ -531,9 +531,15 @@ software as a closed service.
 | Require improvements to come back | Software to GPL-3.0 (or AGPL-3.0 to cover hosted services), hardware to CERN-OHL-S-2.0. Harder for companies to adopt, and still open source. |
 | Forbid commercial use | A non-commercial license (for example PolyForm Noncommercial). It is not open source by the usual definition, so the project could no longer be called that. |
 
-Still to do before release: add a `NOTICE` file, check the licenses of
-the face model weights and esp-dl, ESP Web Tools, and the companion's Python and UI dependencies,
-and add a plain disclaimer that the camera is not a safety or security device.
+Done: every firmware release carries `THIRD_PARTY_NOTICES.txt`, made from the
+libraries the build links (`firmware/tools/third_party_notices.py`). ESP-DL and
+the face model are MIT. `esp_new_jpeg` may be used on Espressif chips only. The
+setup page carries the licenses of its bundled esptool-js. The companion's one
+Python dependency, `zeroconf` (LGPL-2.1-or-later), is installed by pip and is not
+in our package.
+
+Still to do before release: add a plain disclaimer that the camera is not a
+safety or security device.
 Relicensing is simple only while all contributors agree; do it before outside
 contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for
