@@ -196,7 +196,7 @@ settings, health, ask.
 
 ## The setup page
 
-`src/cambot/static/setup/` is one static bundle for two places (S-11): the
+`src/cambot/static/setup/` is one static bundle for two places (S-11, and S-12 after the MVP): the
 companion serves it at `/setup/`, and the same folder can be published on a
 website over HTTPS. It uses only relative paths and loads nothing from other
 sites. In the companion it hands the camera over; elsewhere it shows how to
