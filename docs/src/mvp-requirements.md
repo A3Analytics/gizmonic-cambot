@@ -538,8 +538,9 @@ setup page carries the licenses of its bundled esptool-js. The companion's one
 Python dependency, `zeroconf` (LGPL-2.1-or-later), is installed by pip and is not
 in our package.
 
-Still to do before release: add a plain disclaimer that the camera is not a
-safety or security device.
+The README, the companion's README (also its PyPI page) and the release notes say
+that the camera is not a safety or security device.
+
 Relicensing is simple only while all contributors agree; do it before outside
 contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for

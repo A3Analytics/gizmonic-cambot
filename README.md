@@ -11,6 +11,9 @@ camera.
 **Cambot is for watching equipment, not people.** Please don't use it for
 surveillance. See [how we want Cambot to be used](USE_POLICY.md).
 
+**Cambot is not a safety or security device.** Don't rely on it to protect people
+or property, or to raise an alarm.
+
 You use it through `cambot`, a companion app on a computer on the same network
 ([`companion/`](companion/README.md)). It is in progress. Today it finds
 cameras, sets up a new one, resets a forgotten password, and shows live view and
