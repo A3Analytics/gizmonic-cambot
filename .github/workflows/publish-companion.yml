@@ -54,9 +54,12 @@ jobs:
           fi
           dir=companion/src/cambot/static/setup/firmware
           mkdir -p "$dir"
-          gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-            -p manifest.json -p cambot-esp32s3-merged.bin -p SHA256SUMS
           cd "$dir"
+          get() { gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" -p "$1"; }
+          get manifest.json
+          get SHA256SUMS
+          jq -er '.builds[].parts[].path' manifest.json > "$RUNNER_TEMP/images"
+          while read -r image; do get "$image"; done < "$RUNNER_TEMP/images"
           sha256sum -c --ignore-missing SHA256SUMS
           [[ "$(jq -r .version manifest.json)" == "$FIRMWARE" ]]
           ls -l
