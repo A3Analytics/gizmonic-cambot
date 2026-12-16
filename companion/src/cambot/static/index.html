@@ -106,6 +106,7 @@
             <span class="tl-view-range" id="tl-view"></span>
             <button class="btn btn-quiet btn-small" id="tl-whole" type="button">Whole day</button>
             <span class="muted">Scroll to zoom · Shift+scroll to pan · drag to choose a range</span>
+            <span class="muted" id="tl-unknown" hidden><i class="key unknown"></i>recorded, motion not known</span>
             <span class="muted tl-zone" id="tl-zone"></span>
           </div>
           <div class="tl-day" id="tl-day" tabindex="0"
@@ -139,7 +140,7 @@
               <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
             </div>
             <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
-            <p class="hint">Clips are face-masked on the camera, up to 10 minutes. Downloads are
+            <p class="hint"><span id="tl-mask"></span> Clips can be up to 10 minutes long. Downloads are
               .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
             <h2>Keyframes</h2>
             <ol class="tl-records" id="tl-records"></ol>

@@ -460,6 +460,8 @@ class Handler(BaseHTTPRequestHandler):
                 "watch": sync["watch"],
                 "recording": sync["recording"],
                 "hours_kept": sync["hours_kept"],
+                "face_mask": sync["face_mask"],
+                "motion_api": sync["motion_api"],
                 "caught_up": sync["backfill_done"],
             },
         })

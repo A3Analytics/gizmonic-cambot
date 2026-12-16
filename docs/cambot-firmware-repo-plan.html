@@ -502,7 +502,15 @@ by budget or by the registrar’s Dev mode.</p>
 device)</h2>
 <ol type="1">
 <li><strong>Motion.</strong> Grayscale, shrink, mean absolute change →
-0..1 stored as thousandths in the frame index.</li>
+0..1 stored as thousandths in the frame index, for every frame, also
+while indexing is off. A minute is summed up by its peak: an average
+over about 200 frames hides a movement of a second. The change is
+averaged over the whole picture, so small movements score low. Scored
+from copies of one OT-2 run’s pictures (15 Dec 2026, 480×640): nothing
+obvious moving 1 to 2 thousandths, pipette movements 3 to 12, the gantry
+crossing the picture 35 to 157. The minute peaks on the camera’s card
+agree: 2 to 3 in still minutes, 99 and 156 in the two minutes when the
+gantry crossed.</li>
 <li><strong>Keyframe.</strong> First frame; then every ~3 s while motion
 stays above threshold; else every ~60 s.</li>
 <li><strong>GPT</strong> (optional). Caption keyframe with
@@ -730,7 +738,19 @@ tokens)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/recordings?from&amp;to</code></td>
-<td>Segment list</td>
+<td>Minutes recorded since boot (the last 12 hours at most, from RAM):
+<code>[{minute, frames, motion_max}]</code>. <code>motion_max</code> is
+the highest motion of the minute’s frames, 0 to 1, whether or not
+indexing is on; the first minute since a restart has none, because RAM
+holds only part of it</td>
+</tr>
+<tr>
+<td><code>GET /api/v1/recordings/motion?from&amp;to</code></td>
+<td><code>{errors, minutes}</code> with the same rows read from the
+index files on the card, so also for video from before a restart or an
+older firmware. At most 60 minutes a request, else 400; 503 when nothing
+could be read. <code>errors</code> counts files that could not be read.
+Runs as a slow request</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/frame/{t}.jpg</code></td>

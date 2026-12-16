@@ -301,11 +301,40 @@ paths:
         - {name: to, in: query, required: true, schema: {type: string}}
       responses:
         "200":
-          description: 'One row per minute held in RAM (TBV: the card is not scanned).'
+          description: |
+            One row per minute recorded since boot, at most the last 720, from
+            RAM. The card is not read; see `/api/v1/recordings/motion`.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Recordings"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/v1/recordings/motion:
+    get:
+      tags: [recordings]
+      summary: Frame counts and peak motion read from the card
+      description: |
+        The rows of `/api/v1/recordings`, from the index files on the SD card,
+        so also for video from before the last restart or an older firmware.
+        Runs as a slow request: the live view is paused meanwhile. Firmware
+        without `motion_max` answers 404.
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: string}}
+        - {name: to, in: query, required: true, schema: {type: string}, description: In the same minute as `from` or at most 59 minutes later.}
+      responses:
+        "200":
+          description: The minutes with video, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [errors, minutes]
+                properties:
+                  errors: {type: integer, minimum: 0, description: "Files or folders that could not be read. When not 0, a missing minute may still have video."}
+                  minutes: {$ref: "#/components/schemas/Recordings"}
+        "400": {description: "`bad range: at most 60 minutes`"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "503": {description: The SD card is missing or nothing in the range could be read.}
   /api/v1/index/latest:
     get:
       tags: [index]
@@ -1153,6 +1182,15 @@ components:
         properties:
           minute: {type: string, description: Minute start, ISO 8601 UTC. TBV exact format.}
           frames: {type: integer, minimum: 0}
+          motion_max:
+            type: number
+            minimum: 0
+            maximum: 1
+            description: |
+              The highest motion of the minute's frames, in steps of 0.001,
+              whether or not indexing is on. Missing means not known, not "no
+              movement": on older firmware, and in `/api/v1/recordings` for
+              the first minute since a restart, which RAM holds only in part.
     PrivacyStatus:
       type: object
       required: [enabled]

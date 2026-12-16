@@ -44,7 +44,7 @@ static void gather(cambot_health_t *h, bool detail) {
     time_t last = now - (now % 60) - 60;
     time_t minute = 0;
     uint16_t frames = 0;
-    if (cambot_recorder_minutes(last, last, &minute, &frames, 1) == 1 && minute == last) {
+    if (cambot_recorder_minutes(last, last, &minute, &frames, NULL, 1) == 1 && minute == last) {
         h->fps = frames / 60.0;
     }
     h->recording = h->camera_ok && h->sd_ok && frames > 0;

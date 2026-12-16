@@ -109,38 +109,55 @@ static bool query_range(httpd_req_t *req, time_t *start, time_t *end) {
     return cambot_parse_bound(from, now, start) && cambot_parse_bound(to, now, end);
 }
 
-static char *recordings_json(time_t start, time_t end) {
-    /* Counts kept in RAM. Reading the card here blocked the only HTTP task
-     * and the live view failed until the scan finished. */
-    time_t *minutes = malloc(720 * sizeof(time_t));
-    uint16_t *frames = malloc(720 * sizeof(uint16_t));
-    if (!minutes || !frames) {
-        free(minutes);
-        free(frames);
+/* Rows as {"minute":..,"frames":..,"motion_max":..} text, in PSRAM: 720 cJSON
+ * rows would take the internal RAM the SD driver needs. The caller frees it. */
+static char *minute_rows(const cambot_footage_minute_t *rows, int count) {
+    const size_t cap = (size_t)count * CAMBOT_FOOTAGE_ROW + 3;
+    char *text = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!text) {
         return NULL;
     }
-    int count = cambot_recorder_minutes(start, end, minutes, frames, 720);
-    cJSON *rows = cJSON_CreateArray();
-    if (!rows) {
-        free(minutes);
-        free(frames);
-        return NULL;
-    }
+    size_t used = 0;
+    text[used++] = '[';
     for (int i = 0; i < count; i++) {
-        struct tm utc;
-        char stamp[40];
-        cJSON *row = cJSON_CreateObject();
-        gmtime_r(&minutes[i], &utc);
-        strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:00.000Z", &utc);
-        cJSON_AddStringToObject(row, "minute", stamp);
-        cJSON_AddNumberToObject(row, "frames", frames[i]);
-        cJSON_AddItemToArray(rows, row);
+        if (i > 0) {
+            text[used++] = ',';
+        }
+        int n = cambot_footage_minute_json(text + used, cap - used, &rows[i]);
+        if (n < 0) {
+            free(text);
+            return NULL;
+        }
+        used += (size_t)n;
     }
-    char *printed = cJSON_PrintUnformatted(rows);
-    cJSON_Delete(rows);
+    text[used++] = ']';
+    text[used] = '\0';
+    return text;
+}
+
+/* From RAM. Reading the card here blocked the only HTTP task and the live view
+ * failed until the scan finished; recordings/motion reads the card. */
+static char *recordings_json(time_t start, time_t end) {
+    const int cap = 720;
+    const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    time_t *minutes = heap_caps_malloc(cap * sizeof *minutes, caps);
+    uint16_t *frames = heap_caps_malloc(cap * sizeof *frames, caps);
+    uint16_t *motion = heap_caps_malloc(cap * sizeof *motion, caps);
+    cambot_footage_minute_t *rows = heap_caps_malloc(cap * sizeof *rows, caps);
+    char *text = NULL;
+    if (minutes && frames && motion && rows) {
+        int count = cambot_recorder_minutes(start, end, minutes, frames, motion, cap);
+        for (int i = 0; i < count; i++) {
+            rows[i] = (cambot_footage_minute_t){
+                .minute_ms = (uint64_t)minutes[i] * 1000, .frames = frames[i], .motion_max = motion[i]};
+        }
+        text = minute_rows(rows, count);
+    }
     free(minutes);
     free(frames);
-    return printed;
+    free(motion);
+    free(rows);
+    return text;
 }
 
 static esp_err_t recordings_get(httpd_req_t *req) {
@@ -157,6 +174,58 @@ static esp_err_t recordings_get(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/json");
     esp_err_t err = httpd_resp_sendstr(req, printed ? printed : "[]");
     free(printed);
+    return err;
+}
+
+/* This task is above the recorder; without a pause it would take the card
+ * again before the recorder gets it. */
+static void let_recorder_in(void) {
+    vTaskDelay(pdMS_TO_TICKS(10) > 0 ? pdMS_TO_TICKS(10) : 1);
+}
+
+/* The same rows from the index files on the card, so also for minutes from
+ * before the last restart or an older firmware. On the httpwork task. */
+static esp_err_t recordings_motion_get(httpd_req_t *req) {
+    if (!authorized(req)) {
+        deny(req);
+        return ESP_OK;
+    }
+    time_t start, end;
+    if (!query_range(req, &start, &end) || start < 0 || end < start ||
+        end / 60 - start / 60 >= CAMBOT_FOOTAGE_MOTION_MAX) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad range: at most 60 minutes");
+        return ESP_OK;
+    }
+    if (!cambot_sd_ready()) {
+        return send_text(req, "503 Service Unavailable", "no SD card\n");
+    }
+    sync_if_recent(end);
+    cambot_footage_minute_t *rows =
+        heap_caps_malloc(CAMBOT_FOOTAGE_MOTION_MAX * sizeof *rows, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!rows) {
+        return httpd_resp_send_500(req);
+    }
+    cambot_footage_report_t report;
+    int count = cambot_footage_motion(REC_ROOT, (uint64_t)start * 1000, (uint64_t)end * 1000 + 999, rows,
+                                      CAMBOT_FOOTAGE_MOTION_MAX, let_recorder_in, &report);
+    log_footage_errors("motion", &report);
+    if (count == 0 && report.errors > 0) {
+        free(rows);
+        return send_card_failed(req);
+    }
+    char *text = minute_rows(rows, count);
+    free(rows);
+    if (!text) {
+        return httpd_resp_send_500(req);
+    }
+    char head[48];
+    snprintf(head, sizeof head, "{\"errors\":%u,\"minutes\":", report.errors);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_sendstr_chunk(req, head);
+    err = err == ESP_OK ? httpd_resp_sendstr_chunk(req, text) : err;
+    err = err == ESP_OK ? httpd_resp_sendstr_chunk(req, "}") : err;
+    err = err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
+    free(text);
     return err;
 }
 
@@ -554,7 +623,7 @@ static cJSON *status_tool(void) {
     /* The last whole minute or this one, so it is also right soon after boot. */
     time_t minute;
     uint16_t frames;
-    bool recent = !synced || cambot_recorder_minutes(now - 60, now, &minute, &frames, 1) > 0;
+    bool recent = !synced || cambot_recorder_minutes(now - 60, now, &minute, &frames, NULL, 1) > 0;
     cJSON_AddBoolToObject(body, "recording", sd && camera_ok && recent);
     cJSON_AddStringToObject(body, "sd", sd ? "ok" : "none");
     if (sd) {
@@ -605,7 +674,7 @@ static cJSON *recordings_tool(cJSON *arguments) {
         time_t minute = (time_t)(minutes[i] / 1000), counted;
         uint16_t frames;
         utc_stamp(stamp, sizeof stamp, minute);
-        if (cambot_recorder_minutes(minute, minute, &counted, &frames, 1) == 1) {
+        if (cambot_recorder_minutes(minute, minute, &counted, &frames, NULL, 1) == 1) {
             snprintf(frames_field, sizeof frames_field, ",\"frames\":%u", frames);
         }
         used += (size_t)snprintf(rows + used, cap - used, "%s{\"minute\":\"%s\"%s}", i ? "," : "", stamp,
@@ -1793,6 +1862,7 @@ void cambot_http_register(httpd_handle_t server, bool (*authorized_fn)(httpd_req
     } slow[] = {
         {{.uri = "/api/v1/frame/*", .method = HTTP_GET, .handler = frame_at_get}, "frame"},
         {{.uri = "/api/v1/clip.mjpg", .method = HTTP_GET, .handler = clip_get}, "clip"},
+        {{.uri = "/api/v1/recordings/motion", .method = HTTP_GET, .handler = recordings_motion_get}, "motion"},
         {{.uri = "/api/v1/nouls/*", .method = HTTP_POST, .handler = noul_wild_post}, "noul_test"},
         {{.uri = "/mcp", .method = HTTP_POST, .handler = mcp_post}, "mcp"},
     };
