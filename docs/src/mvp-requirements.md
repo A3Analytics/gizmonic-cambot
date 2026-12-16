@@ -31,8 +31,7 @@ Put working cameras in front of real lab users and learn whether they find
 something useful with them. Two audiences:
 
 - **SLAS 2027 (late January).** Visitors see a live camera answer questions
-  about a running instrument, and leave with a link to the repo, the docs and
-  the setup page.
+  about a running instrument, and leave with a link to the repo and the docs.
 - **Pilot labs (January to March).** About 5 to 10 labs each get 1 to 3
   cameras, either pre-flashed by us or built from the repo.
 
@@ -47,7 +46,7 @@ install must still be one command that works on a clean laptop (A-1).
 
 **Not goals for the MVP:** a hosted service, multi-user accounts, remote access
 from outside the LAN, enterprise Wi-Fi such as eduroam (labs use a device or IoT network; see 4.1), audio, cloud video storage,
-face recognition, the setup chat, the cost estimate, firmware updates over Wi-Fi (all planned right after the MVP), and an admin page served by the camera (stretch goal A-14).
+face recognition, the setup chat, the cost estimate, firmware updates over Wi-Fi, the setup page on a public website (all planned right after the MVP), and an admin page served by the camera (stretch goal A-14).
 
 ## 2. Recommended architecture
 
@@ -65,7 +64,7 @@ history and chat.
 | `cambot` companion | User's laptop (Python, `pipx install` or `uvx`) | Find cameras, first-run setup, live view, Scene page and nouls, settings, health, index history, chat |
 | Companion UI | Static HTML and JS, served by the companion on `localhost` and run in the browser | Every screen. It calls only the camera API, through the companion, so the camera can serve the same files later (A-14) |
 | Chat agent loop | Companion | Holds the conversation, calls the camera's MCP tools, calls the model provider directly |
-| Setup page | Project website over HTTPS (a3analytics.ai in production, GitHub Pages while testing), **and** the companion on `localhost` | Browser flasher and Bluetooth Wi-Fi setup. One static page, deployed to both (S-11). Holds no data |
+| Setup page | The companion, on `localhost`. After the MVP also a public website over HTTPS (S-12) | Browser flasher and Bluetooth Wi-Fi setup. One static page (S-11). Holds no data |
 | Cambot Cloud | Hosted, optional | Remote access through the existing relay. Not in the open-source MVP path |
 
 Why this split:
@@ -88,7 +87,7 @@ The cost: the user installs a Python package, and live view and chat need the
 laptop to be on. Recording, indexing and masking never do.
 
 ```text
- Setup page (web or companion)    Cambot (ESP32-S3) on the lab LAN
+ Setup page (in the companion)    Cambot (ESP32-S3) on the lab LAN
  ┌─────────────────────────┐      ┌──────────────────────────────────┐
  │ Browser flasher (USB)   │─USB─►│ recorder → SD card (raw video)   │
  │ Wi-Fi setup (BLE / USB) │─BLE─►│ indexer  → model APIs ───────────┼─┐
@@ -110,17 +109,17 @@ Both paths end at the same first-run setup in the companion.
 ### 3.1 Pre-flashed unit (from us)
 
 1. Unbox. The SD card is in, the case is assembled, and a sticker has a QR code
-   to the setup page and the camera's name (`cambot-ab12`).
+   to the quick start (D-1) and the camera's name (`cambot-ab12`).
 2. Plug USB-C into a 5 V supply. The LED blinks: waiting for Wi-Fi.
-3. On a laptop or Android phone, open the setup page in Chrome or Edge and
-   click **Connect by Bluetooth**. Pick the camera, pick the network, type the
-   password.
-4. The page shows the camera's IP address, a one-time setup code and its MAC
-   address, and the one command that installs and opens the companion
-   (`pipx install cambot`, then `cambot`; the exact command depends on Q-7).
-5. The companion lists the cameras it finds on the network, or takes the IP
-   address. The user enters the setup code, sets an admin password, pastes an
-   API key and confirms the time zone (filled in from the laptop).
+3. On a laptop, install and open the companion (`pipx install cambot`, then
+   `cambot`; the exact command depends on Q-7) in Chrome or Edge. Click **Set up
+   a new camera**, then **Connect by Bluetooth**. Pick the camera, pick the
+   network, type the password.
+4. The page shows the camera's IP address and MAC address, and hands the camera
+   to the companion with its one-time setup code.
+5. The user sets an admin password, pastes an API key, names the camera and
+   confirms the time zone (filled in from the laptop). A camera that is already
+   on the network can be added from the companion's list or by IP address.
 6. The **Scene** page: aim the camera with the live view, describe what it
    watches (a pre-filled example shows the form), and pick or edit watch
    questions (nouls) from starter examples. **Test** scores them on the live
@@ -138,8 +137,9 @@ Pre-flashed units skip this step. Every path below writes the **same release
 binary** and hands over to the **same** Wi-Fi setup and first-run wizard, so
 there is one thing to test and one set of docs after flashing.
 
-**Path A: browser flasher (default).** Open the setup page in Chrome or Edge
-and click **Install firmware**. Nothing is downloaded or installed. The browser
+**Path A: browser flasher (default).** Install and open the companion, open its
+setup page in Chrome or Edge and click **Install firmware**. Nothing else is
+downloaded or installed. The browser
 asks which serial port to use (Web Serial), then JavaScript on the page writes
 the binary (Espressif's esptool-js) and asks for Wi-Fi
 over the same USB connection (Improv serial). The page follows a fixed script:
@@ -179,15 +179,16 @@ time allows, else soon after. **P2** is later.
 | ID | Requirement | P |
 |-----|------------------------------------------------------------|-----|
 | S-1 | All configuration lives in NVS, set at runtime: Wi-Fi, admin password, API keys, time zone, name, scene description, indexing settings. A build with an empty `secrets.h` boots into setup mode. | P0 |
-| S-2 | Bluetooth LE Wi-Fi setup using the Improv Wi-Fi protocol, from the hosted setup page through Web Bluetooth (Chrome and Edge on macOS, Windows, Linux, Android). The page lists networks the camera can see. | P0 |
+| S-2 | Bluetooth LE Wi-Fi setup using the Improv Wi-Fi protocol, from the setup page through Web Bluetooth (Chrome and Edge on macOS, Windows and Linux; Android needs the public page, S-12). The page lists networks the camera can see. | P0 |
 | S-3 | Improv over the USB serial port, in the same page right after flashing. | P0 |
-| S-4 | After Wi-Fi joins, the camera returns its IP address and a one-time setup code through Improv. The page shows them with the MAC address, the mDNS name and the command that installs the companion. | P0 |
+| S-4 | After Wi-Fi joins, the camera returns its IP address and a one-time setup code through Improv. The page shows them with the MAC address and the mDNS name. | P0 |
 | S-5 | Setup mode starts on first boot, after a factory reset, and when saved Wi-Fi fails for 5 minutes. Bluetooth turns off once the camera is set up and connected, to free memory (Wi-Fi and BLE coexistence on the S3 costs RAM, TBV how much). | P0 |
 | S-6 | Factory reset: hold BOOT for 10 seconds. It erases the NVS configuration, not the SD card. The companion also has it, behind the admin password. | P0 |
 | S-7 | Fallback for iPhones and browsers without Web Bluetooth: a SoftAP network `Cambot-Setup-XXXX` with a captive page for Wi-Fi only. | P1 |
 | S-8 | Network assumption: labs join the camera to a 2.4 GHz WPA2 or WPA3 Personal network they are allowed to use, usually the institution's device or IoT network (the camera's MAC address registered by IT) or a lab router. Enterprise Wi-Fi (eduroam, per-person logins) is not supported, and we do not document workarounds for it. Revisit only if pilots show a common need we can meet. | P0 (doc) |
 | S-9 | The camera answers at `http://cambot-XXXX.local` and advertises an mDNS service `_cambot._tcp` with its name, firmware version and whether it is set up, so the companion can list it. The camera no longer POSTs to a registrar (`/api/register` is removed from the release build). | P0 |
-| S-11 | The setup page is one static bundle deployed in two places: the project website over HTTPS, and the companion at `http://127.0.0.1` (browsers treat `localhost` as secure, so Web Serial and Web Bluetooth work there too). It loads the firmware manifest and binary from its own site by a relative path, because GitHub release downloads cannot be fetched from another site's page; each host serves a copy. In the companion, a finished Wi-Fi setup adds the camera directly with its IP address and setup code; on the website it shows the install command for the companion. Both need Chrome or Edge. | P0 |
+| S-11 | The setup page is one static bundle, served by the companion at `http://127.0.0.1` (browsers treat `localhost` as secure, so Web Serial and Web Bluetooth work there). It loads the firmware manifest and binary from its own site by a relative path, so the companion's package carries a copy. A finished Wi-Fi setup adds the camera to the companion directly with its IP address and setup code. Needs Chrome or Edge. | P0 |
+| S-12 | The same bundle on a public website over HTTPS (GitHub Pages while testing, then a3analytics.ai), with its own copy of the firmware, because GitHub release downloads cannot be fetched from another site's page. After Wi-Fi it shows the install command for the companion. Not in the MVP because the page alone cannot finish a setup: live view, model keys and MCP tokens need the companion or the API. | Post-MVP |
 | S-10 | The setup page warns about the common failures before the user tries: 5 GHz-only networks, guest networks with sign-in pages, and networks that block devices from seeing each other (client isolation). | P0 |
 
 ### 4.1a Flashing (L)
@@ -242,7 +243,7 @@ spec (T-3) and are built first, so both tracks work against the same contract.
 | C-3 | Setup chat: the agent reads the live frame and settings and **proposes** changes (scene description, nouls, indexing settings) as cards the user applies with a click. It never changes settings by itself. Post-MVP; build it if pilot users struggle to write nouls. | Post-MVP |
 | C-4 | Chat history is kept by the companion, per camera. The camera stores none. | P0 |
 | C-5 | Tool calls are bounded: page sizes, frame counts per answer, and a per-question cap on model calls, shown to the user. | P0 |
-| C-6 | The companion shows how to connect Claude Desktop, Claude Code or Cursor to the camera's `/mcp` endpoint with an API token, with copyable config. | P1 |
+| C-6 | Connect an MCP client from the companion, with no terminal: the user enters the camera password and names the client; the companion makes a separate API token for it on the camera and shows it once, inside copyable config for Claude Desktop, Claude Code or Cursor and the camera's `/mcp` endpoint. The companion does not store that token or reuse its own. Revoking is X-1. | P0 |
 
 ### 4.4 Indexing and cost (I)
 
@@ -315,8 +316,8 @@ card never waits for masking.
 
 User-facing docs are a separate site from the design documents, written for
 the grad student, not for contributors. Recommended: one site on a3analytics.ai
-(GitHub Pages while testing) that holds the docs, the setup page and the
-browser flasher.
+(GitHub Pages while testing) that holds the docs. The setup page and browser
+flasher join it after the MVP (S-12).
 
 | ID | Page | P |
 |-----|------------------------------------------------------------|-----|
@@ -477,16 +478,16 @@ written first.
 | 1 | CI with host tests, firmware builds and the size check (T-1). Merge face masking. OTA partition layout and rollback (R-2). Config in NVS. | | A camera boots with no `secrets.h` and masks faces on `frame.jpg` (done) |
 | 2 | API spec (T-3). Bluetooth and serial Improv. mDNS service (S-9). Shared masked frame (P-5). Setup page and browser flasher. Release CI. | Package skeleton, LAN simulator (T-4), camera list and Add by IP, **Live** view. | A fresh board goes from USB to Wi-Fi from the web page; the companion shows its live view. **Status (13 Dec):** serial Improv, mDNS, the shared masked frame, the companion skeleton, camera list, Add by IP, mDNS discovery and masked live view are done and checked on hardware. Open: API spec, Bluetooth Improv, setup page and flasher, release CI, LAN simulator |
 | 3 | Setup code, tokens, settings, keys and health endpoints (P-1 to P-4). Release-binary agent path in `fixr/SETUP.md`. Keyframe records without a model and the record shape (I-5, I-6; task list in `firmware-repo-plan.md` section 16.6, needs a camera). | First-run setup, Scene page and nouls, Settings, Health, key tests. | Setup from the box to the Scene page with the companion only |
-| 4 | Dev-board test command (T-6). Fixes from the companion. | Index history, Timeline, Ask. Fake model server and end-to-end tests (T-5). | A test question answered with cited frames |
+| 4 | Dev-board test command (T-6). Fixes from the companion. | Index history, Timeline, Ask. MCP token and config (C-6). Fake model server and end-to-end tests (T-5). | A test question answered with cited frames |
 | 5 | Masking checks (T-7). Release candidate on the dev board. | Docs site. Install tests on clean laptops (L-5). Five hallway tests. Fix what they hit. Freeze. | 4 of 5 testers finish unaided in under 15 minutes |
 | Show | SLAS demo; pilot units prepared and shipped after the show. | | |
 
-If time runs short, cut in this order: I-3, A-13, C-6, S-7, then the Timeline
-(keep Ask). Do not cut live view, face masking, the setup code, the OTA
-partition layout, or the docs pages marked P0.
+If time runs short, cut in this order: I-3, A-13, S-7, then the Timeline
+(keep Ask). Do not cut live view, face masking, the setup code, MCP tokens
+(C-6), the OTA partition layout, or the docs pages marked P0.
 
-**After the MVP, in order:** firmware updates over Wi-Fi (R-1), then the setup
-chat (C-3) if pilots show people struggle to write nouls, then the cost
+**After the MVP, in order:** firmware updates over Wi-Fi (R-1), then the public
+setup page (S-12), then the setup chat (C-3) if pilots show people struggle to write nouls, then the cost
 estimate (I-2), then inference from outside the camera with two-way annotation
 sync (I-7, I-8). Revisit
 enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
@@ -511,7 +512,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | Q-5 | Proxy model calls through the camera, or let the browser call providers? | **Settled by draft 2:** the companion calls providers directly; no proxy on the camera |
 | Q-6 | Do pilot labs pay for their own model usage? | Yes, with their own keys; we provide a cost table in the docs and a default daily cap |
 | Q-7 | Package name and install command | `cambot`: free on PyPI when checked on 16 December 2026, and not reserved until the first upload. Document `pipx install` first, `uvx` second |
-| Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The same setup page runs on the website and in the companion (S-11). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
+| Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The setup page runs in the companion (S-11), and on a public website after the MVP (S-12). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
 | Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
 ## 11. License options
@@ -561,7 +562,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-8 | Yes, in `fixr/SETUP.md` | Not applicable |
 | S-9 | Yes | Yes |
 | S-10 | Yes | Not applicable |
-| S-11 | Partly. The companion serves the page and takes over the new camera. The website is not deployed | Yes, from the companion |
+| S-11 | Yes. The companion serves the page and takes over the new camera | Yes, from the companion |
 | L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
 | L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
@@ -599,7 +600,7 @@ with the BOOT button, from the companion. It was tried on a camera.
 
 Not started: Bluetooth (S-2), setup mode and factory reset (S-5, S-6, P-6),
 SoftAP (S-7), the clean laptop tests (L-4, L-5), provider choice (A-8), the support bundle (A-13),
-chat (C-1 to C-5), schedules and cost (I-2, I-3), keyframe records without
+chat (C-1 to C-5), the public setup page (S-12), schedules and cost (I-2, I-3), keyframe records without
 a model and the new record shape (I-5, I-6), inference from outside the camera
 (I-7, I-8), updates, crash counter and
 LED (R-1, R-4, R-5), the simulator, end-to-end and dev-board test commands and
