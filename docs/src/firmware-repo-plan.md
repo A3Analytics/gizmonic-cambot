@@ -789,6 +789,8 @@ keeps working from one release to the next:
 | `cambot-esp32s3-app.bin` | App, `0x20000` (`ota_0`) |
 | `flash_args` | Flash mode, frequency, size and the offsets above, for `esptool write_flash @flash_args` |
 | `manifest.json` | ESP Web Tools manifest for the browser flasher (L-1): chip family `ESP32-S3`, the four separate images by relative path and offset, and `new_install_prompt_erase` so a first install can start from erased flash |
+| `LICENSE.txt` | Cambot's license, Apache-2.0 |
+| `THIRD_PARTY_NOTICES.txt` | Licenses of the libraries in the images, written from the linker map by `firmware/tools/third_party_notices.py`. CI fails on a library whose license is not known |
 | `SHA256SUMS` | SHA-256 of every file above, `sha256sum -c` format |
 
 The offsets come from the build's `flasher_args.json`, so they follow
@@ -833,7 +835,7 @@ python -m esptool --chip esp32s3 --baud 115200 write_flash 0x0 cambot-esp32s3-me
 a page on another origin cannot fetch them directly. The setup page (L-1)
 serves `manifest.json` and the images it names from its own origin, side by
 side; the relative paths in the manifest need no change. The publish workflow
-puts them, with `SHA256SUMS`, in the `cambot` package. Checked
+puts them, with `SHA256SUMS` and the two license files, in the `cambot` package. Checked
 locally on a build of this tree: the merged image holds each part
 byte-for-byte at its offset, and `esptool image_info` reads the tag as the
 app version. Not yet flashed to a board from a release.

@@ -58,6 +58,9 @@ jobs:
           get() { gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" -p "$1"; }
           get manifest.json
           get SHA256SUMS
+          # The package carries the images, so it has to carry these too.
+          get LICENSE.txt
+          get THIRD_PARTY_NOTICES.txt
           jq -er '.builds[].parts[].path' manifest.json > "$RUNNER_TEMP/images"
           while read -r image; do get "$image"; done < "$RUNNER_TEMP/images"
           sha256sum -c --ignore-missing SHA256SUMS

@@ -101,6 +101,11 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           python tools/check_app_size.py build-${{ matrix.config.name }}
+      - name: Check that the license of every linked library is known
+        if: matrix.config.name == 'release'
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/third_party_notices.py build-release
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.config.name }}
