@@ -1,8 +1,8 @@
 """Find cameras that advertise _cambot._tcp over mDNS (requirement S-9).
 
-Discovery is optional: it needs the zeroconf package (`pip install
-cambot[discovery]`), and many lab networks block multicast. Add by IP
-address always works without it.
+It needs the zeroconf package, which installing cambot brings in. Without it
+(say, straight from a checkout) the app still works, and many lab networks
+block multicast anyway: adding a camera by IP address never needs this.
 
 A camera advertises its id as the mDNS host name (`<id>.local`), the service
 instance name, and the TXT `id`. `find()` uses that to look a saved camera up

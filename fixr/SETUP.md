@@ -9,7 +9,7 @@ date: "Guide rev B · firmware and companion on main · December 2026"
 <strong>Status.</strong> Steps S1 to S10 use only what is in this repository today. You
 build the firmware from source, join Wi-Fi with a script over USB, and finish
 setup in the companion app. No release has been published yet, so there is no
-ready-made firmware to download. Today <code>cambot</code> only starts the
+ready-made firmware to download: skip S4 option A until there is one. Today <code>cambot</code> only starts the
 companion app: subcommands such as <code>cambot flash</code> or
 <code>cambot provision</code> are planned and not built (Appendix B). Do not
 invent <code>cambot</code> commands.
@@ -89,8 +89,9 @@ password → S6 verify → S7 model → S8 scene → S9 mount and aim → S10 ed
 
 ## S1. Install the tools
 
-You need two things: ESP-IDF 5.5 to build and flash the firmware, and the
-companion app.
+You need the companion app and a way to flash the firmware: ESP-IDF 5.5, which
+builds it from source. Once a release is published, the small `esptool` program
+is enough (S4, option A) and you can skip ESP-IDF.
 
 **ESP-IDF:** install v5.5.x for the `esp32s3` target with
 [Espressif's guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/get-started/index.html).
@@ -104,7 +105,7 @@ This guide assumes it is in `~/esp/esp-idf`. Then, in each new terminal:
 
 ```bash
 python3 -m venv companion/.venv
-companion/.venv/bin/pip install -e 'companion[discovery]'
+companion/.venv/bin/pip install -e companion
 companion/.venv/bin/cambot --version
 ```
 
@@ -159,8 +160,58 @@ ls /dev/ttyUSB*
 ## S4. Flash the firmware ⚠
 
 Flashing replaces the firmware on the board. Confirm with the user first if the
-board was in use. A Cambot that was already set up keeps its Wi-Fi, password and
-settings.
+board was in use. Whether its Wi-Fi, password and settings survive depends on
+the option below.
+
+### Option A. Flash a released build (not available yet)
+
+**No release has been published, so the download below fails with 404. Use
+option B.** This option needs no ESP-IDF. Nobody has yet flashed a camera from a
+release file.
+
+**Run**, from the root of this repository:
+
+```bash
+companion/.venv/bin/pip install esptool
+mkdir -p ~/cambot-release
+curl -fL --output-dir ~/cambot-release \
+  -O https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/cambot-esp32s3-merged.bin \
+  -O https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/SHA256SUMS
+(cd ~/cambot-release && shasum -a 256 -c --ignore-missing SHA256SUMS)
+```
+
+On Linux use `sha256sum` in place of `shasum -a 256`. **Expect**
+`cambot-esp32s3-merged.bin: OK`. If it says anything else, delete the folder and
+download again. Do not flash the file.
+
+⚠ **The merged file erases the camera's settings:** Wi-Fi, password, API tokens
+and everything else saved on the board. Recordings on the SD card stay. Use it
+for a new board, or one you want to set up again, and ask the user first:
+
+```bash
+companion/.venv/bin/python -m esptool --chip esp32s3 --port PORT --baud 115200 \
+  write_flash 0x0 ~/cambot-release/cambot-esp32s3-merged.bin
+```
+
+**To update a camera and keep its settings**, download every file of the release
+into that folder, check them the same way, and flash the separate images, which
+skip the settings area:
+
+```bash
+(cd ~/cambot-release && "$OLDPWD/companion/.venv/bin/python" -m esptool \
+  --chip esp32s3 --port PORT --baud 115200 write_flash @flash_args)
+```
+
+Then open the log, **user does:** tap **RST**, and look for the boot lines under
+*Expect* below. An `App version:` line just before them gives the release:
+
+```bash
+companion/.venv/bin/python -m serial.tools.miniterm PORT 115200
+```
+
+### Option B. Build from source
+
+Flashing this way keeps the settings of a Cambot that was already set up.
 
 Build without `firmware/main/secrets.h`. That file is only for development with
 the registrar (see [README.md](README.md)).
@@ -175,6 +226,8 @@ idf.py -p PORT -b 115200 flash monitor
 
 Use **115200 baud**. This board's CH340 link drops at higher speeds. The first
 build takes several minutes.
+
+### Check the boot
 
 **Expect** in the log, then leave the monitor with Ctrl+]:
 
@@ -197,12 +250,14 @@ wifi=unset (no SSID saved; waiting for setup)
 | `camera=fail` | Unplug. Reseat the camera flex cable (contacts toward the board) and the module. |
 | `sd=none` | Unplug and reseat the card. If it stays, the card is not FAT32 (S2). |
 | `wifi=connecting` instead of `wifi=unset` | The board was set up before. Skip to the last part of S5, or run the Wi-Fi script again to change network. |
-| Boots an old version, or not at all, on a board with very old Cambot firmware | ⚠ The partition layout changed. With the user's OK, `idf.py -p PORT erase-flash` and flash again. This erases all its settings. |
+| Boots an old version, or not at all, on a board with very old Cambot firmware | ⚠ The partition layout changed. With the user's OK, `idf.py -p PORT erase-flash` (option A: `python -m esptool --port PORT erase_flash`) and flash again. This erases all its settings. |
 
 ## S5. Join Wi-Fi and choose the password
 
 **Wi-Fi.** Run this from the repository root, in a terminal where ESP-IDF is
-loaded (it has the `pyserial` package the script needs). Close the serial
+loaded (it has the `pyserial` package the script needs). If you flashed a
+release, use `companion/.venv/bin/python` instead of `python`; `esptool` brought
+`pyserial` with it. Close the serial
 monitor first. The Wi-Fi password never appears on the command line:
 
 ```bash
@@ -457,8 +512,7 @@ Work down this list:
 
 1. The computer and the camera must be on the same network. Guest networks, VPNs
    and "client isolation" keep them apart.
-2. Finding cameras by name needs the `[discovery]` extra (S1) and a network that
-   allows mDNS. On macOS, `dns-sd -B _cambot._tcp` shows what the computer sees.
+2. Finding cameras by name needs a network that allows mDNS. On macOS, `dns-sd -B _cambot._tcp` shows what the computer sees.
 3. Add the camera by IP address instead. Get the address from the router, or
    over USB from the `wifi=ip=` line in the serial log when the camera starts.
 4. No `wifi=ip=` line means it is not on Wi-Fi: see the `reason=` rows in S5. If
@@ -513,7 +567,7 @@ missing software on their computer.
 
 | Planned | Use today |
 |---|---|
-| `pipx install` of the app, `cambot doctor` | Install from this repository (S1) |
+| `pipx install cambot`, `uvx cambot` (the package is ready but not on PyPI), `cambot doctor` | Install from this repository (S1) |
 | `cambot ports`, `cambot flash`, a web flasher, downloadable firmware | `idf.py` (S3, S4) |
 | `cambot provision`, Wi-Fi setup over Bluetooth or in a web page | `firmware/tools/improv_wifi.py` (S5) |
 | Holding BOOT for 5 seconds to open a `Cambot-Setup-XXXX` network | USB (S5) |

@@ -774,18 +774,24 @@ keeps working from one release to the next:
 
 | File | What it is |
 |---|---|
-| `cambot-esp32s3-merged.bin` | Bootloader, partition table, OTA data and app in one image (`esptool merge_bin`). Flash at `0x0`. |
+| `cambot-esp32s3-merged.bin` | Bootloader, partition table, OTA data and app in one image (`esptool merge_bin`). Flash at `0x0`. **Erases the settings.** |
 | `cambot-esp32s3-bootloader.bin` | Bootloader, `0x0` |
 | `cambot-esp32s3-partition-table.bin` | Partition table, `0x8000` |
 | `cambot-esp32s3-ota-data-initial.bin` | OTA data, `0x19000`: boots `ota_0` |
 | `cambot-esp32s3-app.bin` | App, `0x20000` (`ota_0`) |
 | `flash_args` | Flash mode, frequency, size and the offsets above, for `esptool write_flash @flash_args` |
-| `manifest.json` | ESP Web Tools manifest for the browser flasher (L-1): chip family `ESP32-S3`, one part, the merged image by relative path at offset 0, and `new_install_prompt_erase` so a first install can start from erased flash |
+| `manifest.json` | ESP Web Tools manifest for the browser flasher (L-1): chip family `ESP32-S3`, the four separate images by relative path and offset, and `new_install_prompt_erase` so a first install can start from erased flash |
 | `SHA256SUMS` | SHA-256 of every file above, `sha256sum -c` format |
 
 The offsets come from the build's `flasher_args.json`, so they follow
-`partitions.csv` if it changes. The merged image stops at the end of the app;
-it does not erase NVS or the rest of flash.
+`partitions.csv` if it changes.
+
+**Settings.** NVS (`0x9000` to `0x18fff`) lies between the partition table and
+the OTA data, and the merged image fills that gap with `0xFF`. Flashing it
+therefore erases the camera's Wi-Fi, password, tokens and settings. It is for a
+first install. The separate images skip NVS, so `flash_args` and the browser
+flasher keep the settings on an update; `package_release.py` fails if an image
+would reach NVS. Flash past the end of the app is left alone either way.
 
 **Release.** A second job checks `SHA256SUMS`, then creates a **draft**
 GitHub Release for the tag with the files attached and notes that give the
@@ -801,7 +807,10 @@ git tag -a v0.1.0 -m "Cambot firmware v0.1.0"
 git push origin v0.1.0
 ```
 
-**Flashing a release with esptool only (L-3).**
+What to check before publishing the draft is in
+[`release-checklist.md`](release-checklist.md).
+
+**Flashing a release with esptool only (L-3).** This erases the settings:
 
 ```bash
 python -m pip install esptool
@@ -813,8 +822,8 @@ python -m esptool --chip esp32s3 --baud 115200 write_flash 0x0 cambot-esp32s3-me
 
 **Web flasher note.** GitHub release downloads do not send CORS headers, so
 a page on another origin cannot fetch them directly. The setup page (L-1)
-serves `manifest.json` and `cambot-esp32s3-merged.bin` from its own origin,
-side by side; the relative path in the manifest needs no change. Checked
+serves `manifest.json` and the four images it names from its own origin,
+side by side; the relative paths in the manifest need no change. Checked
 locally on a build of this tree: the merged image holds each part
 byte-for-byte at its offset, and `esptool image_info` reads the tag as the
 app version. Not yet flashed to a board from a release.

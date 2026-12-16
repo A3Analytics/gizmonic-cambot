@@ -510,7 +510,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | Q-4 | Is iPhone-only setup a P0? | P1 (SoftAP). Pilot users almost all have a laptop with Chrome |
 | Q-5 | Proxy model calls through the camera, or let the browser call providers? | **Settled by draft 2:** the companion calls providers directly; no proxy on the camera |
 | Q-6 | Do pilot labs pay for their own model usage? | Yes, with their own keys; we provide a cost table in the docs and a default daily cap |
-| Q-7 | Package name and install command | `cambot` if free on PyPI (unchecked), else `gizmonic-cambot` with a `cambot` command. Document `pipx install` first, `uvx` second |
+| Q-7 | Package name and install command | `cambot`: free on PyPI when checked on 16 December 2026, and not reserved until the first upload. Document `pipx install` first, `uvx` second |
 | Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The same setup page runs on the website and in the companion (S-11). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
 | Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
@@ -535,7 +535,7 @@ contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for
 that copy.
 
-## 12. Status on main (15 December 2026)
+## 12. Status on main (16 December 2026)
 
 Checked against the code on `main`. **Built** means the code is there.
 **Tried on a camera** means someone ran it on a real board; passing against a
@@ -549,8 +549,9 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-4 | Partly. The script prints a one-time link with the address and code | Yes |
 | S-8 | Yes, in `fixr/SETUP.md` | Not applicable |
 | S-9 | Yes | Yes |
-| L-1, L-3 | Not yet. The release workflow makes the files they need, but nothing is published | No |
-| A-1 | Partly. Runs from a checkout; not on PyPI | Not applicable |
+| L-1 | Not yet. The release workflow makes the files it needs, but nothing is published | No |
+| L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
+| A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Not from an erased board to the end |
