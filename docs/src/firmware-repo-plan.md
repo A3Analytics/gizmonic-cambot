@@ -63,7 +63,7 @@ gizmonic-cambot/
 │   └── cambot_mcp/        MCP tool definitions shared with tests
 ├── hardware/
 │   └── cambot-minimum-petg-kit/   PETG case + arms + magnet foot
-├── docs/                  white paper, this plan, mechanical spec, build.sh
+├── docs/                  white paper, this plan, mechanical spec, API spec
 │   └── api/               camera-openapi.yaml: the camera API contract
 ├── test/
 │   ├── host/              Python + C unit tests
