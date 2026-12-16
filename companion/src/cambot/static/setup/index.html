@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Set up a Cambot</title>
+  <link rel="stylesheet" href="setup.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Cambot setup</div>
+    <a class="btn btn-quiet btn-small" id="to-app" href="../" hidden>Back to your cameras</a>
+  </header>
+
+  <main>
+    <ol class="steps" id="steps" aria-label="Progress">
+      <li data-step="connect">Connect</li>
+      <li data-step="install">Install</li>
+      <li data-step="wifi">Wi-Fi</li>
+      <li data-step="done">Finish</li>
+    </ol>
+
+    <section data-screen="start" hidden>
+      <h1 tabindex="-1">Set up your camera</h1>
+      <p>Connect the camera to this computer with a USB data cable. Use the camera's port labeled <b>TTL</b>.</p>
+      <h2>Check your Wi-Fi first</h2>
+      <ul class="checks">
+        <li><b>2.4 GHz.</b> The camera cannot join a network that is only 5 GHz.</li>
+        <li><b>One shared password</b> (WPA2 or WPA3). Guest networks with a sign-in page and
+          networks with personal logins, such as eduroam, do not work.</li>
+        <li><b>Devices can reach each other.</b> Some guest and office networks block this, and then
+          this computer cannot open the camera. Use the same network for both.</li>
+      </ul>
+      <div class="actions">
+        <button class="btn btn-primary" data-do="connect" type="button">Connect camera</button>
+      </div>
+      <p class="hint">The browser asks which port to use. Pick the one named <b>USB Serial</b> or similar.</p>
+    </section>
+
+    <section data-screen="checking" hidden>
+      <h1 tabindex="-1">Looking for the camera…</h1>
+      <p class="wait"><span class="spinner" aria-hidden="true"></span> This can take a few seconds while it starts.</p>
+    </section>
+
+    <section data-screen="found" hidden>
+      <h1 tabindex="-1" id="found-id"></h1>
+      <p id="found-state"></p>
+      <div class="actions" id="found-actions">
+        <button class="btn" data-do="current" id="found-current" type="button">Use this network</button>
+        <button class="btn" data-do="wifi" id="found-wifi" type="button">Set up Wi-Fi</button>
+        <button class="btn" data-do="install" id="found-install" type="button"></button>
+      </div>
+      <p class="hint" id="found-hint"></p>
+    </section>
+
+    <section data-screen="empty" hidden>
+      <h1 tabindex="-1">Install the camera firmware</h1>
+      <p>The board is connected, but no Cambot firmware answered.</p>
+      <p class="hint" id="empty-hint"></p>
+      <div class="actions">
+        <button class="btn btn-primary" data-do="install" id="empty-install" type="button">Install firmware</button>
+        <button class="btn" data-do="check" type="button">Look again</button>
+      </div>
+    </section>
+
+    <section data-screen="preparing" hidden>
+      <h1 tabindex="-1">Getting ready to install…</h1>
+      <p class="wait"><span class="spinner" aria-hidden="true"></span> Checking the board. Nothing is written yet.</p>
+    </section>
+
+    <section data-screen="confirm" hidden>
+      <h1 tabindex="-1">This camera has saved settings</h1>
+      <div id="confirm-keep">
+        <p><b>Keep settings</b> updates the firmware only. Wi-Fi, password and model keys stay.</p>
+        <p><b>Erase settings</b> starts over. It removes the Wi-Fi network, camera password, name, model
+          keys and watch questions, and signs out every computer and app that uses this camera.</p>
+      </div>
+      <p id="confirm-erase">The board has other firmware, or a Cambot version too old to update in place.
+        Installing <b>erases everything saved on the board</b>, including Wi-Fi, passwords and keys.</p>
+      <p>Recordings on the SD card are not touched.</p>
+      <div class="actions">
+        <button class="btn btn-primary" data-do="keep" id="confirm-keep-go" type="button">Keep settings and update</button>
+        <button class="btn btn-danger" data-do="erase" type="button">Erase settings and install</button>
+        <button class="btn btn-quiet" data-do="cancel" type="button">Cancel</button>
+      </div>
+    </section>
+
+    <section data-screen="writing" hidden>
+      <h1 tabindex="-1">Installing firmware</h1>
+      <progress id="progress" max="1" value="0" aria-label="Install progress"></progress>
+      <p><span id="progress-text"></span></p>
+      <p class="hint">Keep the camera plugged in and this tab open.</p>
+    </section>
+
+    <section data-screen="restarting" hidden>
+      <h1 tabindex="-1">Installed. Starting the camera…</h1>
+      <p class="wait"><span class="spinner" aria-hidden="true"></span> This takes up to 30 seconds.</p>
+    </section>
+
+    <section data-screen="wifi" hidden>
+      <h1 tabindex="-1">Join Wi-Fi</h1>
+      <p>Use the same network as this computer. It needs 2.4 GHz and one shared password, with no sign-in page.</p>
+      <ul class="notes" id="wifi-notes"></ul>
+      <p class="error" id="join-error" role="alert" hidden></p>
+      <form id="wifi-form" novalidate>
+        <label class="field"><span>Network</span>
+          <select id="ssid-list"></select>
+        </label>
+        <label class="field" id="ssid-field"><span>Network name</span>
+          <input id="ssid" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <p class="hint" id="scan-note" role="status"></p>
+        <label class="field"><span>Wi-Fi password</span>
+          <input id="password" type="password" autocomplete="off">
+        </label>
+        <label class="show"><input type="checkbox" id="show-password"> Show password</label>
+        <div class="actions">
+          <button class="btn btn-primary" type="submit">Join</button>
+          <button class="btn" data-do="scan" id="scan" type="button">Search again</button>
+        </div>
+      </form>
+      <p class="hint">The password goes to the camera over USB. This page does not store it or send it anywhere else.</p>
+      <p class="hint" id="wifi-mac">Does your network only allow registered devices? Give IT the camera's MAC address<span id="wifi-mac-known">:
+        <code id="wifi-mac-value"></code></span><span id="wifi-mac-unknown">.
+        <button class="link" data-do="mac" type="button">Read it from the camera</button> (restarts it)</span></p>
+    </section>
+
+    <section data-screen="joining" hidden>
+      <h1 tabindex="-1">Joining <span id="joining-ssid"></span>…</h1>
+      <p class="wait"><span class="spinner" aria-hidden="true"></span> This takes up to 30 seconds.</p>
+    </section>
+
+    <section data-screen="done" hidden>
+      <h1 tabindex="-1">Your camera is on Wi-Fi</h1>
+      <ul class="notes" id="done-notes"></ul>
+      <div id="done-app">
+        <p>Next, choose the camera's password in the Cambot app.</p>
+        <div class="actions"><button class="btn btn-primary" data-do="handover" type="button">Continue in the app</button></div>
+      </div>
+      <div id="done-web">
+        <p>Next, install the Cambot app on this computer. You need
+          <a href="https://pipx.pypa.io/stable/installation/" rel="noreferrer" target="_blank">pipx</a>.</p>
+        <div class="copy"><code id="install-command">pipx install cambot</code><button class="btn btn-small" data-copy="install-command" type="button">Copy</button></div>
+        <div class="copy"><code id="run-command">cambot</code><button class="btn btn-small" data-copy="run-command" type="button">Copy</button></div>
+        <p>In the app, choose <b>Set up a new camera</b> and paste this link. It works once, for 30 minutes.</p>
+        <div class="copy"><code id="done-link"></code><button class="btn btn-small" data-copy="done-link" type="button">Copy</button></div>
+        <p class="hint">Camera already has a password? Choose <b>Add camera</b> in the app instead, with its address and that password.</p>
+      </div>
+      <dl class="facts">
+        <dt>Camera</dt><dd id="done-id"></dd>
+        <dt>Address</dt><dd id="done-ip"></dd>
+        <dt>Name on the network</dt><dd id="done-name"></dd>
+        <dt>Setup code</dt><dd id="done-code"></dd>
+        <dt>MAC address</dt><dd id="done-mac"></dd>
+      </dl>
+      <div class="actions"><button class="btn btn-quiet" data-do="restart" type="button">Set up another camera</button></div>
+    </section>
+
+    <section data-screen="problem" hidden>
+      <h1 tabindex="-1" id="problem-title"></h1>
+      <p id="problem-why"></p>
+      <ul class="checks" id="problem-fixes"></ul>
+      <div class="actions">
+        <button class="btn btn-primary" data-do="retry" id="problem-retry" type="button">Try again</button>
+        <button class="btn" data-do="connect" id="problem-connect" type="button">Connect camera</button>
+        <button class="btn btn-quiet" data-do="connect-all" id="problem-all" type="button">Show every port</button>
+      </div>
+      <p class="hint" id="problem-detail"></p>
+      <details class="agent" id="agent">
+        <summary>Or let a coding agent do it</summary>
+        <p>Paste this into Claude Code, Cursor or Codex on this computer. Close this tab first, so the agent can use the USB port.</p>
+        <pre id="agent-prompt"></pre>
+        <button class="btn btn-small" data-copy="agent-prompt" type="button">Copy prompt</button>
+      </details>
+    </section>
+    <noscript><p>This page needs JavaScript, in Chrome or Edge.</p></noscript>
+  </main>
+</body>
+</html>

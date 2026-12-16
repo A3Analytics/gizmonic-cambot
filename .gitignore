@@ -40,3 +40,6 @@ hardware/cambot-minimum-petg-kit/source/housing/previews/
 hardware/cambot-minimum-petg-kit/source/housing/*.glb
 hardware/cambot-minimum-petg-kit/source/housing/validation.json
 hardware/cambot-minimum-petg-kit/source/housing/package-checks.json
+
+# Release firmware the setup page installs, copied in before packaging
+companion/src/cambot/static/setup/firmware/

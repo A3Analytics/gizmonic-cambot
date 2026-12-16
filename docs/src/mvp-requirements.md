@@ -141,7 +141,7 @@ there is one thing to test and one set of docs after flashing.
 **Path A: browser flasher (default).** Open the setup page in Chrome or Edge
 and click **Install firmware**. Nothing is downloaded or installed. The browser
 asks which serial port to use (Web Serial), then JavaScript on the page writes
-the binary (ESP Web Tools, built on Espressif's esptool-js) and asks for Wi-Fi
+the binary (Espressif's esptool-js) and asks for Wi-Fi
 over the same USB connection (Improv serial). The page follows a fixed script:
 it can explain known failures but cannot adapt to an unusual machine.
 
@@ -194,7 +194,7 @@ time allows, else soon after. **P2** is later.
 
 | ID | Requirement | P |
 |-----|------------------------------------------------------------|-----|
-| L-1 | Browser flasher on the setup page (ESP Web Tools manifest from R-3), flashing at a baud the CH340 link handles reliably (115200 unless tests show more works; TBV whether ESP Web Tools allows setting it). | P0 |
+| L-1 | Browser flasher on the setup page (ESP Web Tools manifest from R-3), flashing at a baud the CH340 link handles reliably (115200 unless tests show more works). The page uses esptool-js directly: ESP Web Tools fixes the baud in its code and reports only general errors. | P0 |
 | L-2 | The flasher detects each failure in the table in section 3.2 where it can, and shows that row's fix. After any failure it offers Path B with a ready-to-copy agent prompt. | P0 |
 | L-3 | `fixr/SETUP.md` gains a release-binary path: pip install esptool, download the binary from GitHub Releases, verify the checksum, flash, check the boot line. No ESP-IDF. Building from source moves to its own section. | P0 |
 | L-4 | Host profiles (`fixr/profiles/`) cover the release-binary path on macOS, Windows and Linux, so agents start with known driver and port notes. | P1 |
@@ -545,16 +545,19 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | ID | Built | Tried on a camera |
 |----------|------------------------------------|------------------------------|
 | S-1 | Yes. A build without `secrets.h` boots unconfigured and waits for Wi-Fi over USB | Yes |
-| S-3 | Partly. A command-line script (`improv_wifi.py`), not a web page | Yes |
-| S-4 | Partly. The script prints a one-time link with the address and code | Yes |
+| S-3 | Yes, on the setup page, and as a script (`improv_wifi.py`) | Yes, in Chrome on a Mac |
+| S-4 | Yes. The page shows the address, code, mDNS name, MAC address and, outside the companion, the install command | Yes, in the companion |
 | S-8 | Yes, in `fixr/SETUP.md` | Not applicable |
 | S-9 | Yes | Yes |
-| L-1 | Not yet. The release workflow makes the files it needs, but nothing is published | No |
+| S-10 | Yes | Not applicable |
+| S-11 | Partly. The companion serves the page and takes over the new camera. The website is not deployed | Yes, from the companion |
+| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
+| L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
 | L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
 | A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
-| A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Not from an erased board to the end |
+| A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Yes, from an erased board to a live picture |
 | A-6 | Yes, plus pause and orientation | Yes, except pausing and giving way to slow requests |
 | A-7 | Camera side only (P-2). No page, no **Test** button | See P-2 |
 | A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's picture panel in a browser: fake camera only |
@@ -584,8 +587,7 @@ Also built, without a requirement of its own: resetting a forgotten password
 with the BOOT button, from the companion. It was tried on a camera.
 
 Not started: Bluetooth (S-2), setup mode and factory reset (S-5, S-6, P-6),
-SoftAP (S-7), the setup page (S-10, S-11), the browser flasher and the clean
-laptop tests (L-2, L-4, L-5), provider choice (A-8), the support bundle (A-13),
+SoftAP (S-7), the clean laptop tests (L-4, L-5), provider choice (A-8), the support bundle (A-13),
 chat (C-1 to C-5), schedules and cost (I-2, I-3), keyframe records without
 a model and the new record shape (I-5, I-6), inference from outside the camera
 (I-7, I-8), updates, crash counter and

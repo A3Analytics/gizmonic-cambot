@@ -59,8 +59,8 @@ request so other architectures benefit.
 
 ## Working in this repository
 
-- Edit the Markdown in `docs/src` and `fixr/SETUP.md`, then rebuild with
-  `docs/build.sh`. Commit the sources and the rebuilt HTML and PDF together.
+- Documents are Markdown: edit `docs/src` and `fixr/SETUP.md` directly. Do not
+  generate HTML or PDF copies of them.
 - Do not commit secrets. `secrets.h`, `.env`, and credential files stay out.
 - The camera keeps its settings in NVS. To set one up, flash a build without
   `firmware/main/secrets.h`, join Wi-Fi with `firmware/tools/improv_wifi.py`,

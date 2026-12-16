@@ -27,11 +27,11 @@
     <main class="main" id="main">
       <section class="empty" id="empty" hidden>
         <h1>Add your first camera</h1>
-        <p>Your camera needs to be on the same network as this computer. Use the
-          address the setup page showed you, or pick it from the list if it was found.</p>
+        <p>A new camera needs Wi-Fi first: set it up over USB, in Chrome or Edge. If it is
+          already on this network, add it.</p>
         <div class="empty-actions">
-          <button class="btn btn-primary" id="add-camera-empty" type="button">Add camera</button>
-          <button class="btn" id="setup-camera-empty" type="button">Set up a new camera</button>
+          <a class="btn btn-primary" href="/setup/">Set up a new camera</a>
+          <button class="btn" id="add-camera-empty" type="button">Add camera</button>
         </div>
       </section>
 
@@ -106,6 +106,7 @@
             <span class="tl-view-range" id="tl-view"></span>
             <button class="btn btn-quiet btn-small" id="tl-whole" type="button">Whole day</button>
             <span class="muted">Scroll to zoom · Shift+scroll to pan · drag to choose a range</span>
+            <span class="muted" id="tl-unknown" hidden><i class="key unknown"></i>recorded, motion not known</span>
             <span class="muted tl-zone" id="tl-zone"></span>
           </div>
           <div class="tl-day" id="tl-day" tabindex="0"
@@ -139,7 +140,7 @@
               <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
             </div>
             <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
-            <p class="hint">Clips are face-masked on the camera, up to 10 minutes. Downloads are
+            <p class="hint"><span id="tl-mask"></span> Clips can be up to 10 minutes long. Downloads are
               .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
             <h2>Keyframes</h2>
             <ol class="tl-records" id="tl-records"></ol>
@@ -191,7 +192,7 @@
     <form id="setup-form" novalidate>
       <h2 id="setup-title">Set up a new camera</h2>
       <p class="dialog-lead" id="setup-lead">Choose the admin password for a camera that has just
-        joined Wi-Fi. This computer stays signed in to it.</p>
+        joined Wi-Fi. This computer stays signed in to it. Not on Wi-Fi yet? <a href="/setup/">Set it up over USB</a>.</p>
       <p class="dialog-lead" id="reset-lead" hidden>Choose a new admin password for a camera that
         is already set up. Every computer and app signed in to it is signed out, and needs the
         new password to add it again. This computer stays signed in. Wi-Fi, settings and
@@ -244,9 +245,9 @@
     </form>
 
     <form id="details-form" novalidate hidden>
-      <h2>Camera set up</h2>
-      <p class="dialog-lead"><span id="details-id"></span> has its password, and this computer is
-        signed in. Optionally, name it and set its time zone.</p>
+      <h2>Name your camera</h2>
+      <p class="dialog-lead"><span id="details-id"></span> is set up and this computer is
+        signed in. Give it a name you will recognize, such as Kitchen, and check its time zone.</p>
       <label class="field">
         <span>Name</span>
         <input id="details-name" maxlength="64" autocomplete="off">
@@ -256,8 +257,6 @@
         <input id="details-tz" list="tz-list" autocomplete="off" spellcheck="false">
         <datalist id="tz-list"></datalist>
       </label>
-      <p class="hint later"><b>Later step:</b> the camera takes its name and time zone from the app
-        once its firmware has the settings API. Until then the name is kept in this app only.</p>
       <p class="form-error" id="details-error" role="alert" hidden></p>
       <p class="form-notice" id="details-notice" role="status" hidden></p>
       <div class="dialog-actions">

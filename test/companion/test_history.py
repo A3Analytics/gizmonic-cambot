@@ -4,6 +4,7 @@ camera with recordings and index pages (fake_history_camera.py)."""
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import threading
 import time
@@ -216,6 +217,179 @@ def test_indexing_off_uses_recordings_only(store, hist):
     assert mcp_cursors() == []  # indexing off and walked: no card walk every pass
 
 
+# ---- motion without indexing ------------------------------------------------
+
+# Fixed times: motion is read by UTC hour, so times taken from the clock would
+# fall into a varying number of hours.
+T0 = int(datetime.fromisoformat("2026-12-14T10:00:00+00:00").timestamp())
+
+
+def motions(hist):
+    return {(m["t"] - T0) // 60: m["motion"] for m in hist.minutes(CAM, 0, time.time() + 9e8)}
+
+
+def saved_by_old_firmware(hist, *minutes):
+    hist.add_minutes(CAM, [{"minute": iso(T0 + m * 60), "frames": 200} for m in minutes])
+
+
+def motion_hours():
+    return [p.split("from=")[1][:13] for p in gets("/api/v1/recordings/motion")]
+
+
+def test_motion_comes_with_recordings_while_indexing_is_off(store, hist):
+    fake.reset(indexing=False)
+    now = time.time() // 60 * 60
+    cam = fake.FakeHistoryCamera.history
+    cam.record_minutes(now - 300, now)
+    cam.motion[now - 180] = 0.004
+    syncer(store, hist).sync_once(CAM)
+    got = {m["t"]: m["motion"] for m in hist.minutes(CAM, now - 300, now)}
+    assert got[now - 180] == 0.004 and got[now - 240] == 0.001 and len(got) == 5
+    assert hist.counts(CAM)["records"] == 0 and hist.sync_state(CAM)["motion_api"] is True
+    assert motion_hours() == []  # nothing missing, so the card is not read
+
+
+def test_old_firmware_then_update_fills_in_saved_minutes(store, hist):
+    cam = fake.FakeHistoryCamera.history
+    saved_by_old_firmware(hist, 5, 6, 70, 130)
+    for m, level in ((5, 0.004), (6, 0.001), (70, 0.2), (130, 0.0)):
+        cam.record_minutes(T0 + m * 60, T0 + m * 60 + 1, motion=level)
+    fake.FakeHistoryCamera.has_motion = False
+    s = syncer(store, hist)
+    for _ in range(2):
+        assert s.sync_once(CAM) == s.interval  # no hurry: one small question a pass
+    state = hist.sync_state(CAM)
+    assert state["motion_api"] is False and state["last_error"] == ""
+    assert set(motions(hist).values()) == {None}  # not known, never 0
+    # The camera is updated and restarts: its RAM is empty, the card is not.
+    fake.FakeHistoryCamera.has_motion = True
+    cam.booted = time.time() + HOUR
+    fake.FakeHistoryCamera.seen = []
+    assert [s.sync_once(CAM) for _ in range(3)] == [s.catch_up, s.catch_up, s.interval]
+    assert motion_hours() == ["2026-12-14T12", "2026-12-14T11", "2026-12-14T10"]  # newest first, one a pass
+    assert motions(hist) == {5: 0.004, 6: 0.001, 70: 0.2, 130: 0.0}
+    assert hist.sync_state(CAM)["motion_api"] is True
+    s.sync_once(CAM)
+    assert len(motion_hours()) == 3  # done: not asked again
+
+
+def test_motion_of_video_gone_from_the_card(store, hist):
+    saved_by_old_firmware(hist, 5, 6)
+    fake.FakeHistoryCamera.history.record_minutes(T0 + 360, T0 + 361, motion=0.01)
+    s = syncer(store, hist)
+    s.sync_once(CAM)
+    s.sync_once(CAM)
+    rows = hist.minutes(CAM, T0, T0 + HOUR)
+    assert [(r["motion"], r["motion_checked"]) for r in rows] == [(None, True), (0.01, False)]
+    assert len(motion_hours()) == 1
+
+
+def test_unreadable_motion_is_retried_then_left_and_blocks_nothing(store, hist):
+    cam = fake.FakeHistoryCamera.history
+    saved_by_old_firmware(hist, 5, 65, 66)
+    cam.record_minutes(T0 + 300, T0 + 301, motion=0.005)
+    cam.record_minutes(T0 + 65 * 60, T0 + 67 * 60, motion=0.006)
+    fake.FakeHistoryCamera.unreadable = {T0 + 65 * 60}
+    s = syncer(store, hist)
+    for _ in range(6):
+        s.sync_once(CAM)
+    assert motion_hours() == ["2026-12-14T11"] * sync.MOTION_TRIES + ["2026-12-14T10"]
+    assert motions(hist) == {5: 0.005, 65: None, 66: 0.006}
+    assert not hist.minutes(CAM, T0 + 65 * 60, T0 + 66 * 60)[0]["motion_checked"]  # not called gone
+    fake.FakeHistoryCamera.unreadable = set()
+    syncer(store, hist).sync_once(CAM)  # the companion restarted
+    assert motions(hist)[65] == 0.006
+
+
+def test_failing_card_does_not_mark_motion_as_gone(store, hist):
+    saved_by_old_firmware(hist, 5)
+    fake.FakeHistoryCamera.history.record_minutes(T0 + 300, T0 + 301)
+    fake.FakeHistoryCamera.card_fails = True
+    assert syncer(store, hist).sync_once(CAM) == sync.INTERVAL_S
+    assert hist.hours_without_motion(CAM, time.time()) == [T0] and hist.sync_state(CAM)["last_error"] == ""
+
+
+def test_slow_motion_reads_do_not_hold_up_captions(store, hist, monkeypatch):
+    real = sync._get_json
+    monkeypatch.setattr(sync, "_get_json", lambda host, token, path, timeout=8.0:
+                        real(host, token, path, 0.1 if "/motion" in path else timeout))
+    fake.FakeHistoryCamera.motion_hangs = True
+    cam = fake.FakeHistoryCamera.history
+    saved_by_old_firmware(hist, 5, 65)
+    s = syncer(store, hist)
+    for i in range(8):
+        cam.add_record(T0 + i * 60, caption=f"Caption {i}.")
+        assert s.sync_once(CAM) == s.interval  # never backs off
+        state = hist.sync_state(CAM)
+        assert state["online"] is True and state["last_error"] == "" and state["last_ok"]
+        assert hist.counts(CAM)["captions"] == i + 1
+    assert len(motion_hours()) == 2 * sync.MOTION_TRIES  # then the hours are left alone
+    assert len(hist.hours_without_motion(CAM, time.time())) == 2  # and not called gone
+
+
+def test_minute_of_a_restart_is_read_from_the_card_once_it_is_over(store, hist, monkeypatch):
+    cam = fake.FakeHistoryCamera.history
+    minute = int(time.time()) // 60 * 60 - 600
+    cam.record_minutes(minute, minute + 120, motion=0.004)
+    cam.motion[minute] = 0.2  # the peak was before the restart
+    fake.FakeHistoryCamera.first_minute = minute
+    s = syncer(store, hist)
+    monkeypatch.setattr(sync, "MOTION_SETTLE_S", 3600.0)  # as if it were still being written
+    s.sync_once(CAM)
+    assert [r["motion"] for r in hist.minutes(CAM, minute, minute + 120)] == [None, 0.004]
+    assert motion_hours() == []
+    monkeypatch.setattr(sync, "MOTION_SETTLE_S", 180.0)
+    s.sync_once(CAM)
+    assert [r["motion"] for r in hist.minutes(CAM, minute, minute + 120)] == [0.2, 0.004]
+
+
+def test_motion_grows_and_is_not_lost_to_old_firmware(hist):
+    def add(**row):
+        hist.add_minutes(CAM, [{"minute": iso(T0), "frames": 10, **row}])
+        return hist.minutes(CAM, T0, T0 + 60)[0]["motion"]
+    assert add() is None
+    assert [add(motion_max=v) for v in ("x", True, -1, 2, None, float("nan"))] == [None] * 6
+    assert add(motion_max=0) == 0
+    assert add(motion_max=0.004) == 0.004
+    assert add(motion_max=0.002) == 0.004  # after a restart the camera counts the minute afresh
+    assert add() == 0.004
+
+
+def test_history_from_before_motion_is_kept(tmp_path):
+    path = tmp_path / "history.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE minutes (camera_id TEXT NOT NULL, minute INTEGER NOT NULL, frames INTEGER NOT NULL,
+                              PRIMARY KEY (camera_id, minute));
+        CREATE TABLE sync (camera_id TEXT PRIMARY KEY, cursor TEXT NOT NULL DEFAULT '',
+            backfill_done INTEGER NOT NULL DEFAULT 0, recordings_at REAL, index_at REAL, last_try REAL,
+            last_ok REAL, last_error TEXT NOT NULL DEFAULT '', online INTEGER, time_synced INTEGER,
+            indexing INTEGER, watch INTEGER, recording INTEGER, hours_kept INTEGER,
+            index_api TEXT NOT NULL DEFAULT '');
+        PRAGMA user_version=1;""")
+    db.execute("INSERT INTO minutes VALUES (?, ?, 200)", (CAM, T0))
+    db.execute("INSERT INTO sync(camera_id, cursor) VALUES (?, 'kept')", (CAM,))
+    db.commit()
+    db.close()
+    for _ in range(2):  # opening it again changes nothing
+        h = History(path)
+        assert h.minutes(CAM, T0, T0 + 60) == [{"t": T0, "frames": 200, "motion": None, "motion_checked": False}]
+        assert h.hours_without_motion(CAM, time.time()) == [T0] and h.sync_state(CAM)["cursor"] == "kept"
+        h.close()
+
+
+@pytest.mark.parametrize("has_health", [True, False])
+@pytest.mark.parametrize("setting", [True, False, None])
+def test_face_mask_setting_reaches_the_timeline(companion, has_health, setting):
+    fake.FakeHistoryCamera.has_health = has_health
+    fake.FakeHistoryCamera.face_mask = setting
+    synced(companion)
+    _, body, _ = call(companion, f"/api/cameras/{CAM}/timeline?from={T0}&to={T0 + 60}")
+    assert json.loads(body)["sync"]["face_mask"] is setting
+    _, body, _ = call(companion, "/", client=False)
+    assert b"Clips are face-masked" not in body
+
+
 def test_clock_not_synced_skips_recordings(store, hist):
     fake.reset(time_synced=False)
     fake.FakeHistoryCamera.history.record_minutes(time.time() - 600, time.time())
@@ -328,7 +502,9 @@ def test_timeline_route(companion):
     assert set(first) >= {"t", "motion", "caption", "nouls"}
     assert any(r["nouls"] for r in data["records"]) and any(r["caption"] for r in data["records"])
     assert data["history"]["records"] == len(data["records"])
-    assert data["minutes"][0] == {"t": data["minutes"][0]["t"], "frames": 300}
+    assert data["minutes"][0] == {"t": data["minutes"][0]["t"], "frames": 300,
+                                  "motion": data["minutes"][0]["motion"], "motion_checked": False}
+    assert all(m["motion"] >= 0.001 for m in data["minutes"])
 
 
 def test_timeline_route_empty_and_errors(companion):
