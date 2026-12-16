@@ -16,10 +16,9 @@ Reads BUILD_DIR/flasher_args.json from an ESP-IDF build and writes to OUT_DIR:
 
 The merged image is padded with 0xFF between the images, and the NVS
 partition lies in one of those gaps, so flashing it clears the camera's Wi-Fi,
-password, tokens and settings. The separate images leave NVS alone. The
-manifest lists the merged image: the setup page (companion static/setup/)
-skips the NVS range itself when the user keeps the settings. Other flashers,
-such as ESP Web Tools, would erase them on every install.
+password, tokens and settings. The separate images leave NVS alone, so the
+manifest lists those: the browser flasher can then update a camera without
+resetting it.
 
 The names carry no version, so .../releases/latest/download/<name> stays
 stable. The version is in the tag, in manifest.json, and in the app image.
@@ -163,8 +162,9 @@ def main() -> int:
             {
                 "chipFamily": "ESP32-S3",
                 # Relative to the manifest's own URL, so the setup page can
-                # host the pair wherever it serves them from.
-                "parts": [{"path": MERGED, "offset": 0}],
+                # host the files wherever it serves them from. Not the merged
+                # image, which would erase the settings on every update.
+                "parts": [{"path": name, "offset": off} for off, name in parts],
             }
         ],
     }
