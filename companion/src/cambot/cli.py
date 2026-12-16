@@ -31,7 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"cambot {__version__} at {url}")
     print(f"settings in {config_dir()}")
     print("history sync: on (history.sqlite in that folder)")
-    print("Press Ctrl+C to stop.")
+    # Flushed so that a script or an agent reading a pipe sees the address.
+    print("Press Ctrl+C to stop.", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
     try:
