@@ -10,7 +10,8 @@ date: "Plan rev C · December 2026"
 - Record continuously to microSD in a rolling buffer, and never lose recording
   because of indexing, queries or network trouble.
 - Build a semantic index of activity on the device with cloud (or LAN) vision
-  models, within a hard daily budget.
+  models, within a hard daily budget. Post-MVP, agents outside the camera can
+  run that inference instead and write it back (section 16).
 - Answer natural-language questions from a LAN host that keeps an index
   history, and expose search/inspect tools on the camera through REST and MCP.
 - Set up from a fresh board to a camera on the network by following
@@ -130,7 +131,9 @@ the same layout ideas; the camera is authoritative for what is on the card.
 motion, segment id, optional JEV `watch` map, optional boxes and alert
 metadata. Exact fields follow the host indexer contract in
 `host/cambot_index/pipeline.py` and the on-device writer in
-`firmware/components/recorder/indexer.c`.
+`firmware/components/recorder/indexer.c`. A planned MVP change writes a record
+for every keyframe, with or without a model, and leaves out fields no model
+produced (section 16.2).
 
 **Frame index record:** 18 bytes, little-endian: `t_ms` (u64, Unix ms),
 `offset` and `length` (u32) into the `.mjpg`, `motion_milli` (u16). Frames
@@ -434,6 +437,7 @@ HIL helpers: `test/hil/jev_watch.py`, `perf_check.py`, `record_check.py`.
 | M5 | OTA updates, encrypted builds, second BSP | Partition layout and rollback done; rest planned |
 | M6a | Face masking on egress: every frame that leaves the device (section 14) | **In the default build**; checked on hardware, ESPDet-Pico 416 by default (section 14.7) |
 | M6b | Face masking at rest: deferred rewrite of card segments (section 14.5) | Planned |
+| M7 | Inference from outside the camera: annotation log, two-way sync, MCP write tools (section 16). Record-format preparation is in the MVP (16.6) | Post-MVP |
 | Later | Embeddings, multi-camera hub | Planned |
 
 ## 13. Contributor rules (`AGENTS.md` summary)
@@ -814,3 +818,158 @@ side by side; the relative path in the manifest needs no change. Checked
 locally on a build of this tree: the merged image holds each part
 byte-for-byte at its offset, and `esptool image_info` reads the tag as the
 app version. Not yet flashed to a board from a release.
+
+## 16. Inference from outside the camera (post-MVP)
+
+Requirements I-5 to I-8 in `mvp-requirements.md`. The MVP ships only the
+preparation in 16.6; the rest is milestone M7.
+
+### 16.1 Why
+
+Indexing on the camera needs a model key on the camera and spends that key on
+every keyframe. Many owners would rather run no inference on the camera and
+use the agent they already have (Cursor, Claude Code, a script) when they need
+an answer, or run all inference on a remote machine in batch. The camera keeps
+recording, choosing keyframes by motion and masking every frame that leaves
+it. Agents fetch the frames, run their own models, and write the results back
+so every client sees them.
+
+### 16.2 Keyframe records (MVP, I-5 and I-6)
+
+The camera writes one record per keyframe, whatever the indexing state. A
+record with no model output:
+
+```json
+{"t":"2026-12-14T15:02:11.000Z","seg":"2026-12-14T15-02-00Z","frame":341,
+ "motion":0.042,"source":"camera","skip":"off"}
+```
+
+With captions and noul scores:
+
+```json
+{"t":"…","seg":"…","frame":341,"motion":0.042,"source":"camera",
+ "caption":"…","objects":[…],"actions":[…],"robot_state":"…",
+ "model":"openai/gpt-4.1-mini",
+ "watch":{"tip_attached":0.91},"boxes":[…],"watch_model":"typesafe/…",
+ "verified":false}
+```
+
+Rules:
+
+- A field no model produced is left out, never written as `""` or `[]`.
+- `model` appears only with `caption`; `watch_model` only with `watch`.
+- `skip` appears only when no model ran for that record: `off` (indexing
+  switched off), `no_key`, `budget` (I-4), `schedule` (I-3) or `error` (a
+  model call failed; the last error is on Health). If captions ran and JEV
+  did not, there is no `skip`; the missing `watch` says so.
+- `seg`, `frame` and `t` together identify the keyframe. `seg` plus `frame` is
+  not enough: after a restart within the minute the recorder drops frames whose
+  data was lost and reuses their numbers (section 4). `t` stays unique per
+  camera (the companion's key).
+- Readers treat a missing field as "not produced". Old records with empty
+  strings still load.
+
+### 16.3 Annotations (M7)
+
+Any inference result from anyone other than the camera's own indexer is an
+annotation, stored apart from the keyframe record:
+
+| Field | Meaning |
+|---|---|
+| `id` | ULID made by the writer. Unique across cameras and writers |
+| `target` | `{"t": …, "seg": …, "frame": …}` for a keyframe, or `{"from": …, "to": …}` for a time range |
+| `kind` | `caption`, `noul`, `boxes`, `tags`, `note`, … |
+| `source` | `camera`, `companion`, or the name of the token that wrote it |
+| `model` | Model that produced it, free text |
+| `body` | JSON, at most 4 KB |
+| `created_at` | Writer's time, for display only |
+| `supersedes` | Optional `id` this replaces |
+| `deleted` | Optional `true`: a tombstone for `supersedes` |
+
+Annotations are never edited. A correction is a new annotation that
+`supersedes` the old one; a deletion is a tombstone. The current view of a
+keyframe is the newest annotation of each kind that nothing supersedes.
+Merging two copies is a union by `id`, so writers never conflict and sending
+the same annotation twice is harmless.
+
+The camera's own captions can stay in the keyframe record; readers show them
+as annotations with `source: camera`.
+
+### 16.4 Storage and sync (M7)
+
+On the card, `annot/YYYY-MM-DD.jsonl`, appended in the order the camera
+accepts them. The camera gives each accepted annotation a sequence number
+`seq` that only rises (the last value is kept in NVS).
+Annotations are small and are kept after their video is evicted, so old
+answers stay searchable though their frames are gone.
+
+| Route / tool | What it does |
+|---|---|
+| `GET /api/v1/annotations?since_seq=N&limit=…` | Annotations accepted after `N`, oldest first, with `next_seq`. Catches a late annotation on an old keyframe, which a time cursor misses |
+| `POST /api/v1/annotations` | A batch of up to 50. Returns the `seq` given to each. A repeated `id` returns its existing `seq` if the camera can find it cheaply; otherwise it is stored again and readers drop repeats by `id` |
+| MCP `list_keyframes` | Keyframes in a range, optionally only those without a given `kind` (the to-do list for an agent) |
+| MCP `get_frame` | The masked JPEG for a keyframe (`seg`, `frame`, `t`). Every frame still goes through the egress mask (F-1, section 14) |
+| MCP `write_annotations` | Same as the POST route |
+| `search_index`, `read_index_page` | Include current annotations next to each keyframe |
+
+Writing needs a token with the `annotations:write` permission. Rate and size
+limits protect the card and the recorder: a cap on annotations per minute
+and the 4 KB body limit, answered with `429` and `413`.
+
+**Companion.** The SQLite cache (A-12) gains:
+
+```sql
+keyframes(camera_id, t, seg, frame, motion, line, PRIMARY KEY(camera_id, t))
+annotations(id PRIMARY KEY, camera_id, t, seg, frame, kind, source, model,
+            body, created_at, supersedes, deleted,
+            camera_seq)               -- NULL until the camera accepts it
+sync_state(camera_id, keyframe_cursor, annot_seq)
+annotations_fts USING fts5(body)      -- local search
+```
+
+Each sync pushes the outbox (annotations with `camera_seq IS NULL`), then
+pulls everything after `annot_seq`. The companion exposes the same MCP tools,
+so an agent can write while the camera is offline; both paths end in the same
+state because annotations merge by `id`.
+
+### 16.5 Trust and webhooks (M7, I-8)
+
+- The timeline, search and chat show `source` and `model` on every
+  annotation, so camera results and agent results are never confused.
+- Noul webhooks fire on the camera's own scores only, by default. A camera
+  setting extends them to annotations from tokens the owner marks as trusted,
+  for a remote machine that runs all inference in batch. When enabled, the
+  webhook payload carries the keyframe time and the annotation's `created_at`
+  so receivers can tell a late result from a live one.
+- Annotations never change settings, nouls or webhooks.
+
+### 16.6 MVP preparation task (firmware, needs a camera)
+
+To be done by the firmware track when a camera is on the bench (week 3 in
+`mvp-requirements.md` section 8). It changes the record format only; no new
+routes.
+
+1. In `cambot_indexer_submit` (`indexer.c`), stop returning early when
+   captions and JEV are both off. Queue a light item with no JPEG copy, and
+   have the indexer task write a record with `skip: off`. Do the same, with
+   the right `skip`, when the budget is spent, when no key is set, and when a
+   model call fails.
+2. In `write_record`, follow 16.2: leave out caption fields when there is no
+   caption, set `model` only with a caption, add `watch_model`, `source` and
+   `skip`.
+3. Keep `GET /api/v1/index/latest` returning the newest record; the registrar
+   caption card shows the newest record that has a caption.
+4. Update the host contract (`host/cambot_index`), the companion tests' fake
+   camera (`test/companion/fake_history_camera.py`), the LAN simulator data
+   once it exists (T-4) and the host C tests; add a fixture with no model
+   output for T-9.
+5. Companion (`companion/src/cambot/history.py`, `sync.py`): records without
+   `caption` already load (empty caption). Two changes: while captions and
+   nouls are both off the sync looks for new records only every 10 minutes, so
+   motion-only records would show up late; look as often as with indexing on.
+   And the cache sets `PRAGMA user_version` but never reads it, so on an older
+   version delete `history.sqlite` and sync again (A-12).
+6. On the camera, with indexing off: records appear about every 60 s idle and
+   every 3 s with motion; recording frame rate and the internal RAM floor do
+   not move (T-6); `read_index_page` returns them; the companion timeline shows
+   them by motion. Then turn captions on and check a captioned record.

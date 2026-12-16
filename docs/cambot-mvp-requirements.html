@@ -749,15 +749,25 @@ button that scores the nouls on the live frame.</td>
 <td>Health: SD card present and free space, hours of video kept, Wi-Fi
 signal, time sync, indexing on or off, calls today against the budget,
 last model error, firmware version, uptime. Every red item links to its
-fix in the docs. Set the camera clock from the laptop when SNTP is
-blocked (common on lab networks), and warn while time is unsynced.</td>
+fix in the docs. Indexing off, or no model key at all, is a normal state
+shown in grey, not a red item (I-5). Set the camera clock from the
+laptop when SNTP is blocked (common on lab networks), and warn while
+time is unsynced.</td>
 <td>P0</td>
 </tr>
 <tr>
 <td>A-12</td>
 <td>Index history: the companion syncs index records from each camera
 into a local SQLite file (as the registrar does today), so the timeline
-and chat reach further back than the camera’s RAM.</td>
+and chat reach further back than the camera’s RAM. The SQLite file is a
+cache that can be rebuilt: it records a schema version
+(<code>PRAGMA user_version</code>, set today), and a companion that
+finds an older one deletes it and syncs again rather than migrating (not
+built yet; section 16.6 of the firmware plan). The companion treats the
+sync cursor as opaque and never parses it. Records without a caption or
+noul scores (I-5) are kept and shown on the timeline by motion. These
+rules keep the post-MVP annotation sync (I-7) a change of the sync code
+only.</td>
 <td>P0</td>
 </tr>
 <tr>
@@ -941,6 +951,50 @@ Recording continues outside it.</td>
 and Health says so. Recording never stops for indexing, budget, chat or
 network trouble (existing rule).</td>
 <td>P0</td>
+</tr>
+<tr>
+<td>I-5</td>
+<td>The camera writes a keyframe record for every keyframe, whether or
+not a model runs: with indexing off, with no model key, while the cap
+(I-4) or a schedule (I-3) pauses indexing, and when a model call fails.
+A camera with no model key is fully set up and useful (live view,
+recording, a motion timeline). Today no record is written unless
+captions or JEV are on, so that history could never be annotated later
+(I-7).</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>I-6</td>
+<td>Index records say what produced each part. Fields a model did not
+produce are left out, not written empty. <code>source</code> is
+<code>camera</code>. <code>model</code> names the caption model and
+appears only with a caption; <code>watch_model</code> names the noul
+model and appears only with <code>watch</code>. <code>skip</code> gives
+the reason no model ran (<code>off</code>, <code>no_key</code>,
+<code>budget</code>, <code>schedule</code>, <code>error</code>).
+<code>seg</code> plus <code>frame</code> identifies the keyframe. Exact
+shape: <code>firmware-repo-plan.md</code> section 16.2. Fixed before the
+golden files (T-9) are written.</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>I-7</td>
+<td>Inference from outside the camera: an agent (Cursor, Claude Code, a
+batch job on another machine) lists keyframes that lack a caption or
+noul score, fetches the masked frames, runs its own model and writes the
+results back to the camera as annotations. Annotations sync both ways
+between camera and companion. Design: <code>firmware-repo-plan.md</code>
+section 16.</td>
+<td>Post-MVP</td>
+</tr>
+<tr>
+<td>I-8</td>
+<td>Webhooks for outside annotations: a camera setting chooses whether
+noul webhooks fire for annotations from the camera only, or also from
+tokens the owner marks as trusted (for example a remote machine that
+runs all inference in batch). Off by default, so a late annotation on an
+old frame does not raise a “now” alert.</td>
+<td>Post-MVP</td>
 </tr>
 </tbody>
 </table>
@@ -1534,7 +1588,8 @@ outgoing frames, overnight soak.</td>
 <tr>
 <td>T-9</td>
 <td>Golden-file tests for the SD card layout, index records and NVS
-config schema.</td>
+config schema. Write the index fixtures after the record shape in I-6
+lands, and include a record with no model output.</td>
 <td>P1</td>
 </tr>
 <tr>
@@ -1705,7 +1760,9 @@ flasher, release CI, LAN simulator</td>
 <tr>
 <td>3</td>
 <td>Setup code, tokens, settings, keys and health endpoints (P-1 to
-P-4). Release-binary agent path in <code>fixr/SETUP.md</code>.</td>
+P-4). Release-binary agent path in <code>fixr/SETUP.md</code>. Keyframe
+records without a model and the record shape (I-5, I-6; task list in
+<code>firmware-repo-plan.md</code> section 16.6, needs a camera).</td>
 <td>First-run setup, Scene page and nouls, Settings, Health, key
 tests.</td>
 <td>Setup from the box to the Scene page with the companion only</td>
@@ -1737,9 +1794,10 @@ Timeline (keep Ask). Do not cut live view, face masking, the setup code,
 the OTA partition layout, or the docs pages marked P0.</p>
 <p><strong>After the MVP, in order:</strong> firmware updates over Wi-Fi
 (R-1), then the setup chat (C-3) if pilots show people struggle to write
-nouls, then the cost estimate (I-2). Settle license terms (Q-1) before
-any unit ships. Revisit enterprise Wi-Fi (S-8) only if pilot feedback
-calls for it.</p>
+nouls, then the cost estimate (I-2), then inference from outside the
+camera with two-way annotation sync (I-7, I-8). Settle license terms
+(Q-1) before any unit ships. Revisit enterprise Wi-Fi (S-8) only if
+pilot feedback calls for it.</p>
 <h2 id="pilot-success-measures">9. Pilot success measures</h2>
 <ul>
 <li>Median time from unboxing to the first answered question.</li>
@@ -1815,6 +1873,15 @@ Document <code>pipx install</code> first, <code>uvx</code> second</td>
 runs on the website and in the companion (S-11). A command-line
 <code>cambot flash</code> / <code>cambot wifi</code> with esptool and
 Improv serial, for agents and browsers without Web Serial, stays P1</td>
+</tr>
+<tr>
+<td>Q-9</td>
+<td>Must the camera run inference itself, or can people bring their own
+agent?</td>
+<td><strong>Decided (December 2026):</strong> outside inference with
+two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera
+indexing optional and makes the record format ready for it (I-5, I-6,
+A-12)</td>
 </tr>
 </tbody>
 </table>

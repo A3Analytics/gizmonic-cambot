@@ -214,8 +214,8 @@ time allows, else soon after. **P2** is later.
 | A-8 | Provider choice: captions and chat use OpenAI or Anthropic, whichever has a key; if both, the user picks. JEV powers nouls only. An OpenAI-compatible base URL setting lets labs use a local model server (Ollama, vLLM) or another provider (P1). | P0 |
 | A-9 | Pages: **Cameras** (the list from A-4), **Live**, **Timeline** (keyframes, motion, captions, noul scores; scrub; clip download), **Ask** (chat), **Scene** (A-10), **Settings**, **Health**. | P0 |
 | A-10 | Scene page: live view with an aim grid; a scene description field pre-filled with an example ("An Opentrons OT-2 liquid handler on a lab bench, seen from the front"); a noul editor ported from the registrar with starter nouls to copy ("Is a pipette tip attached?", "Is the deck door open?", "Is a person at the bench?"); and a **Test** button that scores the nouls on the live frame. | P0 |
-| A-11 | Health: SD card present and free space, hours of video kept, Wi-Fi signal, time sync, indexing on or off, calls today against the budget, last model error, firmware version, uptime. Every red item links to its fix in the docs. Set the camera clock from the laptop when SNTP is blocked (common on lab networks), and warn while time is unsynced. | P0 |
-| A-12 | Index history: the companion syncs index records from each camera into a local SQLite file (as the registrar does today), so the timeline and chat reach further back than the camera's RAM. | P0 |
+| A-11 | Health: SD card present and free space, hours of video kept, Wi-Fi signal, time sync, indexing on or off, calls today against the budget, last model error, firmware version, uptime. Every red item links to its fix in the docs. Indexing off, or no model key at all, is a normal state shown in grey, not a red item (I-5). Set the camera clock from the laptop when SNTP is blocked (common on lab networks), and warn while time is unsynced. | P0 |
+| A-12 | Index history: the companion syncs index records from each camera into a local SQLite file (as the registrar does today), so the timeline and chat reach further back than the camera's RAM. The SQLite file is a cache that can be rebuilt: it records a schema version (`PRAGMA user_version`, set today), and a companion that finds an older one deletes it and syncs again rather than migrating (not built yet; section 16.6 of the firmware plan). The companion treats the sync cursor as opaque and never parses it. Records without a caption or noul scores (I-5) are kept and shown on the timeline by motion. These rules keep the post-MVP annotation sync (I-7) a change of the sync code only. | P0 |
 | A-13 | Download a support bundle (camera status, recent log lines, config with secrets removed, companion version). Format the SD card behind a typed confirmation. | P1 |
 | A-14 | **Stretch:** the camera serves the same UI bundle, gzipped in the firmware image, for labs that cannot install the companion. Needs cookie login on the camera (X-1), a size budget (under 400 KB) and a way to run chat without the companion. Not before SLAS. | Stretch |
 
@@ -252,6 +252,10 @@ spec (T-3) and are built first, so both tracks work against the same contract.
 | I-2 | Live cost estimate next to the settings: calls and dollars per day at the current settings, plus estimated spend so far today. Until then, the Costs docs page (D-6) gives a table. | Post-MVP |
 | I-3 | Indexing schedule, for example weekdays 8:00 to 20:00 only. Recording continues outside it. | P1 |
 | I-4 | When the cap is reached, indexing pauses until midnight local time and Health says so. Recording never stops for indexing, budget, chat or network trouble (existing rule). | P0 |
+| I-5 | The camera writes a keyframe record for every keyframe, whether or not a model runs: with indexing off, with no model key, while the cap (I-4) or a schedule (I-3) pauses indexing, and when a model call fails. A camera with no model key is fully set up and useful (live view, recording, a motion timeline). Today no record is written unless captions or JEV are on, so that history could never be annotated later (I-7). | P0 |
+| I-6 | Index records say what produced each part. Fields a model did not produce are left out, not written empty. `source` is `camera`. `model` names the caption model and appears only with a caption; `watch_model` names the noul model and appears only with `watch`. `skip` gives the reason no model ran (`off`, `no_key`, `budget`, `schedule`, `error`). `seg`, `frame` and `t` together identify the keyframe. Exact shape: `firmware-repo-plan.md` section 16.2. Fixed before the golden files (T-9) are written. | P0 |
+| I-7 | Inference from outside the camera: an agent (Cursor, Claude Code, a batch job on another machine) lists keyframes that lack a caption or noul score, fetches the masked frames, runs its own model and writes the results back to the camera as annotations. Annotations sync both ways between camera and companion. Design: `firmware-repo-plan.md` section 16. | Post-MVP |
+| I-8 | Webhooks for outside annotations: a camera setting chooses whether noul webhooks fire for annotations from the camera only, or also from tokens the owner marks as trusted (for example a remote machine that runs all inference in batch). Off by default, so a late annotation on an old frame does not raise a "now" alert. | Post-MVP |
 
 ### 4.5 Privacy: face masking (F)
 
@@ -424,7 +428,7 @@ in new code, which matters most once over-the-air updates ship.
 | T-6 | Dev-board test command: flash, Improv setup, contract suite, recording rate, memory floor. Run during development and on every release candidate. | P0 |
 | T-7 | Light face-masking checks: forced-failure test for fail-closed behavior, and a small photo set (a few dozen, covering the cases in F-6) checked on every outgoing path. | P0 |
 | T-8 | Dedicated bench rig: nightly runs, a stronger detector scanning all outgoing frames, overnight soak. | Post-MVP |
-| T-9 | Golden-file tests for the SD card layout, index records and NVS config schema. | P1 |
+| T-9 | Golden-file tests for the SD card layout, index records and NVS config schema. Write the index fixtures after the record shape in I-6 lands, and include a record with no model output. | P1 |
 | T-10 | Fuzz tests for the parsers that read network input (HTTP queries, Improv, JSON bodies). | P2 |
 
 ## 5. Case requirements for the Astra redesign
@@ -472,7 +476,7 @@ written first.
 |---|---|---|---|
 | 1 | CI with host tests, firmware builds and the size check (T-1). Merge face masking. OTA partition layout and rollback (R-2). Config in NVS. | | A camera boots with no `secrets.h` and masks faces on `frame.jpg` (done) |
 | 2 | API spec (T-3). Bluetooth and serial Improv. mDNS service (S-9). Shared masked frame (P-5). Setup page and browser flasher. Release CI. | Package skeleton, LAN simulator (T-4), camera list and Add by IP, **Live** view. | A fresh board goes from USB to Wi-Fi from the web page; the companion shows its live view. **Status (13 Dec):** serial Improv, mDNS, the shared masked frame, the companion skeleton, camera list, Add by IP, mDNS discovery and masked live view are done and checked on hardware. Open: API spec, Bluetooth Improv, setup page and flasher, release CI, LAN simulator |
-| 3 | Setup code, tokens, settings, keys and health endpoints (P-1 to P-4). Release-binary agent path in `fixr/SETUP.md`. | First-run setup, Scene page and nouls, Settings, Health, key tests. | Setup from the box to the Scene page with the companion only |
+| 3 | Setup code, tokens, settings, keys and health endpoints (P-1 to P-4). Release-binary agent path in `fixr/SETUP.md`. Keyframe records without a model and the record shape (I-5, I-6; task list in `firmware-repo-plan.md` section 16.6, needs a camera). | First-run setup, Scene page and nouls, Settings, Health, key tests. | Setup from the box to the Scene page with the companion only |
 | 4 | Dev-board test command (T-6). Fixes from the companion. | Index history, Timeline, Ask. Fake model server and end-to-end tests (T-5). | A test question answered with cited frames |
 | 5 | Masking checks (T-7). Release candidate on the dev board. | Docs site. Install tests on clean laptops (L-5). Five hallway tests. Fix what they hit. Freeze. | 4 of 5 testers finish unaided in under 15 minutes |
 | Show | SLAS demo; pilot units prepared and shipped after the show. | | |
@@ -483,7 +487,8 @@ partition layout, or the docs pages marked P0.
 
 **After the MVP, in order:** firmware updates over Wi-Fi (R-1), then the setup
 chat (C-3) if pilots show people struggle to write nouls, then the cost
-estimate (I-2). Settle license terms (Q-1) before any unit ships. Revisit
+estimate (I-2), then inference from outside the camera with two-way annotation
+sync (I-7, I-8). Settle license terms (Q-1) before any unit ships. Revisit
 enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 
 ## 9. Pilot success measures
@@ -507,6 +512,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | Q-6 | Do pilot labs pay for their own model usage? | Yes, with their own keys; we provide a cost table in the docs and a default daily cap |
 | Q-7 | Package name and install command | `cambot` if free on PyPI (unchecked), else `gizmonic-cambot` with a `cambot` command. Document `pipx install` first, `uvx` second |
 | Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The same setup page runs on the website and in the companion (S-11). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
+| Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
 ## 11. License options
 
@@ -553,7 +559,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's picture panel in a browser: fake camera only |
 | A-10 | Camera side only (P-1). The registrar still has the editor | See P-1 |
 | A-11 | Camera side only (P-4). No page, and the companion does not set the clock | See P-4 |
-| A-12 | Yes | Partly. Copying the index from a card: no |
+| A-12 | Partly. The cache is not yet rebuilt when its schema version is old | Partly. Copying the index from a card: no |
 | P-1, P-2, P-3 | Yes | Yes, with the contract suite |
 | P-4 | Yes | Yes, with the contract suite |
 | P-5 | Yes | Yes |
@@ -579,6 +585,8 @@ with the BOOT button, from the companion. It was tried on a camera.
 Not started: Bluetooth (S-2), setup mode and factory reset (S-5, S-6, P-6),
 SoftAP (S-7), the setup page (S-10, S-11), the browser flasher and the clean
 laptop tests (L-2, L-4, L-5), provider choice (A-8), the support bundle (A-13),
-chat (C-1 to C-5), schedules and cost (I-2, I-3), updates, crash counter and
+chat (C-1 to C-5), schedules and cost (I-2, I-3), keyframe records without
+a model and the new record shape (I-5, I-6), inference from outside the camera
+(I-7, I-8), updates, crash counter and
 LED (R-1, R-4, R-5), the simulator, end-to-end and dev-board test commands and
 the rest of testing (T-4 to T-10), the docs site (D) and pilot operations (O).
