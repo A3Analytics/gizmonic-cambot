@@ -103,14 +103,11 @@ Reference magnet: [Radial Magnet 22 mm rubber-coated assembly (SKU 9763)](https:
 
 | Document | Read it for |
 |---|---|
-| [White paper](docs/cambot-whitepaper.pdf) | What it is and how a question becomes an answer |
-| [Mechanical spec](docs/cambot-astra-mechanical-spec.pdf) | Current PETG kit and W-Mount contract |
-| [Firmware / software plan](docs/cambot-firmware-repo-plan.pdf) | Tree, API, indexer, registrar, remaining milestones |
-| [MVP requirements](docs/cambot-mvp-requirements.pdf) | What the first public release needs, and what is done (draft) |
+| [White paper](docs/src/whitepaper.md) | What it is and how a question becomes an answer |
+| [Mechanical spec](docs/src/astra-mechanical-spec.md) | Current PETG kit and W-Mount contract |
+| [Firmware / software plan](docs/src/firmware-repo-plan.md) | Tree, API, indexer, registrar, remaining milestones |
+| [MVP requirements](docs/src/mvp-requirements.md) | What the first public release needs, and what is done (draft) |
 | [Setup guide](fixr/SETUP.md) | End-to-end install and troubleshooting |
-
-HTML copies sit next to the PDFs. Sources are in `docs/src`. `docs/build.sh`
-rebuilds them (needs pandoc and Google Chrome).
 
 ## Contributing install tips
 

@@ -2,8 +2,8 @@
 // companion's local copy (A-12). Loaded before app.js; uses its $ and api().
 //
 // One horizontal strip for the day, zoomed with the mouse wheel, with lanes
-// stacked under one time axis: the minutes the camera recorded with motion at
-// each keyframe, one lane per noul (watch question) plotting its score, and
+// stacked under one time axis: the minutes the camera recorded with each
+// minute's peak motion (and the motion at each keyframe), one lane per noul (watch question) plotting its score, and
 // the keyframes that got a caption. Hover to scrub (captions and scores come
 // from the local copy, nothing is asked of the camera), click to load the
 // recorded picture, drag to choose a range to play or download.
@@ -20,6 +20,12 @@ const Timeline = (() => {
   const YES = 0.5;
   const NOUL_GAP_S = 300;  // longer than this without a score breaks the line
   const dayMs = 86400000;
+  // The bar height of a motion level is logarithmic: the level is the mean
+  // change over the whole picture, so a pipette scores a few thousandths and a
+  // person in front of the camera a hundred times that. One thousandth, the
+  // smallest the camera stores, is the thin line at the bottom.
+  const MOTION_LOW = 0.001;
+  const MOTION_TOP = 0.01;  // a full bar stands for at least this much
 
   const tl = {
     cam: null,
@@ -63,6 +69,8 @@ const Timeline = (() => {
     if (s < 86400) return `${Math.round(s / 3600)} h ago`;
     return `${Math.round(s / 86400)} days ago`;
   };
+  // 0.004 is "0.4%": rounding to whole percents would call it no motion.
+  const percent = (m) => `${(m * 100).toFixed(m < 0.1 ? 1 : 0)}%`;
   const span = (a, b) => {
     const s = Math.round(b - a);
     if (s < 60) return `${s} s`;
@@ -164,9 +172,9 @@ const Timeline = (() => {
       $("tl-sync").textContent = `Could not read the history: ${err.message}`;
     }
     render();
-    // Keep today current; past days change only while the first copy runs.
+    // Keep today current; past days change only while something is being copied.
     const sync = tl.data && tl.data.sync;
-    if (to > Date.now() / 1000 || (sync && !sync.caught_up)) {
+    if (to > Date.now() / 1000 || (sync && (!sync.caught_up || sync.running)) || motionGaps().pending) {
       tl.timer = setTimeout(() => { if (token === tl.token) load(); }, REFRESH_MS);
     }
   }
@@ -179,6 +187,9 @@ const Timeline = (() => {
     renderSync();
     renderNotices();
     renderEmpty();
+    renderMask();
+    const gaps = motionGaps();
+    $("tl-unknown").hidden = !(gaps.pending || gaps.gone);
     layout();
     renderDetail();
   }
@@ -194,6 +205,14 @@ const Timeline = (() => {
     else if (!s.last_try) parts.push("history not synced yet");
     if (h.records || h.minutes) parts.push(`${h.minutes.toLocaleString()} recorded minutes, ${h.records.toLocaleString()} keyframes kept on this computer`);
     $("tl-sync").textContent = parts.join(" · ");
+  }
+
+  // Clips are masked, or not, by the camera's setting at the time they are sent.
+  function renderMask() {
+    const mask = tl.data ? tl.data.sync.face_mask : null;
+    $("tl-mask").textContent = mask === true ? "The camera masks faces in clips and pictures."
+      : mask === false ? "Face masking is off on this camera: faces in clips and pictures are not hidden."
+        : "It is not known whether this camera masks faces.";
   }
 
   function notice(kind, text) {
@@ -220,12 +239,47 @@ const Timeline = (() => {
         + "the clock is set from this computer (the Health page, coming next)."));
     }
     if (s.indexing === false && s.watch === false) {
-      list.append(notice("info", "Indexing is off on this camera, so there are no new captions, noul scores or motion levels: "
-        + "the camera writes keyframes only while indexing or watch questions are on. Recorded minutes still show."));
+      list.append(notice("info", "Indexing is off on this camera, so there are no new captions or noul scores: "
+        + "the camera writes keyframes only while indexing or watch questions are on. Recorded minutes and their motion do not need it."));
+    }
+    const gaps = motionGaps();
+    const count = (n) => (n === 1 ? "1 recorded minute has" : `${n.toLocaleString()} recorded minutes have`);
+    if (gaps.pending && s.motion_api === false) {
+      list.append(notice("warn", `${count(gaps.pending)} no motion level here (hatched). That does not mean nothing moved: `
+        + "this camera’s firmware does not report motion. The levels are on its SD card and fill in after a firmware update, "
+        + "for video still on the card."));
+    } else if (gaps.pending) {
+      list.append(notice("info", `${count(gaps.pending)} no motion level yet (hatched). That does not mean nothing moved: `
+        + "the levels are read from the camera’s SD card, an hour of video at a time."));
+    }
+    if (gaps.gone) {
+      list.append(notice("info", `${count(gaps.gone)} no motion level (hatched) and the camera’s SD card no longer has the video, `
+        + "so it is not known whether anything moved."));
     }
     if (d.thinned) {
       list.append(notice("info", "This day has more keyframes than the page draws at once; some keyframes without a caption are left out."));
     }
+  }
+
+  // Recorded minutes of the day without any motion level, from the minute or
+  // a keyframe in it: still to be read from the card, or gone from it.
+  function motionGaps() {
+    const gaps = { pending: 0, gone: 0 };
+    if (!tl.data) return gaps;
+    const known = keyframeMinutes();
+    for (const m of tl.data.minutes) {
+      if (typeof m.motion === "number" || known.has(m.t)) continue;
+      if (m.motion_checked) gaps.gone += 1; else gaps.pending += 1;
+    }
+    return gaps;
+  }
+
+  function keyframeMinutes() {
+    const known = new Set();
+    for (const r of tl.data ? tl.data.records : []) {
+      if (typeof r.motion === "number") known.add(Math.floor(r.t / 60) * 60);
+    }
+    return known;
   }
 
   function dayHasData() {
@@ -438,15 +492,69 @@ const Timeline = (() => {
     }
     flush();
     g.globalAlpha = 1;
-    let peak = 0.05;
-    for (const r of records) if (typeof r.motion === "number" && r.motion > peak) peak = r.motion;
+    let peak = MOTION_TOP;
+    for (const list of [mins, records]) {
+      for (const r of list) if (typeof r.motion === "number" && r.motion > peak) peak = r.motion;
+    }
+    const barH = (m) => {
+      const level = m > MOTION_LOW ? Math.log(m / MOTION_LOW) / Math.log(peak / MOTION_LOW) : 0;
+      return Math.max(1.5, level * (lane.h - 4));
+    };
+    const bar = (left, width, m) => {
+      const bh = barH(m);
+      g.fillRect(left, lane.y + lane.h - bh, width, bh);
+    };
+
+    // Each minute's peak. Zoomed out, minutes share a pixel: the highest counts.
+    const known = keyframeMinutes();
+    const columns = new Map();
+    const unknown = [];  // runs of minutes whose motion is not known
+    g.fillStyle = c.rec;
+    g.globalAlpha = 0.6;
+    for (const m of mins) {
+      if (m.t + 60 <= v.from || m.t >= v.to) continue;
+      if (typeof m.motion === "number") {
+        if (pps * 60 >= 2) { bar(x(m.t), pps * 60 - (pps * 60 >= 6 ? 1 : 0), m.motion); continue; }
+        const px = Math.floor(x(m.t));
+        columns.set(px, Math.max(columns.get(px) || 0, m.motion));
+      } else if (!known.has(m.t)) {
+        const last = unknown[unknown.length - 1];
+        if (last && last[1] === m.t) last[1] = m.t + 60; else unknown.push([m.t, m.t + 60]);
+      }
+    }
+    for (const [px, m] of columns) bar(px, Math.max(1, Math.ceil(pps * 60)), m);
+    g.globalAlpha = 1;
+    drawUnknown(g, lane, x, c, unknown);
+
     const bw = Math.max(1.5, Math.min(4, pps * 8));
     g.fillStyle = c.rec;
     for (let i = lo; i < records.length && records[i].t <= v.to + 60; i++) {
       const r = records[i];
       if (typeof r.motion !== "number") continue;
-      const bh = Math.max(1.5, Math.min(1, r.motion / peak) * (lane.h - 4));
-      g.fillRect(x(r.t) - bw / 2, lane.y + lane.h - bh, bw, bh);
+      bar(x(r.t) - bw / 2, bw, r.motion);
+    }
+  }
+
+  // Hatching over minutes whose motion is not known, so they do not look like
+  // minutes in which nothing moved.
+  function drawUnknown(g, lane, x, c, runs) {
+    const v = tl.view;
+    g.strokeStyle = c.muted;
+    g.lineWidth = 1;
+    for (const [from, to] of runs) {
+      const a = x(Math.max(from, v.from));
+      const b = Math.max(a + 2, x(Math.min(to, v.to)));
+      g.save();
+      g.beginPath();
+      g.rect(a, lane.y, b - a, lane.h);
+      g.clip();
+      g.beginPath();
+      for (let px = Math.floor(a / 6) * 6; px < b + lane.h; px += 6) {
+        g.moveTo(px, lane.y);
+        g.lineTo(px - lane.h, lane.y + lane.h);
+      }
+      g.stroke();
+      g.restore();
     }
   }
 
@@ -567,7 +675,7 @@ const Timeline = (() => {
 
   function recordedAt(t) {
     const m = Math.floor(t / 60) * 60;
-    return Boolean(tl.data && tl.data.minutes.some((x) => x.t === m));
+    return (tl.data && tl.data.minutes.find((x) => x.t === m)) || null;
   }
 
   function onMove(event) {
@@ -594,8 +702,11 @@ const Timeline = (() => {
       text = rec ? `${clock(rec.t)} · ${lane.label} ${rec.nouls[lane.label].toFixed(2)}` : `${text} · no score`;
     } else {
       const rec = nearest(t, Math.max(30, perPx * 4), (r) => typeof r.motion === "number");
-      if (!recordedAt(t)) text += " · nothing recorded";
-      else if (rec) text += ` · motion ${Math.round(rec.motion * 100)}%`;
+      const minute = recordedAt(t);
+      if (!minute) text += " · nothing recorded";
+      else if (typeof minute.motion === "number") text += ` · peak motion this minute ${percent(minute.motion)}`;
+      else if (rec) text += ` · motion ${percent(rec.motion)}`;
+      else text += " · recorded, motion not known";
     }
     tip.textContent = text;
     const box = $("tl-board").getBoundingClientRect();
@@ -734,7 +845,7 @@ const Timeline = (() => {
       const body = document.createElement("span");
       body.className = "tl-record-body";
       const cap = document.createElement("span");
-      cap.textContent = r.caption || (typeof r.motion === "number" ? `Motion ${Math.round(r.motion * 100)}%` : "Keyframe");
+      cap.textContent = r.caption || (typeof r.motion === "number" ? `Motion ${percent(r.motion)}` : "Keyframe");
       body.append(cap);
       const nouls = Object.entries(r.nouls || {});
       if (nouls.length) {
@@ -836,6 +947,8 @@ const Timeline = (() => {
   }
 
   function showPrivacy(value) {
+    // Newer than the last sync: the setting may have changed since.
+    if (tl.data && PRIVACY[value || ""]) { tl.data.sync.face_mask = value !== "off"; renderMask(); }
     const pill = $("tl-privacy");
     const entry = PRIVACY[value || ""];
     if (!entry) { pill.hidden = true; return; }

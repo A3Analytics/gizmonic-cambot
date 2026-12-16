@@ -314,6 +314,7 @@ h2 { font-size: 13px; }
 .tl-view-range { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 150px; }
 .key { display: inline-block; flex: none; width: 12px; height: 10px; border-radius: 2px; }
 .key.rec { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset -4px 0 0 -1px var(--accent); }
+.key.unknown { background: repeating-linear-gradient(135deg, var(--muted) 0 1px, transparent 1px 4px); box-shadow: inset 0 0 0 1px var(--border); }
 .key.noul { height: 3px; }
 .key.cap { width: 3px; height: 12px; background: var(--muted); }
 
