@@ -11,9 +11,9 @@ the first public release. It changes the architecture in
 <code>firmware-repo-plan.md</code>: the camera records, indexes and masks on
 its own, and people use it through <code>cambot</code>, a companion app
 installed with pip that replaces the LAN registrar. The camera no longer
-registers itself; the app finds it. That plan, <code>fixr/SETUP.md</code> and
-<code>AGENTS.md</code> are revised once the decisions in section 10 are made.
-Items marked <strong>TBV</strong> are not verified on hardware yet.
+registers itself; the app finds it. Sections 1 to 11 say what the release needs.
+<strong>Section 12 says what is built and what has been tested on a
+camera.</strong> Items marked <strong>TBV</strong> are not verified on hardware yet.
 </div>
 
 <div class="note">
@@ -230,7 +230,7 @@ spec (T-3) and are built first, so both tracks work against the same contract.
 | P-2 | Keys: set and clear each model key; reads show only the last four characters. | P0 |
 | P-3 | Setup: exchange the one-time setup code (or a recent BOOT press) for an admin password and an API token; create and revoke tokens. | P0 |
 | P-4 | Health and time: one status call with every A-11 item; set the clock. | P0 |
-| P-5 | Live frame: one masked JPEG per new recorder frame, cached and shared by every caller, so three open viewers cost one face search, not three. Today `frame.jpg` masks again for each request. | P0 |
+| P-5 | Live frame: one masked JPEG per new recorder frame, cached and shared by every caller, so three open viewers cost one face search, not three. | P0 |
 | P-6 | Factory reset and SD card format, each behind the admin password and a confirmation field in the request. | P1 |
 
 ### 4.3 Chat agent (C)
@@ -253,14 +253,14 @@ spec (T-3) and are built first, so both tracks work against the same contract.
 | I-3 | Indexing schedule, for example weekdays 8:00 to 20:00 only. Recording continues outside it. | P1 |
 | I-4 | When the cap is reached, indexing pauses until midnight local time and Health says so. Recording never stops for indexing, budget, chat or network trouble (existing rule). | P0 |
 | I-5 | The camera writes a keyframe record for every keyframe, whether or not a model runs: with indexing off, with no model key, while the cap (I-4) or a schedule (I-3) pauses indexing, and when a model call fails. A camera with no model key is fully set up and useful (live view, recording, a motion timeline). Today no record is written unless captions or JEV are on, so that history could never be annotated later (I-7). | P0 |
-| I-6 | Index records say what produced each part. Fields a model did not produce are left out, not written empty. `source` is `camera`. `model` names the caption model and appears only with a caption; `watch_model` names the noul model and appears only with `watch`. `skip` gives the reason no model ran (`off`, `no_key`, `budget`, `schedule`, `error`). `seg` plus `frame` identifies the keyframe. Exact shape: `firmware-repo-plan.md` section 16.2. Fixed before the golden files (T-9) are written. | P0 |
+| I-6 | Index records say what produced each part. Fields a model did not produce are left out, not written empty. `source` is `camera`. `model` names the caption model and appears only with a caption; `watch_model` names the noul model and appears only with `watch`. `skip` gives the reason no model ran (`off`, `no_key`, `budget`, `schedule`, `error`). `seg`, `frame` and `t` together identify the keyframe. Exact shape: `firmware-repo-plan.md` section 16.2. Fixed before the golden files (T-9) are written. | P0 |
 | I-7 | Inference from outside the camera: an agent (Cursor, Claude Code, a batch job on another machine) lists keyframes that lack a caption or noul score, fetches the masked frames, runs its own model and writes the results back to the camera as annotations. Annotations sync both ways between camera and companion. Design: `firmware-repo-plan.md` section 16. | Post-MVP |
 | I-8 | Webhooks for outside annotations: a camera setting chooses whether noul webhooks fire for annotations from the camera only, or also from tokens the owner marks as trusted (for example a remote machine that runs all inference in batch). Off by default, so a late annotation on an old frame does not raise a "now" alert. | Post-MVP |
 
 ### 4.5 Privacy: face masking (F)
 
-Top priority before release. The prototype on `claude/face-blur-78da52`
-(component `privacy`, esp-dl face detector) is the starting point.
+Top priority before release. Built in the component `privacy` (esp-dl face
+detector) and on by default.
 
 | ID | Requirement | P |
 |-----|------------------------------------------------------------|-----|
@@ -347,11 +347,12 @@ browser flasher.
 know within minutes whether they broke something, without a camera on the
 desk. Runs on a dev board catch what the simulator cannot.
 
-**Today:** 58 host tests pass (Python plus small C programs compiled on the
-host for motion, frame index and LLM request bodies). There is no CI, and the
-hardware checks in `test/hil/` are run by hand. Most firmware logic sits in
+**Today:** CI runs the host tests and builds the firmware on every pull
+request: Python code, the companion against fake cameras, and the plain-C
+firmware logic with sanitizers. The contract suite (`test/contract/`) and the
+checks in `test/hil/` are run by hand against a camera. Logic that still sits in
 files that need ESP-IDF to compile (`recorder_http.c`, `indexer.c`,
-`bringup.c`), so it has no tests.
+`bringup.c`) has no host tests.
 
 **Rule for contributors:** every bug fix adds a test at the lowest layer that
 would have caught it. A change to the recorder, face masking or the flash
@@ -451,13 +452,13 @@ remain in `astra-mechanical-spec.md`.
 | `secrets.h` | Optional development defaults only. |
 | `fixr/SETUP.md` | Rewritten for the agent path: flash the release binary with esptool (L-3), then hand over to Bluetooth or USB Wi-Fi setup. Building from source becomes its own section. The agent contract (section 0) stays. |
 | Cambot Cloud firmware work (claim, relay) | Kept behind a build option, off in the public release, unless Q-3 says otherwise. |
-| Face-blur prototype branch | Merged first, before other firmware work, because it touches `bringup.c` and `recorder_http.c`. |
+| Face-blur prototype branch | Merged; masking is in the default build. |
 
 ## 7. Firmware budget
 
 | Resource | Today | MVP adds | Note |
 |---|---|---|---|
-| App image | 2.2 MB in a 6 MB slot | NimBLE, mDNS; the admin UI only if A-14 is built | R-2 done |
+| App image | 2.9 MB in a 6 MB slot | NimBLE; the admin UI only if A-14 is built | R-2 done |
 | Flash | 16 MB | Two 6 MB OTA slots | Fits |
 | PSRAM | 8 MB | Face detection buffers, one shared masked frame (P-5) | Measure with masking, chat tool calls and live viewers together (TBV) |
 | Internal RAM | Tight with Wi-Fi and TLS | BLE during setup only | S-5 frees BLE after setup |
@@ -533,3 +534,59 @@ Relicensing is simple only while all contributors agree; do it before outside
 contributions arrive. A license change applies only to versions published
 after it: anyone who downloads the repo before then keeps today's terms for
 that copy.
+
+## 12. Status on main (15 December 2026)
+
+Checked against the code on `main`. **Built** means the code is there.
+**Tried on a camera** means someone ran it on a real board; passing against a
+fake camera or in host tests does not count. Where this differs from the status
+note in section 8, this table is newer. Requirements not listed are not started.
+
+| ID | Built | Tried on a camera |
+|----------|------------------------------------|------------------------------|
+| S-1 | Yes. A build without `secrets.h` boots unconfigured and waits for Wi-Fi over USB | Yes |
+| S-3 | Partly. A command-line script (`improv_wifi.py`), not a web page | Yes |
+| S-4 | Partly. The script prints a one-time link with the address and code | Yes |
+| S-8 | Yes, in `fixr/SETUP.md` | Not applicable |
+| S-9 | Yes | Yes |
+| L-1, L-3 | Not yet. The release workflow makes the files they need, but nothing is published | No |
+| A-1 | Partly. Runs from a checkout; not on PyPI | Not applicable |
+| A-2, A-3 | Yes | Yes |
+| A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
+| A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Not from an erased board to the end |
+| A-6 | Yes, plus pause and orientation | Yes, except pausing and giving way to slow requests |
+| A-7 | Camera side only (P-2). No page, no **Test** button | See P-2 |
+| A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's picture panel in a browser: fake camera only |
+| A-10 | Camera side only (P-1). The registrar still has the editor | See P-1 |
+| A-11 | Camera side only (P-4). No page, and the companion does not set the clock | See P-4 |
+| A-12 | Partly. The cache is not yet rebuilt when its schema version is old | Partly. Copying the index from a card: no |
+| P-1, P-2, P-3 | Yes | Yes, with the contract suite |
+| P-4 | Yes | Yes, with the contract suite |
+| P-5 | Yes | Yes |
+| C-6 | Not in the companion. `fixr/SETUP.md` S10 has the config | No |
+| I-1 | Camera side only, through the API | Yes, with the contract suite |
+| I-4 | Partly. The cap pauses indexing until midnight UTC, not local time | No record of a test |
+| F-1, F-3, F-4, F-5 | Yes | Yes, except a long clip |
+| F-2 | Yes | Failure paths: no |
+| F-6, F-11 | Partly. Times are measured; there is no miss rate on a test set | Yes, informally |
+| F-7, F-8, F-9, F-10 | Yes | Yes |
+| X-1 | Partly. Tokens work; revoking them is only in the API, not the companion | Yes |
+| X-2, X-3 | Yes | Yes |
+| X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
+| R-2 | Yes | Layout: yes. Rollback: no record of a test |
+| R-3 | Yes, the workflow | Never run; no board flashed from its files |
+| T-1 | Yes, for the release and development builds | Not applicable |
+| T-2 | Yes, as a rule for new code | Not applicable |
+| T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |
+
+Also built, without a requirement of its own: resetting a forgotten password
+with the BOOT button, from the companion. It was tried on a camera.
+
+Not started: Bluetooth (S-2), setup mode and factory reset (S-5, S-6, P-6),
+SoftAP (S-7), the setup page (S-10, S-11), the browser flasher and the clean
+laptop tests (L-2, L-4, L-5), provider choice (A-8), the support bundle (A-13),
+chat (C-1 to C-5), schedules and cost (I-2, I-3), keyframe records without
+a model and the new record shape (I-5, I-6), inference from outside the camera
+(I-7, I-8), updates, crash counter and
+LED (R-1, R-4, R-5), the simulator, end-to-end and dev-board test commands and
+the rest of testing (T-4 to T-10), the docs site (D) and pilot operations (O).

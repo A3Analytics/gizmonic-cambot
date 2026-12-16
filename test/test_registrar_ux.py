@@ -423,7 +423,7 @@ def test_orientation_round_trip(stack):
     assert stack["camera"].orientation == "rotate180"
 
     with pytest.raises(urllib.error.HTTPError) as bad:
-        _json(url, method="POST", payload={"orientation": "rotate90"})
+        _json(url, method="POST", payload={"orientation": "rotate45"})
     assert bad.value.code == 400
     assert stack["camera"].orientation == "rotate180"
 

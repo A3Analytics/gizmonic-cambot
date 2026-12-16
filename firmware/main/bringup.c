@@ -31,6 +31,7 @@
 #include "nvs_flash.h"
 #include "cambot_config.h"
 #include "cambot_config_nvs.h"
+#include "cambot_http_work.h"
 #include "cambot_improv_serial.h"
 #include "cambot_llm_client.h"
 #include "cambot_privacy.h"
@@ -441,6 +442,12 @@ static esp_err_t frame_get(httpd_req_t *req) {
         httpd_resp_set_status(req, "401 Unauthorized");
         return httpd_resp_sendstr(req, "unauthorized\n");
     }
+    /* A recorded frame, a clip, a noul test or an MCP call is in progress:
+     * give way to it rather than compete for the face search, the card and
+     * Wi-Fi. The reply says why; viewers poll again and resume on their own. */
+    if (cambot_work_preempt_live(req)) {
+        return ESP_OK;
+    }
 
     /* Prefer the recorder's last JPEG so preview does not steal the sensor.
      * One masked copy per recorder frame is shared by every viewer (P-5). */
@@ -498,7 +505,8 @@ static esp_err_t frame_get(httpd_req_t *req) {
 
 /* Apply an orientation name to the sensor. The sensor flips and mirrors as it
  * reads out, so this costs nothing per frame and every consumer (recorder,
- * masking, preview) sees the corrected image. */
+ * masking, preview) sees the corrected image. A quarter turn is made as each
+ * frame leaves the camera (cambot_privacy_set_turn). */
 static bool apply_orientation(const char *name) {
     bool vflip = false, hmirror = false;
     if (!cambot_orientation_parse(name, &vflip, &hmirror)) {
@@ -509,6 +517,9 @@ static bool apply_orientation(const char *name) {
     bool ok = sensor && sensor->set_vflip && sensor->set_hmirror && sensor->set_vflip(sensor, vflip) == 0 &&
               sensor->set_hmirror(sensor, hmirror) == 0;
     xSemaphoreGive(camera_lock);
+    if (ok) {
+        cambot_privacy_set_turn(cambot_orientation_turn(name));
+    }
     printf("orientation=%s %s\n", name, ok ? "applied" : "fail");
     return ok;
 }
@@ -556,7 +567,7 @@ static esp_err_t orientation_post(httpd_req_t *req) {
     const char *value = cJSON_IsString(name) ? name->valuestring : NULL;
     if (!value || cambot_config_check("orientation", value) != CAMBOT_CONFIG_OK) {
         cJSON_Delete(body);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "orientation must be normal, flip, mirror or rotate180");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "orientation must be normal, flip, mirror, rotate90, rotate180 or rotate270");
         return ESP_OK;
     }
     cambot_config_t next = config;
@@ -730,6 +741,7 @@ void app_main(void) {
      * starts; face_model changes apply at the next restart. */
     snprintf(face_model_active, sizeof face_model_active, "%s", config.face_model);
     cambot_privacy_configure(config.face_model, strcmp(config.face_mask, "on") == 0);
+    cambot_privacy_set_turn(cambot_orientation_turn(config.orientation)); /* recordings need it without a sensor too */
 
     /* A sensor that fails to start (loose ribbon, damaged module) must not take
      * the network down with it: the camera still joins Wi-Fi, serves its API

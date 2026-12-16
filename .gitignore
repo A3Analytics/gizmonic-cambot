@@ -31,3 +31,12 @@ firmware/version.txt
 # Test camera passwords kept locally
 cambot_passwords.txt
 cambot_secrets.txt
+
+# Regenerated housing intermediates; packaged exports live at kit top level
+hardware/cambot-minimum-petg-kit/source/housing/3mf/
+hardware/cambot-minimum-petg-kit/source/housing/stl/
+hardware/cambot-minimum-petg-kit/source/housing/step/
+hardware/cambot-minimum-petg-kit/source/housing/previews/
+hardware/cambot-minimum-petg-kit/source/housing/*.glb
+hardware/cambot-minimum-petg-kit/source/housing/validation.json
+hardware/cambot-minimum-petg-kit/source/housing/package-checks.json

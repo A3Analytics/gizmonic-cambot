@@ -25,34 +25,50 @@ appear only as the environment variable names in `secrets`.
 | Value | Where it lives |
 |---|---|
 | Wi-Fi password | `CAMBOT_WIFI_PASSWORD` |
-| Camera access password | `CAMBOT_CAMERA_PASSWORD` |
+| Camera API token, for the registrar | `CAMBOT_CAMERA_PASSWORD` (the old name; see below) |
 | Model API key | `CAMBOT_MODEL_KEY` |
-| Host time zone | `CAMBOT_TZ` or `TZ` (IANA), or `setup.time_zone` in the profile |
+| Host time zone, for the registrar | `CAMBOT_TZ` or `TZ` (IANA), or `setup.time_zone` in the profile |
 
 `ask_before_setup` is the list an agent still has to get from the user. Do not
 guess a time zone, a scene description, or a model endpoint.
 
 ## Registrar
 
-The registrar is a development tool and is not part of the first public
-release. It is being replaced by `cambot`, a companion app installed with pip
-(`companion/` in this repo), which finds cameras by mDNS or IP address instead
-of having them register (see `docs/src/mvp-requirements.md`, still a draft).
-Until the companion covers live view, nouls and asking questions, use the
-registrar.
+You do not need the registrar to set up or watch a camera: use the companion app
+in [`companion/`](../companion/README.md). The registrar is a development tool
+that the companion is replacing, and it is not part of the first public release
+(see `docs/src/mvp-requirements.md`, still a draft). It is still the only page
+for:
 
-`registrar/serve.py` is a small web app on this computer. When a camera boots
-and can reach the LAN, it POSTs its identity to `/api/register`. The page
-lists the camera and reloads `GET /api/v1/frame.jpg` from the camera every two
+- editing watch questions ("nouls") and their example images
+- switching captions (GPT), watch questions (JEV) and face masking on or off
+- asking questions about what the camera saw
+
+The camera's API does the first two as well (`SETUP.md`, S7 and S8).
+
+`registrar/serve.py` is a small web app on this computer. It lists only cameras
+that register themselves, and only a firmware built with `CAMBOT_REGISTRAR_URL`
+in `secrets.h` does that: it POSTs its identity to `/api/register` every 15
+seconds. The page reloads `GET /api/v1/frame.jpg` from the camera every two
 seconds by default. The **High performance** switch on the page drops that to
 0.5 s and leaves capture at 5 fps; leave it off during install. The registrar
-uses the TCP source address as the camera's IP, so
-the message cannot point the viewer at some other host.
+uses the TCP source address as the camera's IP, so the message cannot point the
+viewer at some other host. Starting the registrar turns GPT and JEV indexing off
+on every camera it lists.
 
-The body is specified in
+To build for the registrar, copy `firmware/main/secrets.h.example` to
+`secrets.h` and fill every required field. The camera copies those values into
+NVS on first boot and again whenever the file changes, replacing the settings
+and admin password it had.
+
+The registration message is specified in
 [`schema/camera-registration.schema.json`](schema/camera-registration.schema.json).
-The camera password is sent only from this computer to the camera, as
-`Authorization: Bearer`, and only when a browser asks for a frame.
+
+The registrar sends `CAMBOT_CAMERA_PASSWORD` to the camera as
+`Authorization: Bearer`. The camera accepts only API tokens there, so put a
+**token** (`cbt_...`) in that variable, not the camera password; with the
+password every request fails with 401. `SETUP.md` S7 shows how to make one. There
+is one value for all cameras, so the registrar works with one camera at a time.
 
 ```bash
 export CAMBOT_CAMERA_PASSWORD    # hidden prompt or your own shell; do not echo it
@@ -82,17 +98,6 @@ new score and the longest gap, then turns JEV and GPT indexing off.
 
 Runtime state is written under `fixr/run/`, which is gitignored. If
 `fixr/run/secrets.env` exists, the registrar loads it at startup and does not
-override variables already set in the environment. Put
-`CAMBOT_CAMERA_PASSWORD=...` in that file. Do not commit it, and do not paste
-the value into chat.
-
-The camera keeps its settings in NVS. Until setup over Bluetooth ships, seed
-them from `firmware/main/secrets.h`: copy `secrets.h.example` to `secrets.h`
-and fill every required field before building. The camera copies those values
-into NVS on first boot and whenever they change.
-
-The programming environment is ESP-IDF 5.x in C. `firmware/` is the Cambot
-bring-up image: it records to the SD card, indexes with GPT/JEV when enabled,
-joins Wi-Fi, POSTs `/api/register`, and serves REST/MCP. The `cambot` CLI still
-ships with milestone M2. Until then, do not invent `cambot` commands; follow
-`SETUP.md` and flash with ESP-IDF.
+override variables already set in the environment. The token can go in that file
+as `CAMBOT_CAMERA_PASSWORD=...`. Do not commit it, and do not paste the value
+into chat.

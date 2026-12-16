@@ -22,11 +22,14 @@ void cambot_mask_free(void *buf) {
     heap_caps_free(buf);
 }
 
-esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, uint8_t **rgb, int *w, int *h) {
+esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, int turn, uint8_t **rgb, int *w, int *h) {
     *rgb = NULL;
     jpeg_dec_config_t cfg = {
         .output_type = JPEG_PIXEL_FORMAT_RGB888,
-        .rotate = JPEG_ROTATE_0D,
+        .rotate = turn == 90    ? JPEG_ROTATE_90D
+                  : turn == 180 ? JPEG_ROTATE_180D
+                  : turn == 270 ? JPEG_ROTATE_270D
+                                : JPEG_ROTATE_0D,
     };
     jpeg_dec_handle_t dec = NULL;
     if (jpeg_dec_open(&cfg, &dec) != JPEG_ERR_OK) {
@@ -45,7 +48,7 @@ esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, uint8_t **rgb, int
             io.outbuf = out;
             if (jpeg_dec_process(dec, &io) == JPEG_ERR_OK) {
                 *rgb = out;
-                *w = info.width;
+                *w = info.width; /* the header gives the turned size */
                 *h = info.height;
                 err = ESP_OK;
             } else {

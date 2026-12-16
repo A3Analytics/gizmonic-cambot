@@ -13,6 +13,7 @@ from host.cambot_store.format import Card, iso
 from host.cambot_store.timeparse import parse_range
 
 DEFAULT_TZ = "America/Los_Angeles"
+NEAREST_S = 60  # as CAMBOT_FOOTAGE_NEAREST_MS in the firmware
 
 
 class Camera:
@@ -112,8 +113,8 @@ class Camera:
         except ValueError:
             return 400, "text/plain", b"bad time\n"
         frame = self.card.nearest(when)
-        if frame is None:
-            return 404, "text/plain", b"no frame\n"
+        if frame is None or abs((frame.t - when).total_seconds()) > NEAREST_S:
+            return 404, "text/plain", b"no picture within 60 s of that time\n"
         return 200, "image/jpeg", frame.jpeg
 
     def _clip(self, query: dict, avi: bool) -> tuple[int, str, bytes]:

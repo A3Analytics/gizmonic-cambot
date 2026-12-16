@@ -354,6 +354,9 @@ bool cambot_orientation_parse(const char *name, bool *vflip, bool *hmirror) {
         {"flip", true, false},
         {"mirror", false, true},
         {"rotate180", true, true},
+        /* Read out as rotate180, then turned: see cambot_orientation_turn(). */
+        {"rotate90", true, true},
+        {"rotate270", true, true},
     };
     if (!name) {
         return false;
@@ -402,4 +405,11 @@ bool cambot_config_key_last4(const char *key, char out[5]) {
     memcpy(out, key + len - 4, 4);
     out[4] = '\0';
     return true;
+}
+
+int cambot_orientation_turn(const char *name) {
+    if (name && strcmp(name, "rotate90") == 0) {
+        return 270;
+    }
+    return name && strcmp(name, "rotate270") == 0 ? 90 : 0;
 }

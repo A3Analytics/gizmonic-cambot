@@ -167,8 +167,17 @@ static esp_err_t serve_join(httpd_req_t *req, uint32_t generation) {
     }
 }
 
+/* Masking is off: this request's own copy, never stored for another. */
+static esp_err_t serve_bypass(httpd_req_t *req, const uint8_t *jpeg, size_t len, uint32_t seq) {
+    char seq_buf[12];
+    send_headers(req, "off", seq, seq_buf, sizeof seq_buf);
+    return cambot_privacy_httpd_send_jpeg(req, jpeg, len);
+}
+
 static void serve(live_item_t *item) {
-    if (item->action == CAMBOT_LIVE_FILL) {
+    if (item->action == CAMBOT_LIVE_BYPASS) {
+        serve_bypass(item->req, item->jpeg, item->len, item->seq);
+    } else if (item->action == CAMBOT_LIVE_FILL) {
         serve_fill(item->req, item->jpeg, item->len, item->seq);
     } else {
         serve_join(item->req, item->generation);
@@ -233,10 +242,9 @@ esp_err_t cambot_privacy_httpd_send_live(httpd_req_t *req, const uint8_t *jpeg, 
     item.action = cambot_live_begin(&cache, seq, cambot_privacy_enabled(), &item.generation);
     xSemaphoreGive(mutex);
 
-    if (item.action == CAMBOT_LIVE_BYPASS) {
-        char seq_buf[12];
-        send_headers(req, "off", seq, seq_buf, sizeof seq_buf);
-        esp_err_t err = cambot_privacy_httpd_send_jpeg(req, jpeg, len);
+    /* Turning the frame takes a while, so it is left to the live task. */
+    if (item.action == CAMBOT_LIVE_BYPASS && !cambot_privacy_turn()) {
+        esp_err_t err = serve_bypass(req, jpeg, len, seq);
         log_stats();
         return err;
     }
@@ -247,7 +255,7 @@ esp_err_t cambot_privacy_httpd_send_live(httpd_req_t *req, const uint8_t *jpeg, 
     }
 
     esp_err_t err = ESP_ERR_NO_MEM;
-    if (item.action == CAMBOT_LIVE_FILL) {
+    if (item.action != CAMBOT_LIVE_JOIN) {
         item.jpeg = psram_alloc(len);
         if (item.jpeg) {
             memcpy(item.jpeg, jpeg, len);
@@ -268,6 +276,9 @@ esp_err_t cambot_privacy_httpd_send_live(httpd_req_t *req, const uint8_t *jpeg, 
         httpd_req_async_handler_complete(item.req);
     }
     heap_caps_free(item.jpeg);
+    if (item.action == CAMBOT_LIVE_BYPASS) {
+        return serve_bypass(req, jpeg, len, seq);
+    }
     if (item.action == CAMBOT_LIVE_FILL) {
         return serve_fill(req, jpeg, len, seq);
     }

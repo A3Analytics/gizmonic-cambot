@@ -1,6 +1,9 @@
+#define _POSIX_C_SOURCE 200809L /* localtime_r under -std=c11 on the host */
+
 #include "cambot_clock.h"
 
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +51,10 @@ bool cambot_parse_bound(const char *text, time_t now, time_t *out) {
     while (*text == ' ') {
         text++;
     }
+    if (strcmp(text, "now") == 0) {
+        *out = now;
+        return true;
+    }
     if (text[0] == '-' && isdigit((unsigned char)text[1])) {
         char unit = 0;
         int count = 0;
@@ -82,4 +89,15 @@ bool cambot_parse_bound(const char *text, time_t now, time_t *out) {
         return *out != (time_t)-1;
     }
     return parse_rfc3339(text, out);
+}
+
+int cambot_spread_times(time_t start, time_t end, int count, time_t *out) {
+    int used = 0;
+    for (int i = 0; i < count; i++) {
+        time_t at = count > 1 ? start + (time_t)((int64_t)(end - start) * i / (count - 1)) : start;
+        if (used == 0 || at > out[used - 1]) {
+            out[used++] = at;
+        }
+    }
+    return used;
 }

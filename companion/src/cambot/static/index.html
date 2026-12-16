@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cambot</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/picture.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -50,20 +51,27 @@
               Image
               <select id="orientation" disabled>
                 <option value="rotate180">Rotated 180° (case default)</option>
+                <option value="rotate90">Rotated 90°</option>
+                <option value="rotate270">Rotated 270°</option>
                 <option value="normal">Upright</option>
                 <option value="flip">Flipped vertically</option>
                 <option value="mirror">Mirrored</option>
               </select>
             </label>
             <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
+            <button class="btn btn-small" id="live-pause" type="button" aria-pressed="false"
+                    title="Stop pulling frames. The camera then does no face search or Wi-Fi transfer for this view; recording goes on.">Pause live view</button>
             <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
           </div>
         </div>
 
         <div class="frame-wrap" id="frame-wrap">
-          <img id="frame" alt="Live view from the camera">
+          <img id="frame" hidden alt="Live view from the camera">
           <div class="grid-overlay" id="grid-overlay" hidden></div>
-          <div class="frame-state" id="frame-state" hidden></div>
+          <div class="frame-state" id="frame-state" role="status" hidden>
+            <span id="frame-state-text"></span>
+            <button class="btn btn-small btn-primary" id="live-resume" type="button" hidden>Resume live view</button>
+          </div>
         </div>
 
         <div class="live-status">
@@ -108,13 +116,17 @@
         <div class="tl-detail" id="tl-detail" hidden>
           <div class="tl-view">
             <div class="frame-wrap" id="tl-frame-wrap">
-              <img id="tl-frame" alt="Recorded picture from the camera">
-              <div class="frame-state" id="tl-frame-state" hidden></div>
+              <img id="tl-frame" hidden alt="Recorded picture from the camera">
+              <div class="frame-state" id="tl-frame-state" role="status" hidden>
+                <span class="spinner" id="tl-frame-spinner" aria-hidden="true" hidden></span>
+                <span id="tl-frame-text"></span>
+              </div>
             </div>
             <div class="tl-step">
               <button class="btn btn-small" id="tl-back" type="button">&#8722;10 s</button>
               <span class="tl-at" id="tl-at"></span>
               <button class="btn btn-small" id="tl-fwd" type="button">+10 s</button>
+              <span class="muted" id="tl-taken"></span>
               <span class="pill" id="tl-privacy" hidden></span>
             </div>
           </div>
@@ -158,6 +170,10 @@
         <span>Camera password</span>
         <input id="add-password" name="password" type="password" autocomplete="off" required>
       </label>
+      <p class="form-switch">
+        <button class="btn btn-quiet btn-small" id="add-reset" type="button">Forgot the password?
+          Reset it with the BOOT button</button>
+      </p>
       <p class="form-error" id="add-error" role="alert" hidden></p>
       <p class="form-switch" id="add-needs-setup" hidden>
         <button class="btn btn-small" id="add-to-setup" type="button">Set up this camera</button>
@@ -173,9 +189,13 @@
 
   <dialog class="dialog" id="setup-dialog">
     <form id="setup-form" novalidate>
-      <h2>Set up a new camera</h2>
-      <p class="dialog-lead">Choose the admin password for a camera that has just joined Wi-Fi.
-        This computer stays signed in to it.</p>
+      <h2 id="setup-title">Set up a new camera</h2>
+      <p class="dialog-lead" id="setup-lead">Choose the admin password for a camera that has just
+        joined Wi-Fi. This computer stays signed in to it.</p>
+      <p class="dialog-lead" id="reset-lead" hidden>Choose a new admin password for a camera that
+        is already set up. Every computer and app signed in to it is signed out, and needs the
+        new password to add it again. This computer stays signed in. Wi-Fi, settings and
+        recordings are kept.</p>
 
       <label class="field">
         <span>Address</span>
@@ -185,7 +205,7 @@
 
       <fieldset class="proof">
         <legend>Show you are next to the camera</legend>
-        <label class="radio">
+        <label class="radio" id="proof-code-option">
           <input type="radio" name="proof" value="code" id="proof-code" checked>
           <span>Setup code or link</span>
         </label>
@@ -214,6 +234,7 @@
       <p class="form-error" id="setup-error" role="alert" hidden></p>
       <p class="form-switch" id="setup-is-configured" hidden>
         <button class="btn btn-small" id="setup-to-add" type="button">Add it with its password</button>
+        <button class="btn btn-small" id="setup-to-reset" type="button">Reset its password with BOOT</button>
       </p>
 
       <div class="dialog-actions">

@@ -10,9 +10,11 @@ message.
 
 from __future__ import annotations
 
+import io
 import time
 
 import pytest
+from PIL import Image, ImageChops, ImageStat
 
 TEST_NOUL = "contract_check"
 TEST_KEY_VALUE = "sk-contract-check-0000WXYZ"  # not a real key; cleared again
@@ -101,6 +103,31 @@ def test_settings_change_and_restore(authed, validate):
     assert authed.request("GET", "/api/v1/settings").json() == before
 
 
+def test_quarter_turns_really_turn_the_picture(authed):
+    """The same recorded picture, sent each way up, must match it turned here."""
+    before = authed.request("GET", "/api/v1/orientation").json()["orientation"]
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
+
+    def picture(orientation):
+        assert authed.request("POST", "/api/v1/orientation", {"orientation": orientation}).status == 200
+        reply = authed.request("GET", f"/api/v1/frame/{stamp}.jpg")
+        if reply.status == 404:
+            pytest.skip("nothing recorded just now")
+        assert reply.status == 200
+        if reply.headers.get("x-cambot-privacy") not in ("off", "clear"):
+            pytest.skip("a face was masked, so the pictures may differ")
+        return Image.open(io.BytesIO(reply.body)).convert("L")
+
+    try:
+        half = picture("rotate180")
+        for orientation, clockwise in (("rotate90", 270), ("rotate270", 90)):
+            turned, want = picture(orientation), half.rotate(-clockwise, expand=True)
+            assert turned.size == want.size, orientation
+            assert ImageStat.Stat(ImageChops.difference(turned, want)).mean[0] < 6, orientation
+    finally:
+        authed.request("POST", "/api/v1/orientation", {"orientation": before})
+
+
 @pytest.mark.parametrize(
     "change, code, field",
     [
@@ -109,7 +136,7 @@ def test_settings_change_and_restore(authed, validate):
         ({"name": " leading"}, "invalid", "name"),
         ({"name": "x" * 32}, "invalid", "name"),
         ({"scene": "x" * 401}, "invalid", "scene"),
-        ({"orientation": "rotate90"}, "invalid", "orientation"),
+        ({"orientation": "rotate45"}, "invalid", "orientation"),
         ({"face_mask": "maybe"}, "invalid", "face_mask"),
         ({"indexing": {"active_s": 0}}, "invalid", "active_s"),
         ({"indexing": {"idle_s": 1.5}}, "invalid", "idle_s"),

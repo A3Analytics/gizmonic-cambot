@@ -8,7 +8,9 @@ Routes
                                     by mDNS in the background (relocate.py)
   POST /api/cameras                 add a camera: {"host", "password"}
   POST /api/cameras/setup           set up a new camera: {"host", "password",
-                                    "code"} or {"host", "password", "boot": true}
+                                    "code"} or {"host", "password", "boot": true};
+                                    with "reset": true and a BOOT press, also
+                                    replace the password of a set-up camera
   POST /api/cameras/<id>/details    after setup: {"name", "tz"}
   DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
@@ -85,6 +87,7 @@ class CompanionServer(ThreadingHTTPServer):
         self.syncer = Syncer(store, self.history)
         self.clip_tickets: dict[str, dict] = {}
         self.camera_locks: dict[str, threading.Lock] = {}
+        self.camera_busy: dict[str, str] = {}   # camera id -> "frame" or "clip" while the lock is held
         self._locks_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
         if sync:
@@ -95,6 +98,12 @@ class CompanionServer(ThreadingHTTPServer):
         both scan the card on the camera's only HTTP task."""
         with self._locks_lock:
             return self.camera_locks.setdefault(camera_id, threading.Lock())
+
+    def busy_with(self, camera_id: str) -> str:
+        """"frame" or "clip" while this companion holds the camera for one,
+        else "". The live view gives way meanwhile (see _proxy)."""
+        lock = self.camera_locks.get(camera_id)
+        return self.camera_busy.get(camera_id, "") if lock and lock.locked() else ""
 
     def server_close(self) -> None:
         self.syncer.stop()
@@ -285,9 +294,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _setup_camera(self) -> None:
         """First-run setup (A-5): set the admin password with the setup code
-        or a BOOT press, and keep the token the camera returns. The password
-        and code are only passed on to the camera; they are never saved or
-        put in a message."""
+        or a BOOT press, and keep the token the camera returns. With
+        `"reset": true` and a BOOT press it also replaces the password of a
+        camera that is already set up (a forgotten password); the camera then
+        revokes every token, this computer's included, and this computer keeps
+        the new one. The password and code are only passed on to the camera;
+        they are never saved or put in a message."""
         data = self._json_body()
         if data is None:
             return self._error(400, "Send JSON with host, password and code.")
@@ -299,6 +311,9 @@ class Handler(BaseHTTPRequestHandler):
         problem = camera.password_problem(password)
         if problem:
             return self._error(400, problem, "password")
+        reset = data.get("reset") is True
+        if reset and data.get("boot") is not True:
+            return self._error(400, "Resetting a camera's password needs the BOOT button.", "code_format")
         code: str | None = None
         if data.get("boot") is not True:
             try:
@@ -307,11 +322,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(exc), "code_format")
         try:
             info = camera.ping(host)
-            if camera.is_configured(host) is True:
-                # The camera would take a code or BOOT press and replace the
-                # password, revoking every token. That is a reset, not setup.
+            if camera.is_configured(host) is True and not reset:
+                # The camera would take a BOOT press and replace the password,
+                # revoking every token. That is a reset, which the user asks
+                # for explicitly ("reset": true), never a side effect of setup.
                 return self._error(
-                    409, "This camera is already set up. Add it with its admin password instead.", "configured")
+                    409, "This camera is already set up. Add it with its admin password, "
+                    "or reset the password with the BOOT button.", "configured")
             camera_id, token = camera.setup(host, password, code)
         except camera.CameraError as exc:
             return self._camera_error(exc)
@@ -453,8 +470,9 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"queued": self.server.syncer.nudge(camera_id)})
 
     def _frame_at(self, camera_id: str, query: dict) -> None:
-        """The recorded frame nearest a time. The camera scans its card for
-        it, so only one runs per camera; a second waits briefly, then gives up."""
+        """The recorded frame nearest a time (within 60 s). The camera answers
+        slow requests one by one, so only one runs per camera; a second waits
+        briefly, then gives up."""
         cam = self.server.store.get(camera_id)
         if cam is None:
             return self._error(404, "No such camera.")
@@ -464,6 +482,7 @@ class Handler(BaseHTTPRequestHandler):
         lock = self.server.camera_lock(camera_id)
         if not lock.acquire(timeout=2.0):
             return self._error(409, "The camera is still busy with the last picture or clip.", "busy")
+        self.server.camera_busy[camera_id] = "frame"
         try:
             resp = camera.request(cam.host, f"/api/v1/frame/{iso(when)}", token=self._credential(cam),
                                   timeout=30.0)
@@ -475,9 +494,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "The camera has no picture near that time.", "no_frame")
         if resp.status == 401:
             return self._error(401, "The camera no longer accepts this computer's token.")
+        if resp.status == 503 and resp.headers.get("X-Cambot-Privacy") == "dropped":
+            return self._error(502, "The camera could not mask faces in that picture, so it was not sent. Try again.",
+                               "not_masked")
+        if resp.status == 503:
+            return self._error(502, "The camera could not read that picture from its SD card. Try again.",
+                               "card_failed")
         if resp.status != 200 or not resp.body.startswith(b"\xff\xd8"):
             return self._error(502, f"The camera answered HTTP {resp.status} for that picture.")
-        extra = {"X-Cambot-Privacy": resp.headers["X-Cambot-Privacy"]} if "X-Cambot-Privacy" in resp.headers else {}
+        extra = {k: resp.headers[k] for k in ("X-Cambot-Privacy", "X-Cambot-Time") if k in resp.headers}
         self._send(200, resp.body, "image/jpeg", extra)
 
     def _clip_ticket(self, camera_id: str) -> None:
@@ -519,12 +544,13 @@ class Handler(BaseHTTPRequestHandler):
         lock = self.server.camera_lock(cam.id)
         if not lock.acquire(timeout=2.0):
             return self._error(409, "The camera is still busy with another picture or clip.")
+        self.server.camera_busy[cam.id] = "clip"
         try:
             path = f"/api/v1/clip.mjpg?from={iso(info['from'])}&to={iso(info['to'])}"
             try:
                 upstream = camera.open_stream(cam.host, path, self._credential(cam), timeout=30.0)
             except camera.CameraError as exc:
-                return self._error(exc.status if exc.status in (400, 401) else 502, str(exc))
+                return self._error(exc.status if exc.status in (400, 401, 404) else 502, str(exc))
             with upstream:
                 self._relay_clip(upstream, info, cam.id)
         finally:
@@ -587,6 +613,16 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if body is None:
                 return self._error(413, "Request too large.")
+        busy = self.server.busy_with(camera_id) if path == "/api/v1/frame.jpg" else ""
+        if busy:
+            # This companion is reading a recorded picture or clip from the
+            # camera: the live view gives way, as the firmware does (and older
+            # firmware, which cannot say so, would only stall).
+            return self._send(503, json.dumps({
+                "error": "Live view paused while the camera answers another request.",
+                "live": "paused", "reason": "request", "request": busy, "waiting": 1,
+            }).encode(), "application/json",
+                {"X-Cambot-Live": "paused", "Retry-After": "1"})
         target = path + ("?" + query if query else "")
         try:
             resp = camera.request(

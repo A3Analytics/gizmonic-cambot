@@ -63,6 +63,12 @@ void cambot_index_model_use(int *frames_today, int *frames_cap, char *last_error
                             int64_t *last_error_at);
 SemaphoreHandle_t cambot_recorder_lock(void);
 
+/* Make the minute being recorded readable up to now. FATFS writes a file's
+ * size and last sectors only on sync or close, so another reader sees the open
+ * minute as empty. The recorder task does it after its next frame; waits up to
+ * wait_ms. Returns at once when no minute is being recorded. */
+void cambot_recorder_sync_open_minute(uint32_t wait_ms);
+
 /* Copy the newest recorded JPEG for preview. False until the first frame. */
 bool cambot_recorder_peek_jpeg(uint8_t *dst, size_t cap, size_t *out_len);
 /* The same, with the frame's sequence number, which goes up by one for each

@@ -1,18 +1,20 @@
-# Cambot minimum PETG test-print kit
+# Cambot camera case and modular mount kit
 
-Release: 2026-11-04. Seven printed pieces, providing one complete camera mount with interchangeable arm lengths. No front cover, clamp, old retainer, or embedded-magnet puck is included.
+Release: 2026-12-14. Seven printed pieces: M3 screw case, solid-hold-down cover, four interchangeable rods and a magnet foot. The historical directory name is retained. This revision has no landing strip, spring, snap catches, or clip retainer. Arms and foot geometry are unchanged.
 
 ## Print
 
-Open the three files in `plates/`, select your PETG profile, and configure supports. Each layout fits within 180 × 180 mm before adding brim/support margins. Alternatively use individual files in `3mf/`. Files contain millimeter geometry and orientation, not printer settings or G-code.
+Browse the [visual parts index](3mf/README.md) to identify each 3MF before downloading.
+
+Open the three files in `plates/`, select your material profile, and configure supports as described below. Each layout fits within 180 × 180 mm before adding brim/support margins. Alternatively use individual files in `3mf/`. Files contain millimeter geometry and orientation, not printer settings or G-code.
 
 |Plate|Parts|Quantity|
 |---|---|---|
-|01_case_and_short_retainer|housing_v3; retainer_v3_short|1 each|
+|01_case_and_solid_cover|case_v7_M3; cover_v7_solid_10mm|1 each|
 |02_arms_25_and_50|rod_male_25; rod_female_25_6-32; rod_male_50; rod_female_50_6-32|1 each|
 |03_dual_magnet_foot|dual_magnet_foot|1|
 
-Only five pieces are used in a single assembly: case, retainer, one male rod, one female rod, and foot. The other two rods are alternative lengths. For the fewest prints, choose male 25 + female 50 and omit the other two rods; this gives approximately 117–121 mm (4.6–4.8 in) between pivots.
+Only five pieces are used in a single assembly: case, cover, one male rod, one female rod, and foot. The other two rods are alternative lengths. For the fewest prints, choose male 25 + female 50 and omit the other two rods; this gives approximately 117–121 mm (4.6–4.8 in) between pivots.
 
 |Male + female shaft names|Approximate pivot-to-pivot distance|
 |---|---|
@@ -24,8 +26,10 @@ These are pivot distances, not steel-to-lens reach. Camera position also depends
 
 ## Current revisions
 
-- Case: v3 drop-in body, two center posts, header clearance, no cover. This is the housing reported to fit successfully.
-- Retainer: 4.5 mm thick, latest shortened bridge (7.3 mm removed). Bridge inner edge is 0.5 mm past the case end. The 24 mm antenna opening accommodates the reported 17.7 mm width; longitudinal clearance still needs a test fit.
+- Case: full M3 screw enclosure with the existing rear two-finger W-Mount. Header-pin channels and raised channel ends locate the PCB; no center support posts.
+- Cover: full face with camera and LED openings, four screw holes, and a rigid 4 × 4 mm hold-down extending 10.0 mm beneath the lid. No spring or snap catches.
+- Screw fit: 8 mm bosses, 2.8 mm nominal pilot diameter, 10 mm pilot depth; lid clearance 3.4 mm. Use four M3 × 10 mm screws (approximately 8 mm engagement).
+- Validation status: earlier solid-foot case held the PCB during USB insertion/removal, but M3 screws cracked its 2.6 mm pilots. The enlarged 2.8 mm pilots and 10.0 mm foot (previously 9.8 mm) still require physical testing. Modeled dimensions are not a guarantee of printed fit.
 - Arms: existing revision A geometry, 25 and 50 mm shafts. 12 mm spigot, 12.4 mm bore, minimum 20 mm engagement. No change to the sliding fit or direct-thread locking pilot in this bundle.
 - Foot: latest dual external-magnet base with peel lip, 56 mm magnet spacing, 32 mm width, 6 mm plate, reinforced joint roots. Magnets mount UNDER the flat base, directly against steel. Top recesses are for fasteners and washers.
 
@@ -35,8 +39,9 @@ Printed parts (from this kit) plus fasteners and magnets:
 
 | Qty | Part | Purpose |
 |---:|---|---|
-| 1 | `housing_v3` | Camera case |
-| 1 | `retainer_v3_short` | Holds the PCB on the case posts |
+| 1 | `case_v7_M3` | Camera case with rear W-Mount |
+| 1 | `cover_v7_solid_10mm` | Screw cover with solid PCB hold-down |
+| 4 | M3 × 10 mm screws | Form threads in printed case pilots; verify length |
 | 1 | Male rod (`rod_male_25` or `rod_male_50`) | Arm half toward the foot |
 | 1 | Female rod (`rod_female_25_6-32` or `rod_female_50_6-32`) | Arm half toward the case |
 | 1 | `dual_magnet_foot` | Steel-surface base |
@@ -62,20 +67,23 @@ force it. No printed clamp screw or nut is used.
 stud length or thread depth before choosing hardware; do not bottom out a
 screw or crush the PETG.
 
-## PETG printing
+## Printing the case and mounts
 
-Starting point: 0.4 mm nozzle, 0.2 mm layers, 5 walls, 6 top/bottom layers, 40–50% infill. Use your proven filament temperatures. Finer layers alone will not correct an interfering fit.
+Starting point: 0.4 mm nozzle, 0.2 mm layers, 5 walls, 6 top/bottom layers, 40–50% infill. Use your proven filament temperatures. Case fit feedback is from PLA; use PETG for the arms and foot, whose finger roots were brittle in PLA. PETG case fit remains unverified. Finer layers alone do not correct an interfering fit.
 
-- Case: supplied on its side. Support tray and mounting overhangs; clean the latch windows.
-- Retainer: supplied flat. Preserve the small latch clearances; avoid support in those gaps.
+- Case: supplied standing on its side, the orientation previously printed successfully. Screw axes are horizontal in this orientation. Support the tray and rear mounting overhangs. Use normal supports as a starting point, inspect all initial islands, and add a brim as needed. Sideways screw holes may need cleanup and remain vulnerable to layer splitting.
+- Do not simply rotate this strip-free case to 45° and rely on a brim: the screw bosses touch first and the long edge floats approximately 3.5 mm above the bed. That arrangement failed in print trials, including with supports. The separate landing-strip experiment is deliberately excluded from this release.
+- Cover: supplied exterior-face-down with the solid foot pointing up; print without supports.
+- Inspect the first layer in Preview before printing. These files include geometry only, not supports, brim, material profiles or G-code. The new screw fit is not yet physically validated in this orientation.
+
 - Arms: supplied horizontally with finger faces parallel to the bed. Support round undersides and projecting fingers; inspect the socket bore and remove residue before assembly. Avoid inaccessible support trapped in the bore.
 - Foot: supplied on its long side edge, finger faces parallel to the bed. Add a brim and support projecting fingers. Its STEP file is in assembly orientation; use 3MF/STL for the intended print orientation.
 
-Inspect all plates in the slicer, especially brim/support margins on a 180 mm bed. PETG settings are guidance, not a validated strength specification.
+Inspect all plates in the slicer, especially brim/support margins on a 180 mm bed. Settings are guidance, not a validated strength specification.
 
 ## Assembly
 
-1. Clean and test-fit the empty case and retainer. Drop the PCB onto the two center posts, then seat the shortened retainer. Check antenna, header, camera ribbon, and USB clearance. Release latches outward, not inward.
+1. Remove supports and clean the pilot holes and pin channels. Test-fit the empty case and cover. Seat the pre-soldered header pins vertically into the channels; there are no center posts. Check antenna, camera ribbon, LED, lens, SD access and both USB plugs. Place the cover and confirm its solid foot lands on the intended clear patch left of the LED, without bending the PCB or pressing a component. The cover must seat without screw force. Start four M3 × 10 mm screws by hand, then tighten only snugly. Stop if a boss cracks or the PCB bends. Do not use a powered driver to force the screws. Nominal pilot size reflects printed-fit trials, not a standard M3 tapping specification.
 2. Attach the magnets under the foot with metal fasteners and washers. Magnetic faces must remain exposed to steel.
 3. Join the foot's three fingers to the male rod's two fingers with an M5 bolt/nut.
 4. With the socket empty, carefully form the locking screw thread by hand. Back the screw out of the bore, then slide in the male spigot. The minimum-engagement groove must be completely hidden (20–24 mm insertion).
@@ -83,19 +91,20 @@ Inspect all plates in the slicer, especially brim/support margins on a 180 mm be
 6. Join the female rod's three fingers to the case's two fingers with the other M5 bolt/nut.
 7. On a vertical steel surface, place the magnets vertically to resist the outward arm's gravity-induced tipping moment. Remove by peeling at the foot lip, not pulling on the rods or camera.
 
-Test the complete unit at full extension over a padded surface, including cable pull. Check slipping, sag, latch seating and finger roots. The adjusted retainer, PETG arm tolerance, fasteners, long-term creep, and magnet holding strength require physical validation. Do not force binding joints.
+Test the complete unit at full extension over a padded surface, including cable pull. Check slipping, sag, cover seating and finger roots. The new pilot fit and hold-down reach, PETG arm tolerance, fasteners, long-term creep, and magnet holding strength require physical validation. Do not force binding joints.
 
 ## Repository contents and reproduction
 
 `3mf/`, `stl/`, `step/`: only the seven selected parts. `plates/`: three grouped print layouts. `source/`: original editable generators for housing, arms and foot, plus dependency pins. `checks/`: provenance reports and fresh package validation. `manifest.json`: artifact provenance and SHA-256 checksums.
 
-Install `source/requirements.txt` in a Python virtual environment. Run each generator independently:
+Install `source/requirements.txt` in a Python virtual environment. To regenerate the case/cover and refresh their packaged exports and checksums, run from this kit directory:
 
-    python source/housing/source/build.py
-    python source/arms/source/build.py
-    python source/magnet-foot/source/build.py
+    python source/rebuild_housing.py
+    python source/verify_release.py
 
-They write outputs beside their respective source folders. Housing and arms read their local parameters.json. The foot currently defines dimensions directly in build.py and writes parameters.json as a record; edit its geometry there. Arm regeneration also produces optional fit coupons, but those are excluded from the minimum print bundle. Copy desired regenerated parts to the top-level export folders and recreate plates if you change dimensions; the top-level exports are a frozen release.
+The housing generator reads `source/housing/source/parameters.json`. The release script replaces only housing exports, plate 01 and housing validation, and refreshes the manifest. It does not modify arms or foot exports. Generated intermediate housing output is ignored by Git.
+
+For arm or foot changes, run `python source/arms/source/build.py` or `python source/magnet-foot/source/build.py`, then deliberately update their packaged exports, plates and manifest. The foot defines dimensions in its build.py; arm parameters are in parameters.json. Optional arm fit coupons are excluded from the release.
 
 Run `python source/verify_release.py` to check this release's printable files. No CAD regeneration or physical tests are implied by these checks.
 

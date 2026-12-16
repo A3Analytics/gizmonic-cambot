@@ -10,17 +10,17 @@
   "physical_tests": false,
   "files": [
     {
+      "file": "3mf/case_v7_M3.3mf",
+      "objects": 1,
+      "status": "pass"
+    },
+    {
+      "file": "3mf/cover_v7_solid_10mm.3mf",
+      "objects": 1,
+      "status": "pass"
+    },
+    {
       "file": "3mf/dual_magnet_foot.3mf",
-      "objects": 1,
-      "status": "pass"
-    },
-    {
-      "file": "3mf/housing_v3.3mf",
-      "objects": 1,
-      "status": "pass"
-    },
-    {
-      "file": "3mf/retainer_v3_short.3mf",
       "objects": 1,
       "status": "pass"
     },
@@ -45,7 +45,7 @@
       "status": "pass"
     },
     {
-      "file": "plates/01_case_and_short_retainer.3mf",
+      "file": "plates/01_case_and_solid_cover.3mf",
       "objects": 2,
       "status": "pass"
     },

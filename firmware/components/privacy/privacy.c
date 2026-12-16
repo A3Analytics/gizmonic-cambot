@@ -62,6 +62,19 @@ bool cambot_privacy_enabled(void) {
     return false;
 }
 
+/* No JPEG code in this build, so a quarter turn is not made. */
+void cambot_privacy_set_turn(int degrees) {
+    (void)degrees;
+}
+
+int cambot_privacy_turn(void) {
+    return 0;
+}
+
+esp_err_t cambot_privacy_filter_upright(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out) {
+    return cambot_privacy_filter(jpeg, len, out);
+}
+
 #else /* CONFIG_CAMBOT_PRIVACY */
 
 #include "esp_heap_caps.h"
@@ -98,6 +111,8 @@ typedef struct {
     size_t out_len;
     cambot_privacy_outcome_t outcome;
     int faces;
+    int turn;     /* clockwise degrees */
+    bool mask;    /* false: only turn it */
     bool skipped; /* clear by the unchanged-frame check; detector not run */
     esp_err_t err;
     SemaphoreHandle_t done;
@@ -111,6 +126,8 @@ static volatile detector_state_t detector = DET_OFF;
 /* Masking on or off (setting face_mask). Off: frames leave unchanged. The
  * detector stays loaded so it can be turned back on at once. */
 static volatile bool enabled = true;
+/* See cambot_privacy_set_turn(). */
+static volatile int turn_degrees;
 
 static struct {
     uint32_t frames, clear, masked, whole, dropped, timeouts, worked;
@@ -140,12 +157,26 @@ static void job_release(job_t *job) {
     heap_caps_free(job);
 }
 
+/* Nothing to mask: the input may be sent, unless it had to be turned. */
+static void finish_unmasked(job_t *job, uint8_t *rgb, int w, int h, cambot_privacy_outcome_t outcome) {
+    job->outcome = outcome;
+    job->faces = 0;
+    if (job->turn) {
+        job->err = cambot_mask_encode(rgb, w, h, CONFIG_CAMBOT_PRIVACY_JPEG_QUALITY, &job->out, &job->out_len);
+    }
+    cambot_mask_free(rgb);
+}
+
 static void process(job_t *job) {
     uint8_t *rgb = NULL;
     int w = 0, h = 0;
-    job->err = cambot_mask_decode(job->in, job->in_len, &rgb, &w, &h);
+    job->err = cambot_mask_decode(job->in, job->in_len, job->turn, &rgb, &w, &h);
     if (job->err != ESP_OK) {
         /* Cannot read the frame, so cannot mask it either: drop. */
+        return;
+    }
+    if (!job->mask) {
+        finish_unmasked(job, rgb, w, h, CAMBOT_PRIVACY_PASS);
         return;
     }
     int n = -1;
@@ -158,15 +189,18 @@ static void process(job_t *job) {
         static cambot_scene_grid_t ref, now;
         static bool have_ref;
         static int64_t ref_us;
+        static int ref_turn;
+        if (ref_turn != job->turn) {
+            have_ref = false; /* another way up: the detector may see faces it missed */
+            ref_turn = job->turn;
+        }
         cambot_scene_grid(rgb, w, h, &now);
         uint32_t since_ms = (uint32_t)((esp_timer_get_time() - ref_us) / 1000);
         int diff = have_ref ? cambot_scene_max_diff(&ref, &now) : 255;
         if (cambot_scene_can_skip(have_ref, since_ms, diff, CONFIG_CAMBOT_PRIVACY_CELL_DIFF,
                                    CONFIG_CAMBOT_PRIVACY_RECHECK_MS)) {
-            job->outcome = CAMBOT_PRIVACY_CLEAR;
-            job->faces = 0;
             job->skipped = true;
-            cambot_mask_free(rgb);
+            finish_unmasked(job, rgb, w, h, CAMBOT_PRIVACY_CLEAR);
             return;
         }
         n = cambot_face_detect(rgb, w, h, boxes, FACE_MAX);
@@ -181,9 +215,7 @@ static void process(job_t *job) {
     }
 #endif
     if (n == 0) {
-        job->outcome = CAMBOT_PRIVACY_CLEAR;
-        job->faces = 0;
-        cambot_mask_free(rgb);
+        finish_unmasked(job, rgb, w, h, CAMBOT_PRIVACY_CLEAR);
         return;
     }
     if (n > 0 && n <= FACE_MAX) {
@@ -294,6 +326,14 @@ bool cambot_privacy_enabled(void) {
     return enabled;
 }
 
+void cambot_privacy_set_turn(int degrees) {
+    turn_degrees = degrees == 90 || degrees == 180 || degrees == 270 ? degrees : 0;
+}
+
+int cambot_privacy_turn(void) {
+    return turn_degrees;
+}
+
 void cambot_privacy_start(void) {
     portENTER_CRITICAL(&lock);
     bool first = !started;
@@ -326,6 +366,8 @@ static void count(cambot_privacy_outcome_t outcome, int faces, bool dropped, boo
     }
     if (dropped) {
         stats.dropped++;
+    } else if (outcome == CAMBOT_PRIVACY_PASS) {
+        stats.passed++;
     } else if (outcome == CAMBOT_PRIVACY_CLEAR) {
         stats.clear++;
     } else if (outcome == CAMBOT_PRIVACY_MASKED) {
@@ -339,7 +381,7 @@ static void count(cambot_privacy_outcome_t outcome, int faces, bool dropped, boo
     portEXIT_CRITICAL(&lock);
 }
 
-esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out) {
+static esp_err_t filter(const uint8_t *jpeg, size_t len, int turn, cambot_privacy_frame_t *out) {
     if (!out) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -348,15 +390,13 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
         count(CAMBOT_PRIVACY_WHOLE, 0, true, false);
         return ESP_ERR_INVALID_ARG;
     }
-    if (!enabled) {
+    bool mask = enabled;
+    if (!mask && !turn) {
         /* The owner turned masking off: send the frame as it is. */
         out->jpeg = jpeg;
         out->len = len;
         out->outcome = CAMBOT_PRIVACY_PASS;
-        portENTER_CRITICAL(&lock);
-        stats.frames++;
-        stats.passed++;
-        portEXIT_CRITICAL(&lock);
+        count(CAMBOT_PRIVACY_PASS, 0, false, false);
         return ESP_OK;
     }
     cambot_privacy_start();
@@ -381,6 +421,8 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
     memcpy(copy, jpeg, len);
     job->in = copy;
     job->in_len = len;
+    job->turn = turn;
+    job->mask = mask;
     job->done = done;
     job->err = ESP_FAIL;
     job->refs = 2;
@@ -410,11 +452,11 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
     if (job->out) {
         out->jpeg = job->out;
         out->len = job->out_len;
-    } else if (job->outcome == CAMBOT_PRIVACY_CLEAR) {
+    } else if (job->outcome == CAMBOT_PRIVACY_CLEAR && !job->turn) {
         out->jpeg = jpeg;
         out->len = len;
     } else {
-        /* Masked outcome without bytes cannot happen; never fall back to clear. */
+        /* A masked or turned outcome without bytes cannot happen; never fall back to clear. */
         job_release(job);
         count(CAMBOT_PRIVACY_WHOLE, 0, true, false);
         return ESP_FAIL;
@@ -427,6 +469,14 @@ esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_
         portEXIT_CRITICAL(&lock);
     }
     return ESP_OK;
+}
+
+esp_err_t cambot_privacy_filter(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out) {
+    return filter(jpeg, len, turn_degrees, out);
+}
+
+esp_err_t cambot_privacy_filter_upright(const uint8_t *jpeg, size_t len, cambot_privacy_frame_t *out) {
+    return filter(jpeg, len, 0, out);
 }
 
 void cambot_privacy_done(cambot_privacy_frame_t *frame) {

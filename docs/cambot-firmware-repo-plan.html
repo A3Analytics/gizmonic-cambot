@@ -324,10 +324,10 @@ agent.</li>
 <p><strong>Non-goals for v1:</strong> audio, H.264, cloud video storage,
 face recognition, exposure to the public internet, enterprise Wi-Fi.</p>
 <h2 id="repository-layout-as-built">2. Repository layout (as built)</h2>
-<p>One monorepo, <code>gizmonic-cambot</code>. Firmware, host tests,
-registrar, docs and CAD live together. Names below match the tree today;
-aspirational folders from the October plan that are not present are
-listed in section 12.</p>
+<p>One monorepo, <code>gizmonic-cambot</code>. Firmware, companion app,
+host tests, registrar, docs and CAD live together. Names below match the
+tree today; aspirational folders from the October plan that are not
+present are listed in section 12.</p>
 <pre class="text"><code>gizmonic-cambot/
 ├── README.md
 ├── AGENTS.md
@@ -338,19 +338,22 @@ listed in section 12.</p>
 │   ├── README.md
 │   ├── profiles/          per-computer JSON + notes (worked examples)
 │   ├── schema/            host-profile and camera-registration schemas
-│   └── registrar/         LAN web UI, ask, index.sqlite sync
+│   └── registrar/         development web UI: nouls, switches, ask (being replaced)
+├── companion/             the `cambot` app: find, set up, live view, Timeline
 ├── firmware/              ESP-IDF 5.x project (`cambot_bringup`)
 │   ├── main/              bring-up: Wi-Fi, HTTP, setup page, health, time and settings routes, optional secrets.h seed (dev-seed builds also register)
 │   ├── tools/             improv_wifi.py (Wi-Fi over USB), check_app_size.py, package_release.py
 │   └── components/
+│       ├── auth/          admin password, API tokens, setup code, rate limit
 │       ├── config/        settings in NVS, field table and validation
 │       ├── improv/        Improv serial codec and UART task
 │       ├── health/        health status, JSON and HTML (ESP-IDF-free)
+│       ├── httpwork/      worker task for slow requests; pauses live view meanwhile
 │       ├── recorder/      capture loop, segments, HTTP, MCP, indexer task
 │       ├── index/         motion, keyframe, grayscale helpers
 │       ├── llm/           OpenAI, Anthropic, JEV body builders + HTTP
 │       ├── privacy/       face masking on egress (build flag, section 14)
-│       ├── store/         frame index (idx) helpers
+│       ├── store/         frame index (idx), finding recorded frames, repairing a cut-off minute
 │       └── timebase/      clock: NTP, HTTP Date fallback, companion time, time zone table (timesync.c and tz.c host tested)
 ├── host/
 │   ├── cambot_store/      card format, time queries, HTTP client helpers
@@ -363,6 +366,7 @@ listed in section 12.</p>
 │   └── api/               camera-openapi.yaml: the camera API contract
 ├── test/
 │   ├── host/              Python + C unit tests
+│   ├── companion/         companion app against fake cameras
 │   ├── contract/          live-camera checks against docs/api (CAMBOT_HOST)
 │   └── hil/               hardware-in-the-loop helpers</code></pre>
 <p><strong>Why ESP-IDF rather than Arduino.</strong> Cambot needs
@@ -402,16 +406,28 @@ index/events</td>
 <td>REST, MCP, frame and clip serving</td>
 </tr>
 <tr>
+<td><code>httpwork</code></td>
+<td>any</td>
+<td>Runs slow requests one at a time: recorded frames, clips, the noul
+test, MCP. The live view answers 503 <code>paused</code> meanwhile
+(section 14.7)</td>
+</tr>
+<tr>
 <td><code>privacy</code></td>
 <td>1, priority 2</td>
 <td>Face detection and masking for outbound frames, on by default
 (section 14)</td>
 </tr>
 <tr>
-<td>Registrar (host)</td>
+<td>Companion (laptop)</td>
 <td>—</td>
-<td>Live UI, noul editor, ask, SQLite index history, perf/dev
-switches</td>
+<td>Finding cameras, first-run setup, live view, SQLite index history,
+Timeline</td>
+</tr>
+<tr>
+<td>Registrar (laptop, development)</td>
+<td>—</td>
+<td>Noul editor, indexing switches, ask, perf/dev switches</td>
 </tr>
 </tbody>
 </table>
@@ -471,6 +487,12 @@ of the first frame as <code>&lt;first frame&gt;Z-redated</code>, where
 the API, MCP tools and eviction find it. Undated files from boots that
 never got a clock stay in <code>rec/unsynced/</code>, are never served
 and are not evicted yet (TBV).</p>
+<p><strong>Restarts and power cuts:</strong> FATFS writes a file’s size
+only on sync or close, so the recorder syncs the open minute every 2 s,
+the pictures before the index. A cut should cost about the last 2 s, not
+the whole minute. Before appending to files that already exist (a
+restart within the minute, or a failed write), it cuts off a torn last
+index record and any records that point past the picture data.</p>
 <p><strong>Eviction:</strong> when free space is low, delete the oldest
 hour under <code>rec/</code>. Recording continues if indexing is paused
 by budget or by the registrar’s Dev mode.</p>
@@ -491,9 +513,13 @@ calls TypeSafe; the registrar does not.</li>
 <li><strong>Persist.</strong> Append JSONL under <code>index/</code>;
 merge events; keep a RAM recent window for MCP <code>search_index</code>
 / ask sync.</li>
-<li><strong>Budget.</strong> Daily frame budget pauses the indexer
-only.</li>
+<li><strong>Budget.</strong> The daily frame cap
+(<code>daily_cap</code>, 5000 by default) pauses the indexer only, until
+00:00 UTC. (Requirement I-4 asks for local midnight.)</li>
 </ol>
+<p>Both switches are off after every boot and are not stored, so a
+restart never starts spending. Nothing is indexed until the clock is set
+(section 9a).</p>
 <p>Nouls are yes/no questions with up to four example images, optional
 box geometry when score ≥ 0.5, optional colors for registrar overlay,
 and optional HTTPS webhooks that fire on edge into yes or no. Managed
@@ -545,6 +571,10 @@ schema, as listed under <code>x-mcp-tools</code> in
 <code>docs/api/camera-openapi.yaml</code>. Tools implemented on
 device:</p>
 <table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
 <thead>
 <tr>
 <th>Tool</th>
@@ -558,7 +588,7 @@ device:</p>
 </tr>
 <tr>
 <td><code>list_recordings</code></td>
-<td>Minutes that exist in a range</td>
+<td>Minutes with video on the card in a range</td>
 </tr>
 <tr>
 <td><code>search_index</code></td>
@@ -570,7 +600,8 @@ device:</p>
 </tr>
 <tr>
 <td><code>inspect_window</code></td>
-<td>Return frame image content around a time</td>
+<td>Up to 6 recorded pictures from a time window, each with the time it
+was taken</td>
 </tr>
 <tr>
 <td><code>make_clip</code></td>
@@ -689,7 +720,8 @@ tokens)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/frame.jpg</code></td>
-<td>Live JPEG</td>
+<td>Live JPEG, masked. 503 with <code>X-Cambot-Live: paused</code> and
+<code>Retry-After: 1</code> while a slow request runs</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/status</code></td>
@@ -702,11 +734,15 @@ tokens)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/frame/{t}.jpg</code></td>
-<td>Recorded frame nearest to <code>t</code></td>
+<td>Recorded frame nearest to <code>t</code>, at most 60 s away;
+<code>X-Cambot-Time</code> says when it was taken. 404 when there is
+none, 503 when the card could not be read or the picture could not be
+masked</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/clip.mjpg?from&amp;to</code></td>
-<td>Replay window as MJPEG</td>
+<td>Replay window as MJPEG. 404 when it has no frames, 503 when none
+could be read</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/index/latest</code></td>
@@ -766,6 +802,17 @@ everything first; 400
 <td>Set <code>{key}</code> or clear a key; applies at once</td>
 </tr>
 <tr>
+<td><code>GET</code>/<code>POST /api/v1/orientation</code></td>
+<td>Image orientation: <code>rotate180</code> (default),
+<code>normal</code>, <code>flip</code>, <code>mirror</code> (by the
+sensor), <code>rotate90</code>, <code>rotate270</code> (turned as frames
+leave the camera)</td>
+</tr>
+<tr>
+<td><code>GET</code>/<code>POST /api/v1/privacy</code></td>
+<td>Face masking switch and counters</td>
+</tr>
+<tr>
 <td><code>GET</code>/<code>POST /api/v1/perf</code></td>
 <td>High performance mode</td>
 </tr>
@@ -814,7 +861,9 @@ value.</p></li>
 <li><p><strong>BOOT button.</strong> GPIO0 is polled every 50 ms after
 boot. A press allows <code>POST /api/v1/setup</code> without a code for
 2 minutes (<code>auth=boot_pressed</code>), for resetting a lost
-password with physical access.</p></li>
+password with physical access. That revokes every token and keeps Wi-Fi,
+settings and recordings. The companion offers it (“Forgot the
+password?”).</p></li>
 <li><p><strong>Improv serial.</strong> <code>components/improv</code>
 speaks Improv Wi-Fi serial v1 on UART0 alongside the log, at 115200
 (<code>improv=serial</code> at boot). It answers device info (Cambot,
@@ -848,10 +897,14 @@ the copy.</p></li>
 <li><p><strong>Join.</strong> Firmware joins the 2.4 GHz network and
 serves HTTP. A dev-seed build also POSTs <code>/api/register</code> to
 the registrar on a timer; a release build does not.</p></li>
-<li><p><strong>Host secrets.</strong>
-<code>CAMBOT_CAMERA_PASSWORD</code>, <code>CAMBOT_WIFI_PASSWORD</code>,
-<code>CAMBOT_MODEL_KEY</code> via environment or
-<code>fixr/run/secrets.env</code>.</p></li>
+<li><p><strong>First-run setup</strong> is in the companion (setup link,
+code or BOOT press), or on the camera’s own <code>/setup</code> page.
+Steps are in <code>fixr/SETUP.md</code>.</p></li>
+<li><p><strong>Host secrets.</strong> The Wi-Fi client reads
+<code>CAMBOT_WIFI_PASSWORD</code> or a hidden prompt. The registrar
+reads <code>CAMBOT_CAMERA_PASSWORD</code> (which must hold an API token,
+despite its name) and <code>CAMBOT_MODEL_KEY</code> from the environment
+or <code>fixr/run/secrets.env</code>.</p></li>
 <li><p><strong>mDNS.</strong> The camera answers at
 <code>cambot-XXXX.local</code> and advertises <code>_cambot._tcp</code>
 with TXT <code>id</code>, <code>fw</code> and <code>configured</code>;
@@ -875,7 +928,9 @@ the round trip to each <code>Date</code>, and take the median. Retried
 after 30, 60, 120 … up to 900 s; refreshed every 6 h while HTTP is the
 source.</li>
 <li><strong>Companion</strong>: <code>POST /api/v1/time</code> (rules in
-section 8).</li>
+section 8). The camera side is done; the companion does not call it yet,
+so on a network that blocks NTP and plain HTTP the clock stays unset
+unless a script sends the time.</li>
 </ol>
 <p>NTP replaces any other source when it answers. <code>/health</code>
 reports the source as <code>time_source</code>. Parsing, the median, the
@@ -891,13 +946,19 @@ refuses others.</p>
 NTP then goes to an unroutable address, so only HTTP or the companion
 can set the clock. Never ship that build.</p>
 <h2 id="registrar-lan-host">10. Registrar (LAN host)</h2>
-<p><code>fixr/registrar/serve.py</code> is the human UI and the ask
-path:</p>
+<p><code>fixr/registrar/serve.py</code> is a development tool, not part
+of the first public release. The companion
+(<code>companion/README.md</code>) has replaced it for finding cameras,
+setup, live view and history. The registrar is still the only UI for
+nouls, the indexing switches and ask. It sees only cameras built with a
+registrar URL in <code>secrets.h</code>, and it needs an API token, not
+the password (<code>fixr/README.md</code>).</p>
 <ul>
 <li>Lists registered cameras; proxies <code>frame.jpg</code> and
 <code>index/latest</code> with the bearer token (never printed).</li>
 <li>Edits nouls and example images; toggles GPT indexing, JEV indexing,
-High performance and Dev mode (idle → turn indexing off).</li>
+face masking, High performance and Dev mode (idle → turn indexing
+off).</li>
 <li>Draws noul boxes on the live image; charts recent scores.</li>
 <li>Syncs index lines into <code>fixr/run/index.sqlite</code> and
 answers questions with gpt-4.1-mini from that history so the camera
@@ -912,9 +973,15 @@ stays reachable.</li>
 (<code>test/test_registrar_ux.py</code>, model adapters,
 store/index/mcp).</li>
 <li><strong>C helpers:</strong> motion and keyframe rules, idx
-(including re-dating), LLM body builders, config (settings validation),
-noul field rules, clock decisions, the time zone table and the Improv
-codec under <code>test/host/c/</code>.</li>
+(including re-dating), finding recorded frames, repairing a cut-off
+minute, request times, LLM body builders, config (settings validation),
+noul field rules, clock decisions, the time zone table, the Improv
+codec, passwords and tokens, and the busy rule for slow requests, under
+<code>test/host/c/</code>.</li>
+<li><strong>Companion:</strong> <code>test/companion/</code> runs the
+app against fake cameras: adding, setup, BOOT reset, address changes,
+live view, history and Timeline. The picture panel’s script runs in node
+(skipped without it).</li>
 <li><strong>Health builder:</strong> <code>components/health</code>
 (status, problems, JSON and HTML for <code>/</code>,
 <code>/health</code> and <code>/api/v1/health</code>) is ESP-IDF-free;
@@ -927,7 +994,7 @@ health, tokens, settings, keys, time, nouls and the noul test, MCP
 back: settings field by field, a test key only in an empty slot and
 cleared again, the clock only ever sent the laptop’s own time, and the
 noul list restored. It runs only when <code>CAMBOT_HOST</code> is set;
-the password comes from <code>CAMBOT_TOKEN</code> or the companion’s
+the API token comes from <code>CAMBOT_TOKEN</code> or the companion’s
 token store and is never printed:
 <code>CAMBOT_HOST=cambot-ab12.local python -m pytest test/contract</code>.</li>
 <li><strong>HIL:</strong> manual scripts against a flashed board and a
@@ -969,8 +1036,11 @@ size check. Tags build releases (section 15).</li>
 flasher</td>
 <td>Improv serial, setup code and setup page, mDNS and the shared masked
 live frame done and checked on hardware; the companion finds the camera
-by mDNS and shows masked live view. Bluetooth, SoftAP, first-run setup
-in the companion and web flasher planned</td>
+by mDNS and shows masked live view. First-run setup, the BOOT password
+reset, history and the Timeline are in the companion; only the BOOT
+reset has been tried on a camera from start to finish. Bluetooth, SoftAP
+and the web flasher are planned. What is done per requirement:
+<code>mvp-requirements.md</code>, section 12</td>
 </tr>
 <tr>
 <td>M3</td>
@@ -1052,8 +1122,11 @@ per-frame count; recognition stays a non-goal (section 1).</p>
 <p>Two stages. <strong>M6a (egress)</strong> masks every frame that
 leaves the device and leaves the card copy as recorded. <strong>M6b (at
 rest)</strong> masks the card copy too, later and off the recording
-path. M6a is prototyped in <code>firmware/components/privacy</code>
-behind a build flag; M6b is design only.</p>
+path. M6a is in the default build
+(<code>firmware/components/privacy</code>); M6b is design only.</p>
+<p>Sections 14.1 to 14.3 were written before the hardware tests and use
+the fast detector. The default is now the accurate one, which is slower.
+Section 14.7 has what was measured and takes precedence.</p>
 <h3 id="feasibility-on-the-esp32-s3">14.1 Feasibility on the
 ESP32-S3</h3>
 <p>Detector candidates come from Espressif’s
@@ -1062,8 +1135,7 @@ successor of the esp-who face models). Timings marked <em>published</em>
 are Espressif’s figures for the S3 at 240 MHz with 80 MHz octal PSRAM
 and <code>-O2</code>, one task, nothing else running. Timings marked
 <em>estimate</em> are derived from those. Sizes marked <em>measured</em>
-come from <code>idf.py size</code> on this branch. Nothing here has run
-on the board yet (section 14.7).</p>
+come from <code>idf.py size</code> on the prototype branch.</p>
 <table>
 <colgroup>
 <col style="width: 20%" />
@@ -1083,7 +1155,7 @@ on the board yet (section 14.7).</p>
 </thead>
 <tbody>
 <tr>
-<td>MSR + MNP s8 v1 (prototype default)</td>
+<td>MSR + MNP s8 v1 (<code>face_model</code> <code>fast</code>)</td>
 <td>160×120, then 48×48 per candidate</td>
 <td>36.5 ms + 6.6 ms per candidate, about 45–60 ms
 (<em>published</em>)</td>
@@ -1098,7 +1170,7 @@ on the board yet (section 14.7).</p>
 <td>0.504</td>
 </tr>
 <tr>
-<td>ESPDet-Pico 416</td>
+<td>ESPDet-Pico 416 (<code>accurate</code>, the default)</td>
 <td>416×416</td>
 <td>445 ms (<em>published</em>)</td>
 <td>488 KB</td>
@@ -1346,7 +1418,7 @@ replaced by a mosaic at most 4 cells across, then re-encoded at quality
 </tr>
 <tr>
 <td><code>dropped</code></td>
-<td>Frame unreadable, out of memory, or no answer within 1.5 s</td>
+<td>Frame unreadable, out of memory, or no answer within 4 s</td>
 <td>Nothing. HTTP 503, an MCP error, a skipped clip frame, or no model
 call.</td>
 </tr>
@@ -1524,7 +1596,7 @@ labels or screens.</li>
 </ul>
 <h3 id="measured-on-hardware-december-2026">14.7 Measured on hardware
 (December 2026)</h3>
-<p>Checked on the Oakland dev board (OV3660, 8 MB PSRAM, 640×480) with
+<p>Checked on the dev board (OV3660, 8 MB PSRAM, 640×480) with
 recording, Wi-Fi and the registrar live view running.</p>
 <ul>
 <li><p><strong>Default detector is now ESPDet-Pico 416</strong> (setting
@@ -1565,9 +1637,9 @@ loaded so turning it back on is immediate.</p></li>
 by the recorder’s frame sequence. A request for the cached frame is a
 <em>hit</em>; a request that arrives while a search runs <em>joins</em>
 it and gets the same bytes and <code>X-Cambot-Privacy</code>; otherwise
-it <em>fills</em> (starts the one search). The HTTP server runs every
-handler on one task, so a search would block every other request and
-each queued request would search a newer frame.
+it <em>fills</em> (starts the one search). The HTTP server runs its
+handlers on one task, so a search there would block every other request
+and each queued request would search a newer frame.
 <code>privacy_live.c</code> therefore hands fills and joins to a “live”
 task with <code>httpd_req_async_handler_begin()</code>; hits and
 <code>face_mask</code> off are answered on the HTTP task. Fail closed: a
@@ -1579,7 +1651,15 @@ masking was off is never cached. Responses carry
 (sequence); <code>GET /api/v1/privacy</code> reports <code>live</code>
 counters, and the log prints <code>live=stats</code> every 50
 requests.</p></li>
-<li><p><strong>P-5 measured</strong> on cambot-c7e8 (OV3660, accurate
+<li><p><strong>Slow requests come first.</strong> Recorded frames,
+clips, the noul test and MCP run one at a time on the
+<code>httpwork</code> task. While one runs, <code>frame.jpg</code>
+starts no face search and answers 503 with
+<code>X-Cambot-Live: paused</code> and <code>Retry-After: 1</code>. The
+rule is in <code>httpwork/busy.c</code> (host test
+<code>test/host/test_busy.py</code>). Not yet checked on a
+camera.</p></li>
+<li><p><strong>P-5 measured</strong> on the dev board (OV3660, accurate
 model, empty desk, SD recording, a registrar polling about 3 frames a
 minute in the background). Two-minute phases; “searches” are filter
 calls from live view, “detector” the searches that ran the model rather
@@ -1660,7 +1740,7 @@ largest block 31.7 KB.</p></li>
 with the <code>espressif/mdns</code> component (1.15.1) answers at
 <code>cambot-XXXX.local</code> and advertises <code>_cambot._tcp</code>
 on port 80 with TXT <code>id</code>, <code>fw</code> and
-<code>configured</code> (<code>1</code> when an API token is set).
+<code>configured</code> (<code>1</code> when an admin password is set).
 <code>dns-sd -B _cambot._tcp</code> lists the camera and
 <code>dns-sd -L</code> shows the three keys. The station also gets an
 IPv6 link-local address: without one the camera cannot answer AAAA

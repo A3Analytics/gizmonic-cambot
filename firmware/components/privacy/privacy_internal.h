@@ -15,7 +15,9 @@ typedef struct {
 } cambot_face_box_t;
 
 /* mask.c: RGB888 buffers are 16-byte aligned and live in PSRAM. */
-esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, uint8_t **rgb, int *w, int *h);
+/* turn: clockwise degrees (0, 90, 180 or 270) to turn the picture; w and h are
+ * the turned size. Turning needs a width and height divisible by 8. */
+esp_err_t cambot_mask_decode(const uint8_t *jpeg, size_t len, int turn, uint8_t **rgb, int *w, int *h);
 void cambot_mask_rect(uint8_t *rgb, int w, int h, int x0, int y0, int x1, int y1, int cell);
 void cambot_mask_face(uint8_t *rgb, int w, int h, const cambot_face_box_t *box, int pad_pct);
 void cambot_mask_whole(uint8_t *rgb, int w, int h);

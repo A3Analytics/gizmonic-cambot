@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -125,27 +126,38 @@ def test_first_sync_copies_minutes_and_index(store, hist):
     assert counts["records"] == on_camera > 100
     assert counts["minutes"] == len(fake.FakeHistoryCamera.history.minutes)
     assert counts["captions"] > 0 and counts["scored"] > 0
-    assert gets("/api/v1/recordings?from=-720m&to=now")
+    assert gets("/api/v1/recordings?from=-720m&to=-0s")
 
 
-def test_sync_is_incremental(store, hist):
+@pytest.mark.parametrize("last_before, first_after, files", [
+    ("2026-12-14T10:30:00Z", "2026-12-14T10:40:00Z", (1, 1)),  # all in one hourly file
+    ("2026-12-14T10:30:00Z", "2026-12-14T11:05:00Z", (1, 2)),  # the new records start a file
+    ("2026-12-14T11:02:00Z", "2026-12-14T11:05:00Z", (2, 2)),  # the first sync ends in a second file
+    ("2026-12-15T00:02:00Z", "2026-12-15T00:05:00Z", (2, 2)),  # the same across midnight UTC
+])
+def test_sync_is_incremental(store, hist, last_before, first_after, files):
     cam = fake.FakeHistoryCamera.history
-    now = time.time()
-    for i in range(50):
-        cam.add_record(now - 3000 + i * 10)
+    # Fixed times: the camera keeps one file per UTC hour, so times taken from
+    # the clock would fall into one file or two depending on when this runs.
+    last, after = (datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() for t in (last_before, first_after))
+    for i in range(50):  # two pages, 10 s apart
+        cam.add_record(last - (49 - i) * 10)
+    assert len(cam.files) == files[0]
     s = syncer(store, hist)
     s.sync_once(CAM)
     assert hist.counts(CAM)["records"] == 50
     parked = hist.sync_state(CAM)["cursor"]
-    assert parked.endswith(".jsonl:" + str(len(next(iter(cam.files.values())))))
+    newest = max(cam.files)
+    assert parked == f"{newest}:{len(cam.files[newest])}"  # after the last line of the last file
     fake.FakeHistoryCamera.seen = []
-    cam.add_record(now - 100, caption="New thing.")
-    cam.add_record(now - 50)
+    cam.add_record(after, caption="New thing.")
+    cam.add_record(after + 50)
+    assert len(cam.files) == files[1]
     hist.update_sync(CAM, recordings_at=time.time() - 120)
     s.sync_once(CAM)
     assert hist.counts(CAM)["records"] == 52
-    # It asked from the parked cursor, not from the start, and only for the last few minutes.
-    assert mcp_cursors()[0] == parked
+    # It asked once, from the parked cursor, not from the start, and only for the last few minutes.
+    assert mcp_cursors() == [parked]
     assert gets("/api/v1/recordings?from=-")[0].startswith("/api/v1/recordings?from=-5m&")
 
 
@@ -345,10 +357,28 @@ def test_frame_route(companion):
     status, body, headers = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
     assert status == 200 and body == fake.TINY_JPEG
     assert headers["Content-Type"] == "image/jpeg" and headers["X-Cambot-Privacy"] == "clear"
+    assert headers["X-Cambot-Time"].endswith("Z")  # when the picture was taken
     assert gets("/api/v1/frame/")[-1] == f"/api/v1/frame/{iso(now - 100)}"
     status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 5 * HOUR}")
     assert status == 404 and json.loads(body)["code"] == "no_frame"
     assert call(companion, f"/api/cameras/{CAM}/frame?t=soon")[0] == 400
+
+
+def test_card_failure_is_not_reported_as_no_picture(companion):
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 300, now)
+    fake.FakeHistoryCamera.card_fails = True
+    status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
+    data = json.loads(body)
+    assert status == 502 and data["code"] == "card_failed" and "SD card" in data["error"]
+    status, body, _ = call(companion, clip(companion, now - 120, now - 60), client=False)
+    assert status == 502 and "SD card" in json.loads(body)["error"]
+
+
+def test_clip_of_an_empty_range_is_an_error_not_an_empty_stream(companion):
+    now = time.time() // 60 * 60
+    status, body, _ = call(companion, clip(companion, now - 9 * HOUR, now - 9 * HOUR + 60), client=False)
+    assert status == 404 and "no pictures" in json.loads(body)["error"]
 
 
 def test_frame_route_one_at_a_time(companion):
@@ -431,3 +461,68 @@ def test_jpeg_splitter_across_chunks():
         out += split.feed(stream[i:i + 7])
     out += split.finish()
     assert out == [a, b, a]
+
+
+# ---- live view gives way ----------------------------------------------------
+
+def test_live_frame_paused_by_camera_is_passed_through(companion):
+    """The camera says its live view gave way to a slow request: the proxy
+    passes the 503, the marker header and the reason on to the UI."""
+    fake.FakeHistoryCamera.busy = ["clip"]
+    status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 503
+    assert headers["X-Cambot-Live"] == "paused"
+    assert headers["Retry-After"] == "1"
+    data = json.loads(body)
+    assert data["live"] == "paused" and data["reason"] == "request" and data["request"] == "clip"
+    fake.FakeHistoryCamera.busy = []
+    status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 200 and body == fake.TINY_JPEG and "X-Cambot-Live" not in headers
+
+
+def test_live_view_gives_way_to_a_clip(companion):
+    """While the companion streams a clip from the camera, live frames answer
+    "paused" (from the companion itself, so older firmware does not stall),
+    and resume when the clip ends."""
+    now = time.time() // 60 * 60
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    fake.FakeHistoryCamera.clip_delay = 0.05
+    url = clip(companion, now - 120, now - 60, download=True)
+    done = {}
+    worker = threading.Thread(target=lambda: done.update(result=call(companion, url, client=False)))
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while not gets("/api/v1/clip.mjpg") and time.time() < deadline:
+            time.sleep(0.01)
+        fake.FakeHistoryCamera.seen = []
+        status, body, headers = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+        assert status == 503 and headers["X-Cambot-Live"] == "paused"
+        assert json.loads(body)["request"] == "clip"
+        assert not gets("/api/v1/frame.jpg")  # the camera was not asked
+    finally:
+        worker.join(10)
+    assert done["result"][0] == 200
+    status, body, _ = call(companion, f"/cam/{CAM}/api/v1/frame.jpg")
+    assert status == 200 and body == fake.TINY_JPEG
+
+
+def test_fake_camera_pauses_live_view_during_recorded_frame(cam_srv):
+    """The fake camera mirrors the firmware: a live frame asked for while a
+    recorded frame is being read gets the paused reply."""
+    now = time.time()
+    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
+    fake.FakeHistoryCamera.frame_delay = 0.5
+    host = f"127.0.0.1:{cam_srv.server_address[1]}"
+    worker = threading.Thread(target=lambda: camera.request(host, f"/api/v1/frame/{iso(now - 60)}", token=fake.TOKEN))
+    worker.start()
+    try:
+        deadline = time.time() + 5
+        while not fake.FakeHistoryCamera.busy and time.time() < deadline:
+            time.sleep(0.01)
+        resp = camera.request(host, "/api/v1/frame.jpg", token=fake.TOKEN)
+        assert resp.status == 503 and resp.headers["X-Cambot-Live"] == "paused"
+        assert json.loads(resp.body)["request"] == "frame"
+    finally:
+        worker.join(10)
+    assert camera.request(host, "/api/v1/frame.jpg", token=fake.TOKEN).status == 200

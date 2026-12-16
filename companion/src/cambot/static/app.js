@@ -6,6 +6,7 @@
 
 const POLL_MS = 2000;       // live view refresh (mvp-requirements F-11)
 const STALE_MS = 8000;      // older than this: show the frame as stale
+const SLOW_MS = 4000;       // a frame request this slow: say the camera may be busy
 const HEADERS = { "X-Cambot-Client": "1" };
 
 const $ = (id) => document.getElementById(id);
@@ -14,7 +15,12 @@ const state = {
   cameras: [],
   selected: localStorage.getItem("cambot.selected") || "",
   page: localStorage.getItem("cambot.page") === "timeline" ? "timeline" : "live",
-  live: { timer: 0, url: "", lastOk: 0, inFlight: false, token: 0 },
+  live: {
+    timer: 0, url: "", lastOk: 0, inFlight: false, token: 0,
+    // The user paused the live view (kept across reloads); the camera then
+    // gets no frame requests from this page.
+    paused: localStorage.getItem("cambot.livePaused") === "1",
+  },
 };
 
 function cameraBase(id) {
@@ -162,14 +168,23 @@ function startLive(cam) {
   const live = state.live;
   live.token += 1;
   live.lastOk = 0;
-  $("frame").removeAttribute("src");
-  $("frame").hidden = true;
+  Picture.clear($("frame"));
   $("privacy-pill").hidden = true;
   $("updated").textContent = "";
+  $("frame-wrap").classList.remove("preempted");
+  showPauseButton();
+  if (live.paused) return showUserPaused();
   showFrameState("Connecting…");
+  runLive(cam);
+}
+
+function runLive(cam) {
+  const live = state.live;
+  live.token += 1;
   const token = live.token;
   const tick = async () => {
     if (token !== live.token) return;
+    // A hidden tab pulls nothing, so the camera does no work for it.
     if (document.visibilityState === "visible") await fetchFrame(cam, token);
     if (token === live.token) live.timer = setTimeout(tick, POLL_MS);
   };
@@ -182,11 +197,73 @@ function stopLive() {
   clearTimeout(live.timer);
 }
 
+// ---- pause / resume ----------------------------------------------------
+
+function setLivePaused(paused) {
+  const live = state.live;
+  live.paused = paused;
+  localStorage.setItem("cambot.livePaused", paused ? "1" : "0");
+  showPauseButton();
+  const cam = state.cameras.find((c) => c.id === state.selected);
+  if (!cam || state.page !== "live") return;
+  if (paused) {
+    stopLive();
+    showUserPaused();
+  } else {
+    $("frame-wrap").classList.remove("paused");
+    showFrameState(live.lastOk ? "" : "Connecting…");
+    runLive(cam);
+  }
+}
+
+function showPauseButton() {
+  const btn = $("live-pause");
+  btn.textContent = state.live.paused ? "Resume live view" : "Pause live view";
+  btn.setAttribute("aria-pressed", String(state.live.paused));
+}
+
+function showUserPaused() {
+  $("frame-wrap").classList.add("paused");
+  $("frame-wrap").classList.remove("preempted");
+  showFrameState("Live view paused", { resume: true });
+}
+
+// What the camera named in its "paused" reply (X-Cambot-Live: paused).
+const BUSY_WITH = {
+  frame: "a recorded picture",
+  clip: "a clip",
+  noul_test: "a noul test",
+  mcp: "an assistant or history-sync request",
+};
+
+function preemptedMessage(request) {
+  const what = BUSY_WITH[request || ""];
+  return "Live view paused while the camera answers another request" +
+    (what ? ` (${what})` : "") + ". It resumes on its own.";
+}
+
 async function fetchFrame(cam, token) {
   const live = state.live;
+  // The camera answers one slow request at a time; older firmware cannot say
+  // it is busy, so a long wait gets a message instead of a frozen picture.
+  const slow = setTimeout(() => {
+    if (token === live.token && live.lastOk) {
+      showFrameState("Waiting for the camera. It may be busy with another request.");
+    }
+  }, SLOW_MS);
   try {
     const resp = await fetch(`${cameraBase(cam.id)}/api/v1/frame.jpg`, { headers: HEADERS, cache: "no-store" });
     if (token !== live.token) return;
+    if (resp.status === 503 && resp.headers.get("X-Cambot-Live") === "paused") {
+      // Another request has priority on the camera; poll again as usual.
+      let data = {};
+      try { data = await resp.json(); } catch { /* body not JSON */ }
+      if (token !== live.token) return;
+      $("frame-wrap").classList.add("preempted");
+      showFrameState(preemptedMessage(data.request));
+      setOnline(cam.id, true);
+      return;
+    }
     if (!resp.ok) {
       let message = `The camera answered HTTP ${resp.status}.`;
       try { message = (await resp.json()).error || message; } catch { /* body not JSON */ }
@@ -196,20 +273,31 @@ async function fetchFrame(cam, token) {
     const blob = await resp.blob();
     if (token !== live.token) return;
     const url = URL.createObjectURL(blob);
-    $("frame").src = url;
-    $("frame").hidden = false;
+    try {
+      if (!await Picture.swap($("frame"), url) || token !== live.token) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      throw err;
+    }
     if (live.url) URL.revokeObjectURL(live.url);
     live.url = url;
     live.lastOk = Date.now();
+    $("frame-wrap").classList.remove("preempted");
     showPrivacy(resp.headers.get("X-Cambot-Privacy"));
     showFrameState("");
     setOnline(cam.id, true);
   } catch (err) {
     if (token !== live.token) return;
     setOnline(cam.id, false);
+    $("frame-wrap").classList.remove("preempted");
     showFrameState(live.lastOk ? "Not answering. Showing the last frame." : err.message);
+  } finally {
+    clearTimeout(slow);
+    if (token === live.token) updateAge();
   }
-  updateAge();
 }
 
 function setOnline(id, online) {
@@ -220,10 +308,10 @@ function setOnline(id, online) {
   }
 }
 
-function showFrameState(message) {
-  const el = $("frame-state");
-  el.textContent = message;
-  el.hidden = !message;
+function showFrameState(message, { resume = false } = {}) {
+  $("frame-state-text").textContent = message;
+  $("live-resume").hidden = !resume;
+  $("frame-state").hidden = !message;
 }
 
 const PRIVACY = {
@@ -302,12 +390,12 @@ async function scan() {
       host.textContent = cam.host;
       meta.append(host);
       const isNew = cam.configured === false;
-      if (isNew) {
+      if (isNew || cam.configured === true) {
         const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = "New, needs setup";
+        tag.className = isNew ? "tag" : "tag tag-quiet";
+        tag.textContent = isNew ? "New, needs setup" : "Set up, needs its password";
         meta.prepend(tag);
-        btn.title = "Set up this camera";
+        btn.title = isNew ? "Set up this camera" : "Add this camera with its admin password";
       }
       btn.append(name, meta);
       btn.addEventListener("click", () => {
@@ -394,18 +482,32 @@ function clearSecrets() {
   for (const id of ["setup-code", "setup-password", "setup-confirm"]) $(id).value = "";
 }
 
-function openSetup(host = "") {
+// mode "reset": replace the password of a camera that is already set up.
+// Only a BOOT press can do that, so the code option is hidden.
+function openSetup(host = "", mode = "setup") {
   if ($("add-dialog").open) $("add-dialog").close();
+  const reset = mode === "reset";
+  $("setup-form").dataset.mode = mode;
   clearSecrets();
   $("setup-host").value = host;
-  $("proof-code").checked = true;
+  $("setup-title").textContent = reset ? "Reset the camera password" : "Set up a new camera";
+  $("setup-lead").hidden = reset;
+  $("reset-lead").hidden = !reset;
+  $("proof-code-option").hidden = reset;
+  $("setup-code").hidden = reset;
+  $("setup-submit").textContent = reset ? "Reset password" : "Set up camera";
+  $(reset ? "proof-boot" : "proof-code").checked = true;
   showProof();
   $("setup-error").hidden = true;
   $("setup-is-configured").hidden = true;
   $("setup-form").hidden = false;
   $("details-form").hidden = true;
   $("setup-dialog").showModal();
-  (host ? $("setup-code") : $("setup-host")).focus();
+  (host ? (reset ? $("setup-password") : $("setup-code")) : $("setup-host")).focus();
+}
+
+function isReset() {
+  return $("setup-form").dataset.mode === "reset";
 }
 
 function closeSetup() {
@@ -448,8 +550,9 @@ async function submitSetup(event) {
   const body = { host: $("setup-host").value, password: $("setup-password").value };
   if (setupProof() === "boot") body.boot = true;
   else body.code = parseSetupInput($("setup-code").value).code;
+  if (isReset()) body.reset = true;
   button.disabled = true;
-  button.textContent = "Setting up…";
+  button.textContent = isReset() ? "Resetting…" : "Setting up…";
   try {
     const cam = await api("/api/cameras/setup", {
       method: "POST",
@@ -470,7 +573,7 @@ async function submitSetup(event) {
   } finally {
     body.password = "";
     button.disabled = false;
-    button.textContent = "Set up camera";
+    button.textContent = isReset() ? "Reset password" : "Set up camera";
   }
 }
 
@@ -486,15 +589,25 @@ function showDetails(cam) {
   $("details-submit").textContent = "Save";
   $("details-submit").dataset.done = "";
   $("details-skip").hidden = false;
-  const list = $("tz-list");
-  if (!list.childElementCount && Intl.supportedValuesOf) {
-    for (const zone of Intl.supportedValuesOf("timeZone")) {
-      const opt = document.createElement("option");
-      opt.value = zone;
-      list.append(opt);
-    }
-  }
+  fillTimeZones(cam.id);
   $("details-name").focus();
+}
+
+// The camera knows only the zones it lists; fall back to the browser's list
+// for firmware without /api/v1/timezones.
+async function fillTimeZones(id) {
+  const list = $("tz-list");
+  let zones = [];
+  try {
+    const resp = await fetch(`${cameraBase(id)}/api/v1/timezones`);
+    if (resp.ok) zones = (await resp.json()).zones || [];
+  } catch (err) { /* use the browser's list */ }
+  if (!zones.length && Intl.supportedValuesOf) zones = Intl.supportedValuesOf("timeZone");
+  list.replaceChildren(...zones.map((zone) => {
+    const opt = document.createElement("option");
+    opt.value = zone;
+    return opt;
+  }));
 }
 
 async function submitDetails(event) {
@@ -516,7 +629,7 @@ async function submitDetails(event) {
     await loadCameras();
     if (result.camera === "saved" || result.camera === "unchanged") return closeSetup();
     notice.textContent = result.camera === "later"
-      ? "Name saved in this app. This camera\u2019s firmware cannot take settings from the app yet, so its time zone was not changed."
+      ? "Name saved in this app. This camera\u2019s firmware is too old to take settings from the app, so its time zone was not changed."
       : `Name saved in this app. The camera did not take the settings: ${result.message}`;
     notice.hidden = false;
     button.textContent = "Done";
@@ -556,6 +669,8 @@ function init() {
   $("setup-form").addEventListener("submit", submitSetup);
   $("setup-cancel").addEventListener("click", closeSetup);
   $("setup-to-add").addEventListener("click", () => openAdd($("setup-host").value.trim()));
+  $("setup-to-reset").addEventListener("click", () => openSetup($("setup-host").value.trim(), "reset"));
+  $("add-reset").addEventListener("click", () => openSetup($("add-host").value.trim(), "reset"));
   $("setup-code").addEventListener("input", onCodeInput);
   $("proof-code").addEventListener("change", showProof);
   $("proof-boot").addEventListener("change", showProof);
@@ -565,6 +680,8 @@ function init() {
   $("forget-camera").addEventListener("click", forget);
   $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });
+  $("live-pause").addEventListener("click", () => setLivePaused(!state.live.paused));
+  $("live-resume").addEventListener("click", () => setLivePaused(false));
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => showPage(tab.dataset.page));
   }

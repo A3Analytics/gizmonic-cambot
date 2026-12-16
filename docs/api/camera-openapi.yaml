@@ -159,6 +159,21 @@ paths:
                   recording: {type: boolean, description: "Today true when the SD card is ready (TBV - not the recorder task state)."}
                   sd: {enum: [ok, none]}
                   privacy: {oneOf: [{$ref: "#/components/schemas/PrivacyStatus"}, {type: "null"}]}
+                  slow_requests:
+                    description: |
+                      Slow requests (recorded frames, clips, noul tests, MCP
+                      calls) and the live frames that gave way to them, since
+                      boot. null if unavailable. Added with live-view
+                      preemption; older firmware omits it.
+                    oneOf:
+                      - type: object
+                        required: [active, handled, preempted, overflow]
+                        properties:
+                          active: {type: integer, minimum: 0, description: Queued or running now.}
+                          handled: {type: integer, minimum: 0, description: Finished.}
+                          preempted: {type: integer, minimum: 0, description: Live frames answered "paused".}
+                          overflow: {type: integer, minimum: 0, description: Active requests beyond the 8 the camera names.}
+                      - type: "null"
         "401": {$ref: "#/components/responses/Unauthorized"}
   /api/v1/frame.jpg:
     get:
@@ -167,6 +182,26 @@ paths:
       description: |
         Served from the shared masked frame (P-5): viewers that ask for the
         same sensor frame share one face search.
+
+        **The live view gives way to slow requests.** The camera has one HTTP
+        task and one face-search worker. Slow requests (`GET
+        /api/v1/frame/{when}`, `GET /api/v1/clip.mjpg`, `POST
+        /api/v1/nouls/test`, `POST /mcp`) run one at a time on a separate
+        worker task, so the HTTP task stays free. While any of them is queued
+        or running, this route does no face search and sends no JPEG: it
+        answers at once with 503, `X-Cambot-Live: paused` and a
+        `LivePaused` body naming the request. Keep polling as usual; frames
+        come back once the slow requests finish. If more than 3 slow requests
+        are waiting, the extra one runs on the HTTP task as before, and this
+        route waits until it ends.
+
+        **Pausing on purpose.** A client pauses the live view by not
+        requesting this route; there is no pause endpoint. Each request costs
+        the camera one face search on the privacy worker (about 1 to 1.5 s
+        with the accurate model, at most one per second for all viewers), a
+        copy of the frame in PSRAM, and 20 to 60 KB over Wi-Fi. With no
+        viewer polling, none of that happens. Recording to the SD card does
+        not depend on this route and goes on either way, paused or not.
       responses:
         "200":
           description: A masked JPEG.
@@ -179,31 +214,66 @@ paths:
             image/jpeg: {schema: {type: string, contentMediaType: image/jpeg}}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "503":
-          description: 'No frame (sensor failed or busy), or masking failed (`X-Cambot-Privacy: dropped`). TBV exact cases.'
+          description: |
+            The live view gave way to a slow request (`X-Cambot-Live: paused`,
+            `Retry-After: 1`, a `LivePaused` JSON body). Otherwise: no frame
+            (sensor failed or busy), or masking failed (`X-Cambot-Privacy:
+            dropped`, text body). TBV exact cases.
+          headers:
+            X-Cambot-Live: {$ref: "#/components/headers/Live"}
+            Retry-After: {schema: {type: string}}
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/LivePaused"}}
+            text/plain: {schema: {type: string}}
   /api/v1/frame/{when}:
     get:
       tags: [recordings]
       summary: A recorded frame near a time, masked
+      description: |
+        The recorded frame nearest to `when`, at most **60 s** away, earlier
+        or later. Recordings are listed by the minute, so any time in a minute
+        with at least one frame finds a picture; beyond 60 s the answer is 404
+        rather than a picture from another time. `X-Cambot-Time` says when the
+        picture was taken. The minute being recorded is included. Footage
+        re-dated after the clock was set is found up to 24 hours after its
+        first frame.
+
+        The camera opens only the index files near `when`. A slow request; the
+        live view pauses while it runs (see `GET /api/v1/frame.jpg`).
       parameters:
         - name: when
           in: path
           required: true
-          description: A time `cambot_parse_bound` accepts (ISO 8601 UTC, or relative such as `-5m`; TBV full grammar).
+          description: |
+            ISO 8601 (`2026-12-14T15:53:34Z` or with an offset), `now`,
+            relative to now (`-30s`, `-5m`, `-12h`, `-2d`), or a clock time
+            today in the camera's zone (`19:30`). `from` and `to` on other
+            routes take the same forms.
           schema: {type: string}
       responses:
         "200":
           description: A masked JPEG.
           headers:
             X-Cambot-Privacy: {$ref: "#/components/headers/Privacy"}
+            X-Cambot-Time: {$ref: "#/components/headers/Time"}
           content:
             image/jpeg: {schema: {type: string}}
         "400": {description: "`bad time`"}
         "401": {$ref: "#/components/responses/Unauthorized"}
-        "404": {description: No frame at that time. TBV.}
+        "404": {description: The card was read and has no frame within 60 s of that time.}
+        "503":
+          description: |
+            The picture may exist but could not be sent: the SD card is missing
+            or could not be read, or masking failed (`X-Cambot-Privacy:
+            dropped`). Card failures are logged on the serial port as
+            `footage=fail`.
+          content:
+            text/plain: {schema: {type: string}}
   /api/v1/clip.mjpg:
     get:
       tags: [recordings]
       summary: A recorded range as masked MJPEG
+      description: A slow request; the live view pauses while it runs (see `GET /api/v1/frame.jpg`).
       parameters:
         - {name: from, in: query, required: true, schema: {type: string}}
         - {name: to, in: query, required: true, schema: {type: string}}
@@ -214,6 +284,14 @@ paths:
             multipart/x-mixed-replace: {schema: {type: string}}
         "400": {description: "`bad range`"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {description: The card was read and has no frame in that range.}
+        "503":
+          description: |
+            No frame of the range could be read: the SD card is missing or
+            failing. Once frames are being sent, an unreadable one is skipped
+            and logged instead.
+          content:
+            text/plain: {schema: {type: string}}
   /api/v1/recordings:
     get:
       tags: [recordings]
@@ -315,9 +393,9 @@ paths:
         `POST /api/v1/nouls`, not stored). The camera asks JEV about the
         current masked live frame with the noul's example images. No alert
         fires and nothing is stored; the call counts toward `frames_today`.
-        It blocks the camera's web server until JEV answers (usually 2 to 10
-        s, at most 45 s), so live view pauses meanwhile. "test" is not a
-        valid noul name.
+        It waits for JEV (usually 2 to 10 s, at most 45 s) on the camera's
+        slow-request worker, so the live view pauses meanwhile (see `GET
+        /api/v1/frame.jpg`). "test" is not a valid noul name.
       requestBody:
         required: true
         content:
@@ -697,6 +775,8 @@ paths:
         body). Anything else answers JSON-RPC error -32601. Tool results come
         back as `result.content` with `isError`. The tool arguments are in
         `x-mcp-tools` below.
+        Each POST is a slow request: the live view pauses while it runs (see
+        `GET /api/v1/frame.jpg`).
       requestBody:
         required: true
         content:
@@ -725,9 +805,12 @@ components:
     Privacy:
       description: How face masking treated this picture.
       schema: {enum: [clear, masked, whole, "off", dropped, unknown]}
+    Time:
+      description: When the recorded picture was taken (UTC, whole seconds).
+      schema: {type: string, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}
     Live:
-      description: How the shared live frame was served.
-      schema: {enum: [hit, join, fill, "off"]}
+      description: How the shared live frame was served, or `paused` when the live view gave way to a slow request (503).
+      schema: {enum: [hit, join, fill, "off", paused]}
     Frame:
       description: Sequence number of the sensor frame.
       schema: {type: string, pattern: "^[0-9]+$"}
@@ -838,6 +921,18 @@ components:
         name: {$ref: "#/components/schemas/TokenName"}
         created: {$ref: "#/components/schemas/Created"}
         current: {type: boolean, description: This request used this token.}
+    LivePaused:
+      description: The live view gave way to a slow request (`GET /api/v1/frame.jpg`, 503).
+      type: object
+      required: [error, live, reason, request, waiting]
+      properties:
+        error: {type: string, description: "A sentence for people: Live view paused while the camera answers another request."}
+        live: {const: paused}
+        reason: {const: request}
+        request:
+          description: The oldest slow request in progress, the one the camera is working on. `request` when it has no name.
+          enum: [frame, clip, noul_test, mcp, request]
+        waiting: {type: integer, minimum: 1, description: Slow requests queued or running.}
     Error:
       type: object
       required: [error]
@@ -863,11 +958,14 @@ components:
         token: {$ref: "#/components/schemas/TokenValue"}
     Orientation:
       description: >-
-        How the sensor reads out the image. rotate180 (vertical flip and
+        Which way up pictures are. rotate180 (vertical flip and
         mirror) is the default, because the case holds the board upside down.
         flip is a vertical flip only, which leaves the picture mirror-imaged.
-        Face masking runs on the turned image.
-      enum: [normal, flip, mirror, rotate180]
+        rotate90 and rotate270 (clockwise) are for a camera mounted on its side;
+        pictures are then 480 wide and 640 high. They are made as a picture
+        leaves the camera, so they also apply to recordings made earlier with
+        rotate180. Face masking runs on the turned image.
+      enum: [normal, flip, mirror, rotate90, rotate180, rotate270]
       default: rotate180
     TimeResult:
       type: object
@@ -1197,29 +1295,38 @@ components:
                   data: {type: string, contentEncoding: base64, description: A masked JPEG.}
 # The MCP tools. tools/list returns the same names and input schemas. The text
 # a tool returns is JSON in a text content block unless said otherwise.
+# initialize returns "instructions" that tell an agent how to use them, and the
+# tool descriptions on the camera say more than the ones here. Times are
+# ISO 8601 UTC, "now", or relative such as -90s, -10m, -2h. A time that cannot
+# be read, or is in the future, is an isError that says so.
 x-mcp-tools:
   get_status:
-    description: Clock, recording and SD state.
+    description: The camera's clock, whether it is recording, how far back its video goes, and whether indexing is on.
     inputSchema: {type: object, properties: {}}
-    result: 'text: {"time_synced":bool,"recording":bool,"sd":"ok"|"none"}'
+    result: >-
+      text: {"time_synced":bool,"now_utc","now_local","recording":bool,"sd":"ok"|"none","oldest_video","indexing":bool,"faces_masked":bool}.
+      now_utc and now_local are left out until the clock is set, oldest_video when the card has no dated video.
+      recording is true when a frame was stored in this minute or the last.
   list_recordings:
-    description: Minutes with frames between two times.
+    description: The minutes that have video on the card between two times, oldest first, at most the latest 720.
     inputSchema:
       type: object
       required: [from, to]
       properties:
-        from: {type: string, description: Start (ISO 8601 UTC or relative such as -1h)}
-        to: {type: string, description: End (ISO 8601 UTC or now)}
-    result: 'text: JSON array of {"minute","frames"}; isError with "[]" for bad bounds.'
+        from: {type: string, description: Start}
+        to: {type: string, description: End}
+    result: >-
+      text: JSON array of {"minute","frames"}. Read from the card, so it includes video from before a restart;
+      frames is left out for those minutes.
   search_index:
-    description: Search recent index records held in RAM (the card is not scanned).
+    description: Search recent index records held in RAM (the card is not scanned). Finds nothing while indexing is off.
     inputSchema:
       type: object
       properties:
         query: {type: string, description: Words to look for in captions and watch answers}
     result: text, JSON array of index records. TBV ranking and limit.
   read_index_page:
-    description: One page of index records from the card, for the registrar's walk.
+    description: One page of index records from the card, for copying the whole index.
     inputSchema:
       type: object
       properties:
@@ -1227,22 +1334,28 @@ x-mcp-tools:
         limit: {type: integer, minimum: 1, default: 40}
     result: text, JSON page with records and the next cursor. TBV shape.
   inspect_window:
-    description: A masked picture for a time window. TBV - today it returns the current live frame, like get_live_frame; the window arguments are ignored.
+    description: >-
+      Recorded pictures from the card, spread evenly from from to to. With from alone, the one picture nearest that
+      time. Never returns the live picture.
     inputSchema:
       type: object
+      required: [from]
       properties:
-        from: {type: string}
-        to: {type: string}
-    result: image content, masked JPEG.
+        from: {type: string, description: Start}
+        to: {type: string, description: End. Leave out for one picture.}
+        count: {type: integer, minimum: 1, maximum: 6, default: 4}
+    result: >-
+      For each picture a text block with the time it was taken, then image content (masked JPEG). A time with no video
+      within 60 s gets a text block saying so; isError when there is no picture at all.
   make_clip:
-    description: A URL for a masked MJPEG clip of a time range.
+    description: A link to a masked MJPEG clip of a time range, for a program or a person to download.
     inputSchema:
       type: object
       required: [from, to]
       properties:
-        from: {type: string}
-        to: {type: string}
-    result: 'text: {"clip_url":"/api/v1/clip.mjpg?from=...&to=..."}'
+        from: {type: string, description: Start}
+        to: {type: string, description: End}
+    result: 'text: {"clip_url":"http://<host>/api/v1/clip.mjpg?from=...&to=...","how"}. The link needs the same Authorization header.'
   get_live_frame:
     description: The current masked frame.
     inputSchema: {type: object, properties: {}}

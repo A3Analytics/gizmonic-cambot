@@ -239,9 +239,18 @@ static void test_orientation(void) {
     CHECK(cambot_orientation_parse("flip", &v, &m) && v && !m);
     CHECK(cambot_orientation_parse("mirror", &v, &m) && !v && m);
     CHECK(cambot_orientation_parse("rotate180", &v, &m) && v && m);
+    /* The sensor half of a quarter turn is rotate180; the rest adds up. */
+    v = m = false;
+    CHECK(cambot_orientation_parse("rotate90", &v, &m) && v && m);
+    CHECK((180 + cambot_orientation_turn("rotate90")) % 360 == 90);
+    v = m = false;
+    CHECK(cambot_orientation_parse("rotate270", &v, &m) && v && m);
+    CHECK((180 + cambot_orientation_turn("rotate270")) % 360 == 270);
+    CHECK(cambot_orientation_turn("rotate180") == 0 && cambot_orientation_turn("normal") == 0);
+    CHECK(cambot_orientation_turn(NULL) == 0);
     v = false;
     m = true;
-    CHECK(!cambot_orientation_parse("rotate90", &v, &m) && !v && m);
+    CHECK(!cambot_orientation_parse("rotate45", &v, &m) && !v && m);
     CHECK(!cambot_orientation_parse("", &v, &m));
     CHECK(!cambot_orientation_parse(NULL, &v, &m));
     CHECK(!cambot_config_field("orientation")->secret);

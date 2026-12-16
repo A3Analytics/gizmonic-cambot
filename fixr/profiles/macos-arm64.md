@@ -19,15 +19,15 @@ The schema is
 | Machine | macOS on Apple Silicon (arm64), zsh |
 | `python3` on PATH | Often still 3.9.x from Command Line Tools |
 | Interpreter to use | Homebrew `/opt/homebrew/bin/python3.13` when PATH Python is too old |
-| pipx | Present; `cambot-cli` not installed until M2 |
 | PlatformIO | Optional; not required for the ESP-IDF path |
 | ffmpeg | Homebrew |
 | esptool | Inside the ESP-IDF / Espressif Python env, not always on PATH |
-| `cambot` | Not installed (milestone M2) |
+| `cambot` | Install the companion from `companion/` (SETUP.md S1); it has no subcommands |
 | LAN | Wi-Fi interface `en0`; detect the current IPv4 at setup time |
 | Wi-Fi name | Ask the user; must be 2.4 GHz WPA2 or WPA3 Personal |
-| Registrar | port 8765 |
-| Time zone | Set `CAMBOT_TZ` or `TZ` to an IANA name (for example `America/Los_Angeles`) |
+| Companion | port 8766, on this computer only |
+| Registrar (development only) | port 8765 |
+| Time zone | Chosen in the companion; only the registrar reads `CAMBOT_TZ` or `TZ` |
 
 `python3` on PATH may fail the setup guide’s 3.10 requirement. Prefer the
 Homebrew interpreter by full path when that happens.
@@ -35,7 +35,7 @@ Homebrew interpreter by full path when that happens.
 ## Secrets
 
 Never print, log, echo, or commit the Wi-Fi password, the model API key, or
-the camera password. The profile stores environment variable names only.
+the camera password or token. The profile stores environment variable names only.
 
 If a secret shows up in command output or in the chat, tell the user and do
 not copy it into a file.
@@ -44,9 +44,7 @@ The user sets these in their own shell, or types them into a hidden prompt:
 
 ```bash
 export CAMBOT_WIFI_PASSWORD
-export CAMBOT_CAMERA_PASSWORD
 export CAMBOT_MODEL_KEY
-export CAMBOT_TZ=America/Los_Angeles   # or another IANA zone
 ```
 
 ## Ask before provisioning
@@ -56,9 +54,11 @@ Do not guess these:
 - Wi-Fi SSID (2.4 GHz) and password
 - IANA time zone
 - One or two sentences describing what the camera watches
-- Model base URL, model name, and API key. Recording works without a model.
+- Model base URL, model name, and API key. Recording works without a model, and
+  today's firmware captions only with OpenAI.
 
-Also ask before formatting an SD card, erasing flash, or rotating a token.
+Also ask before formatting an SD card, erasing flash, or rotating a token
+(resetting the password with BOOT revokes them all).
 
 ## Programming environment
 
@@ -70,15 +70,8 @@ This example used **ESP-IDF v5.5.6** at `~/esp/esp-idf`. `install.sh` can pick
 an older PATH Python; cmake and ninja may need Homebrew. esptool.py lives in
 the IDF virtualenv.
 
-The setup image is `firmware/`. On boot it prints `boot=HELLO cambot`, takes
-one OV3660 JPEG, joins Wi-Fi, serves `GET /api/v1/frame.jpg` on port 80, and
-POSTs `/api/register` on this computer every 15 seconds. Camera pins are the
-FORIOT map in `firmware/main/bringup.c`.
-
-Copy `firmware/main/secrets.h.example` to `firmware/main/secrets.h` and fill
-every required field before building (see the comments in that file). Put the
-same camera password in `fixr/run/secrets.env` as `CAMBOT_CAMERA_PASSWORD`.
-Both files are gitignored. Never print them.
+The firmware is `firmware/`. Build it without `firmware/main/secrets.h`, as
+`SETUP.md` S4 says. Camera pins are the FORIOT map in `firmware/main/bringup.c`.
 
 ```bash
 . "$HOME/esp/esp-idf/export.sh"
@@ -95,18 +88,17 @@ speed.
 ```text
 boot=HELLO cambot fw=setup board=foriot_s3cam id=cambot-XXXX
 chip=esp32s3 cores=2 rev=... flash_mb=16 psram_mb=8
-camera=ok pid=0x3660 bytes=... width=320 height=240
-wifi=ip=...
-register=ok id=cambot-XXXX
+camera=ok pid=0x3660 bytes=... width=640 height=480
+wifi=unset (no SSID saved; waiting for setup)
 ```
 
-Then `http://<this-computer>:8765/` lists the camera and refreshes its frame.
-Restart the registrar after `fixr/run/secrets.env` exists, or the frame
-request returns 503.
+Then join Wi-Fi and choose the password as in `SETUP.md` S5. Leave the serial
+monitor first (Ctrl+]). `improv_wifi.py` needs `pyserial`, which the ESP-IDF
+Python has, so run it in the terminal where you sourced `export.sh`.
 
 `psram_mb=0` means the octal-PSRAM settings did not take. `camera=fail` means
-the flex or the module needs to be reseated. Flashing erases whatever is on
-the board now.
+the flex or the module needs to be reseated. Flashing replaces the firmware; a
+Cambot that was already set up keeps its settings.
 
 ## Programming cable
 
@@ -124,51 +116,35 @@ contacts facing the board, until it clicks.
 
 ## Tips that mattered on this architecture
 
-1. **Python.** Default `python3` can be 3.9.x. Use Homebrew 3.13 for FIXR.
-2. **`cambot` CLI.** Not shipped until M2; flash with ESP-IDF instead.
-3. **Serial.** TTL device names look like `/dev/cu.usbserial-XXXX` and change
-   on replug. A first `wifi=disconnected` is not a failure if `register=ok`
+1. **Python.** Default `python3` can be 3.9.x, too old for the companion and for
+   FIXR. Use Homebrew 3.13 to make the companion's environment:
+   `/opt/homebrew/bin/python3.13 -m venv companion/.venv`.
+2. **Serial.** TTL device names look like `/dev/cu.usbserial-XXXX` and change
+   on replug. A first `wifi=disconnected` is not a failure if `wifi=ip=...`
    follows.
-4. **Registrar check.**
+3. **Finding the camera.** `dns-sd -B _cambot._tcp` lists cameras that this Mac
+   can see by mDNS.
+
+## Registrar (development only)
+
+You do not need this to set up or watch a camera. [`fixr/README.md`](../README.md)
+says what it is still for, how to build the firmware for it, and which token it
+needs. Check the profile, then start it:
 
 ```bash
 /opt/homebrew/bin/python3.13 fixr/registrar/serve.py --check
-```
-
-Start it for a real camera with:
-
-```bash
 export CAMBOT_TZ=America/Los_Angeles
 /opt/homebrew/bin/python3.13 fixr/registrar/serve.py
 ```
 
-The process prints `camera_password=set` or `camera_password=missing`. It
-does not print the password. The registration URL it prints includes this
-computer’s current LAN address. Give that URL to `CAMBOT_REGISTRAR_URL` in
-`secrets.h`. Detect the address again at setup time; do not trust a stale IP
-in a profile.
-
-## Registration message
-
-```http
-POST /api/register
-Content-Type: application/json
-
-{"id":"cambot-ab12","fw":"0.0.0","board":"foriot_s3cam"}
-```
-
-The registrar stores the source IP of that connection. Each camera has its
-own access password. This host reads one password from
-`CAMBOT_CAMERA_PASSWORD` and sends it only when proxying
-`GET http://<camera-ip>/api/v1/frame.jpg`.
+The process prints `camera_password=set` or `camera_password=missing`, never the
+value. The registration URL it prints includes this computer’s current LAN
+address. Give that URL to `CAMBOT_REGISTRAR_URL` in `secrets.h`. Detect the
+address again at setup time; do not trust a stale IP in a profile. Restart the
+registrar after `fixr/run/secrets.env` changes, or frame requests return 503.
 
 ## After the board is connected
 
-Follow `fixr/SETUP.md` from S3. Expect one port with kind `ttl`. Stop after
-two failed attempts at the same step and report what you saw. Update
-`install_notes` in the profile with `ok`, `failed`, `skipped`, or `untested`.
+Follow `fixr/SETUP.md` from S3. Stop after two failed attempts at the same step
+and report what you saw. Update `install_notes` in the profile with `ok`, `failed`, `skipped`, or `untested`.
 If your notes would help another architecture, open a pull request.
-
-After S6 verify succeeds, an agent may turn on **High performance** in the
-registrar UI for a snappier live view. If frame fetch or recording checks fail,
-turn it off and stop. Do not enable it during install steps S1–S6.

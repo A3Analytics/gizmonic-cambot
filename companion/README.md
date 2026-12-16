@@ -6,7 +6,7 @@ on `http://127.0.0.1:8766/` and talks to each camera's REST API. The camera
 records, indexes and masks faces without it.
 
 It replaces the LAN registrar in `fixr/registrar/` for the first public release
-(see `docs/src/mvp-requirements.md`, draft 2). It is in progress.
+(see `docs/src/mvp-requirements.md`). It is in progress.
 
 ## Run it
 
@@ -30,6 +30,9 @@ or when mDNS is blocked on the network, add cameras by IP address.
 
 `cambot --port N` picks another port; `--no-browser` does not open a window.
 
+For a camera that is not found, a forgotten password or a clock that is not set,
+see section 9 of [`fixr/SETUP.md`](../fixr/SETUP.md).
+
 ## Where things are kept
 
 Saved cameras are in `cameras.json`, their API tokens in `tokens.json`
@@ -46,7 +49,8 @@ Set `CAMBOT_HOME` to use another folder.
 ## What works so far
 
 - Add a camera by address and admin password, forget it, see which cameras
-  answer. Adding logs in once and saves a token named `cambot on <this
+  answer. Forgetting does not revoke the token on the camera, which holds at
+  most 8; `fixr/SETUP.md` section 9 shows how to free one. Adding logs in once and saves a token named `cambot on <this
   computer>`; the password is not kept. Adding the same camera again
   revokes the old token. A camera saved by an older companion, with its
   password, is moved to a token the first time it is used (by logging in
@@ -68,13 +72,20 @@ Set `CAMBOT_HOME` to use another folder.
   `Retry-After` wait); firmware without setup. A camera that already has a
   password is refused before anything is sent, because setup would replace
   its password and revoke every token; the form offers to add it with its
-  password instead, and adding a new camera by password offers setup.
+  password or to reset that password, and adding a new camera by password
+  offers setup.
+- Resetting a forgotten password. **Forgot the password? Reset it with the
+  BOOT button** in the add form sets a new admin password on a camera that is
+  already set up. It needs a BOOT press within the last 2 minutes; a setup
+  code is not accepted. The camera revokes every token, so every other
+  computer and app has to add it again with the new password. This computer
+  keeps the new token.
 - After setup, an optional step for the camera's name and time zone (the
-  laptop's IANA zone by default). The name is kept in this app. The camera
-  does not take them yet: the settings API (P-1) is not in the spec, so this
-  step is marked as a later step in the UI. The companion already sends
-  `PUT /api/v1/settings {"name", "tz"}` and reports "not supported yet" on
-  404; change `camera.write_settings` when the spec lands.
+  laptop's IANA zone by default, chosen from the zones the camera lists at
+  `GET /api/v1/timezones`). The companion sends them with
+  `POST /api/v1/settings`. Firmware without the settings API answers 404 and
+  the step reports that the time zone was not changed. The companion does not
+  set the camera's clock yet.
 - mDNS discovery when `zeroconf` is installed (the `[discovery]` extra). It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras
@@ -88,9 +99,22 @@ Set `CAMBOT_HOME` to use another folder.
   ago", a stale state when the camera stops answering, an aim grid. Polling
   pauses while the tab is hidden. Checked against a camera on 13 Dec 2026:
   found by mDNS, faces masked in live view.
+- The live view gives way to other requests. While the camera reads a
+  recorded picture or a clip, tests a noul or answers an MCP call, it
+  answers live frames with 503 and `X-Cambot-Live: paused` instead of
+  searching for faces, and the view shows "Live view paused while the camera
+  answers another request (a clip). It resumes on its own." over the last
+  frame. The companion answers the same way itself while it holds a camera
+  for a recorded picture or clip, so older firmware does not stall either. A
+  frame request that takes over 4 s says the camera may be busy. Not yet
+  checked on a camera.
+- Pause live view / Resume live view button. Paused, the page requests no
+  frames, so the camera does no face search, frame copy or Wi-Fi transfer
+  for it; recording goes on. The view shows "Live view paused" with a Resume
+  button. The choice is kept across reloads.
 - Image orientation menu on the live view: rotated 180° (the firmware
-  default, because the case holds the board upside down), upright, flipped
-  vertically or mirrored. The camera applies it and keeps it, so face
+  default, because the case holds the board upside down), rotated 90° or 270°
+  (for a camera on its side), upright, flipped vertically or mirrored. The camera applies it and keeps it, so face
   masking sees upright faces. A vertical flip alone leaves the picture
   mirror-imaged.
 
@@ -133,9 +157,13 @@ Set `CAMBOT_HOME` to use another folder.
     `multipart/x-mixed-replace` for an `<img>`, at about the recorded frame
     rate, through a short-lived `/clip/<ticket>` URL (an `<img>` or a
     download link cannot send the client header).
-  - A recorded picture or clip makes the camera scan its card on its only
-    HTTP task, so the companion sends one at a time per camera and waits up
-    to 30 s for it.
+  - The camera answers recorded pictures and clips one by one, so the
+    companion sends one at a time per camera and waits up to 30 s for it.
+  - The picture shown is the recorded one nearest the time chosen, up to 60 s
+    away. If it is 3 s or more off, the page gives the picture's own time. While a
+    picture or clip loads the panel says so, and a failure shows only its
+    message: `static/picture.js` keeps an `<img>` off the page unless it holds
+    a loaded picture, for the live view too.
 
 Next, in the order of the plan: model keys for setup, Scene page and nouls,
 settings, health, ask.
@@ -162,6 +190,9 @@ companion/.venv/bin/python -m pytest test/companion
 `test/companion/test_companion.py` runs the server against a fake camera on
 127.0.0.1. Set `FakeCamera.configured = False` (the `new_camera` fixture)
 for a camera that still needs setup.
+
+`test/companion/test_static_js.py` runs the picture panel on a fake page with
+node (skipped without it).
 
 `test/companion/test_history.py` covers the history sync and the Timeline
 routes against `test/companion/fake_history_camera.py`, a fake camera with
