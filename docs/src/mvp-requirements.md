@@ -579,7 +579,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | P-1, P-2, P-3 | Yes | Yes, with the contract suite |
 | P-4 | Yes | Yes, with the contract suite |
 | P-5 | Yes | Yes |
-| C-6 | Not in the companion. `fixr/SETUP.md` S10 has the config | No |
+| C-6 | Yes, **Connect an AI app** in the companion | No. Fake camera only, and the copied settings were not tried in the apps |
 | I-1 | Camera side only, through the API | Yes, with the contract suite |
 | I-4 | Partly. The cap pauses indexing until midnight UTC, not local time | No record of a test |
 | F-1, F-3, F-4, F-5 | Yes | Yes, except a long clip |
