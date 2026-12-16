@@ -245,9 +245,9 @@
     </form>
 
     <form id="details-form" novalidate hidden>
-      <h2>Camera set up</h2>
-      <p class="dialog-lead"><span id="details-id"></span> has its password, and this computer is
-        signed in. Optionally, name it and set its time zone.</p>
+      <h2>Name your camera</h2>
+      <p class="dialog-lead"><span id="details-id"></span> is set up and this computer is
+        signed in. Give it a name you will recognize, such as Kitchen, and check its time zone.</p>
       <label class="field">
         <span>Name</span>
         <input id="details-name" maxlength="64" autocomplete="off">
@@ -257,8 +257,6 @@
         <input id="details-tz" list="tz-list" autocomplete="off" spellcheck="false">
         <datalist id="tz-list"></datalist>
       </label>
-      <p class="hint later"><b>Later step:</b> the camera takes its name and time zone from the app
-        once its firmware has the settings API. Until then the name is kept in this app only.</p>
       <p class="form-error" id="details-error" role="alert" hidden></p>
       <p class="form-notice" id="details-notice" role="status" hidden></p>
       <div class="dialog-actions">

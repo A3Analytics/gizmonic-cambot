@@ -620,7 +620,7 @@ function showDetails(cam) {
   $("details-submit").dataset.done = "";
   $("details-skip").hidden = false;
   fillTimeZones(cam.id);
-  $("details-name").focus();
+  $("details-name").select(); // typing replaces the serial name
 }
 
 // The camera knows only the zones it lists; fall back to the browser's list
