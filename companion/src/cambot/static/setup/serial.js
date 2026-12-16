@@ -23,7 +23,12 @@ export class Link {
   async open() {
     await this.port.open({ baudRate: BAUD, bufferSize: 4096 });
     // Both lines released together, so opening the port does not reset the camera.
-    await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    try {
+      await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    } catch (err) {
+      await this.close(); // or the next try finds the port already open
+      throw err;
+    }
     this.reading = this.read();
   }
 

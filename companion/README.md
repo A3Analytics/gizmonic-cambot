@@ -55,8 +55,13 @@ Set `CAMBOT_HOME` to use another folder.
   revokes the old token. A camera saved by an older companion, with its
   password, is moved to a token the first time it is used (by logging in
   with it). Cameras need firmware with API tokens.
-- First-run setup of a new camera (requirement A-5). After Wi-Fi setup
-  (`firmware/tools/improv_wifi.py` today), the camera has no admin password.
+- The setup page (requirements S-3, S-4, S-10, S-11, L-1, L-2), at `/setup/`:
+  install firmware and join Wi-Fi from Chrome or Edge with the camera on USB.
+  See [The setup page](#the-setup-page).
+- First-run setup of a new camera (requirement A-5). After Wi-Fi setup the
+  camera has no admin password. The setup page opens this form with the
+  address and code filled in; for a camera that already has a password it
+  opens **Add a camera**, or the camera itself if it is saved here.
   The search list marks it **New, needs setup** (from its mDNS TXT
   `configured=0`, or `/health` `configured:false` when the TXT record does
   not say), and **Set up a new camera** opens the same form. The user pastes
@@ -168,6 +173,40 @@ Set `CAMBOT_HOME` to use another folder.
 Next, in the order of the plan: model keys for setup, Scene page and nouls,
 settings, health, ask.
 
+## The setup page
+
+`src/cambot/static/setup/` is one static bundle for two places (S-11): the
+companion serves it at `/setup/`, and the same folder can be published on a
+website over HTTPS. It uses only relative paths and loads nothing from other
+sites. In the companion it hands the camera over; elsewhere it shows how to
+install the companion.
+
+| File | Job |
+|---|---|
+| `flow.js` | The steps, without the page |
+| `flash.js` | Reads the manifest, checks the board, writes and verifies the image |
+| `improv.js`, `serial.js` | Wi-Fi setup and the camera's log over USB |
+| `problems.js` | Each known failure and its fix |
+| `page.js`, `index.html`, `setup.css` | The page |
+| `vendor/` | esptool-js, pinned; its README has the license and why not ESP Web Tools |
+
+**Firmware.** The page installs what is in `setup/firmware/`, which is not in
+git. Copy `manifest.json`, the images it names and `SHA256SUMS` there from a
+release, or from `firmware/tools/package_release.py`. Without them the
+page still sets up Wi-Fi.
+
+**Settings.** Before writing, the page checks the board. If it finds saved
+settings it asks whether to keep or erase them. It offers to keep them only
+when the board's partition table is the same as the image's. It never takes the
+settings partition from an image (a merged image has padding there): it skips
+that partition to keep settings and blanks it to erase them.
+
+To see the page without a camera, with a pretend board in each state:
+
+```bash
+python test/companion/setup_preview.py
+```
+
 ## Design rules
 
 - The UI in `src/cambot/static/` is plain HTML, CSS and JS with no build step.
@@ -193,6 +232,10 @@ for a camera that still needs setup.
 
 `test/companion/test_static_js.py` runs the picture panel on a fake page with
 node (skipped without it).
+
+`test/companion/test_setup_page.py` runs the setup page against a pretend board
+(`fake_board.js`: boot ROM, flash and Improv) with node, and checks that the
+companion serves it.
 
 `test/companion/test_history.py` covers the history sync and the Timeline
 routes against `test/companion/fake_history_camera.py`, a fake camera with

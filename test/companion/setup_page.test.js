@@ -15,9 +15,15 @@ const OLD = fakeImage("v1.0.0");
 const PASSWORD = "correct horse";
 const NVS = [0x9000, 0x19000];
 
-function host({ image = NEW, sum = true, manifest = true } = {}) {
+function host({ image = NEW, sum = true, manifest = true, split = false } = {}) {
   const files = { "SHA256SUMS": sum && `${createHash("sha256").update(sum === true ? image : "x").digest("hex")}  fw.bin\n`, "fw.bin": image };
   if (manifest) files["manifest.json"] = JSON.stringify({ version: "v9.9.9", builds: [{ chipFamily: "ESP32-S3", parts: [{ path: "fw.bin", offset: 0 }] }] });
+  if (split) { // like package_release.py: separate images, none over the settings
+    const parts = [[0, 0x1000], [0x8000, 0xc00], [0x19000, 0x2000], [0x20000, 40000]]
+      .map(([offset, size]) => ({ path: `${offset}.bin`, offset, data: image.slice(offset, offset + size) }));
+    files["manifest.json"] = JSON.stringify({ version: "v9.9.9", builds: [{ chipFamily: "ESP32-S3", parts: parts.map(({ path, offset }) => ({ path, offset })) }] });
+    for (const { path, data } of parts) files[path] = data;
+  }
   return async (url) => {
     const body = files[String(url).split("/firmware/")[1]];
     return body ? new Response(body) : new Response("<!DOCTYPE html>", { status: 404 });
@@ -117,15 +123,22 @@ test("a set-up camera: nothing is written before the choice, and keeping keeps",
   assert.deepEqual(region(board, NVS), before);
 });
 
-test("a set-up camera: erasing erases", async () => {
-  const board = new FakeBoard({ image: OLD, settings: { ssid: "Lab" } });
-  const { flow } = setup(board);
-  await flow.connect();
-  await flow.install();
-  await flow.write(false);
-  assert.equal(board.hasSettings, false);
-  assert.equal(flow.state.screen, "wifi");
-});
+for (const split of [false, true]) {
+  const form = split ? "separate images" : "one merged image";
+  test(`${form}: keeping keeps and erasing erases`, async () => {
+    for (const keep of [true, false]) {
+      const board = new FakeBoard({ image: OLD, settings: { ssid: "Lab" } });
+      const { flow } = setup(board, { get: host({ split }) });
+      await flow.connect();
+      await flow.install();
+      assert.equal(flow.state.canKeep, true);
+      await flow.write(keep);
+      assert.equal(board.hasSettings, keep);
+      assert.equal(flow.state.screen, keep ? "done" : "wifi");
+      assert.equal(flow.state.camera.version, "v9.9.9");
+    }
+  });
+}
 
 test("a set-up camera: cancel leaves it as it was and running", async () => {
   const board = new FakeBoard({ image: OLD, settings: { ssid: "Lab" } });

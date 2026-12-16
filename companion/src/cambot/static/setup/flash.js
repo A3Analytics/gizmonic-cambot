@@ -102,8 +102,8 @@ export function parseTable(table) {
 // The settings partition (type data, subtype nvs).
 const settingsOf = (partitions) => partitions.find((p) => p.type === 1 && p.subtype === 2);
 
-// The same parts without the bytes from `skip`. The released image is one file
-// with padding over the settings, so writing it whole erases them.
+// The same parts without the bytes from `skip`: a merged image has padding
+// over the settings, and writing that would erase them.
 export function without(parts, skip) {
   const end = skip.offset + skip.size;
   return parts.flatMap(({ address, data }) => {
@@ -153,7 +153,9 @@ export class Flasher {
 
   // Writes the images and checks each with the chip's MD5. progress(0..1).
   async write(images, keepSettings, progress) {
-    const parts = keepSettings ? without(images.parts, settingsOf(images.partitions)) : images.parts;
+    const nvs = settingsOf(images.partitions);
+    const parts = without(images.parts, nvs);
+    if (!keepSettings) parts.push({ address: nvs.offset, data: new Uint8Array(nvs.size).fill(0xff) });
     const total = parts.reduce((n, p) => n + p.data.length, 0);
     const before = parts.map((_, i) => parts.slice(0, i).reduce((n, p) => n + p.data.length, 0));
     await this.loader.writeFlash({
