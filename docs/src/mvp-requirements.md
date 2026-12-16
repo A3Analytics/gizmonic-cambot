@@ -551,7 +551,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-9 | Yes | Yes |
 | S-10 | Yes | Not applicable |
 | S-11 | Partly. The companion serves the page and takes over the new camera. The website is not deployed | Yes, from the companion |
-| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Partly. The page's code flashed a camera from a script at 115200 baud, keeping and erasing settings. Not yet from Chrome |
+| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
 | L-3 | Not yet. The release workflow makes the files, but nothing is published | No |
 | A-1 | Partly. Runs from a checkout; not on PyPI | Not applicable |
