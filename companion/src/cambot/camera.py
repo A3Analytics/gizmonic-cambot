@@ -142,6 +142,22 @@ def create_token(host: str, password: str, name: str | None = None) -> str:
     raise CameraError(f"The camera answered HTTP {resp.status} when asked for a token.")
 
 
+_TOKEN_NAME = re.compile(r'^[\x20-\x21\x23-\x5b\x5d-\x7e]{1,31}$')
+
+
+def token_name_ok(name: str) -> bool:
+    """The firmware's rule for a token name (auth.c, cambot_auth_check_name)."""
+    return bool(_TOKEN_NAME.match(name))
+
+
+def mdns_answers(mdns: str, camera_id: str) -> bool:
+    """True if this computer reaches this camera by its mDNS name."""
+    try:
+        return ping(mdns, timeout=2.0).get("id") == camera_id
+    except CameraError:
+        return False
+
+
 def revoke_current_token(host: str, token: str) -> None:
     """Best effort: revoke the token used for this call (when replacing it)."""
     resp = request(host, "/api/v1/tokens", token=token, timeout=4.0)

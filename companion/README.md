@@ -98,6 +98,16 @@ Set `CAMBOT_HOME` to use another folder.
   `POST /api/v1/settings`. Firmware without the settings API answers 404 and
   the step reports that the time zone was not changed. The companion does not
   set the camera's clock yet.
+- **Connect an AI app** (requirement C-6), on the **Live** tab. It logs in with
+  the camera password, makes a token just for that app and shows it once inside
+  settings to copy: a command for Claude Code, JSON for Cursor and Claude
+  Desktop, or the plain address and header. Neither the password nor the token
+  is saved here. The address is the camera's `.local` name if this computer
+  reaches it that way, else its saved address. Claude Desktop reaches local
+  servers only through a program it starts, so its settings use the npm package
+  `mcp-remote` (MIT, version pinned, not bundled) and need Node.js 18 or newer.
+  Tokens cannot be listed or revoked here yet (X-1); `fixr/SETUP.md` section 9
+  shows how.
 - mDNS discovery when `zeroconf` is installed, as it is by default. It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras

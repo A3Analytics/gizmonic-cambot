@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from cambot import camera
 from cambot.server import camera_path_allowed, make_server
 from cambot.store import Camera, CameraStore, normalize_host
 
@@ -603,3 +604,57 @@ def test_discover_marks_new_cameras(companion, new_camera, monkeypatch):
     status, body, _ = call(companion, "/api/discover")
     found = {c["id"]: c["configured"] for c in json.loads(body)["cameras"]}
     assert found == {"cambot-ab12": False, "cambot-cd34": True}
+
+
+# ---- a token for an AI app (C-6) ---------------------------------------------
+
+@pytest.fixture
+def saved_camera(companion, fake_camera):
+    assert call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})[0] == 200
+    FakeCamera.seen.clear()
+    return fake_camera
+
+
+def mcp_token(companion, password=PASSWORD, name="Cursor on my laptop", camera_id="cambot-ab12"):
+    status, body, _ = call(companion, f"/api/cameras/{camera_id}/mcp-token", "POST",
+                           {"password": password, "name": name})
+    return status, json.loads(body)
+
+
+def test_mcp_token_is_new_named_and_not_saved(companion, saved_camera):
+    status, data = mcp_token(companion)
+    assert status == 200, data
+    assert data["url"] == f"http://{saved_camera}/mcp" and data["stable"] is False
+    assert data["token"].startswith("cbt_") and data["token"] != TOKEN
+    login = next(json.loads(b) for m, p, b in FakeCamera.seen if (m, p) == ("POST", "/api/v1/tokens"))
+    assert login == {"password": PASSWORD, "name": "Cursor on my laptop"}
+    # This computer keeps its own token, and neither the new one nor the password.
+    assert companion.store.token("cambot-ab12") == TOKEN
+    for path in companion.store.root.rglob("*"):
+        if path.is_file():
+            assert data["token"].encode() not in path.read_bytes() and PASSWORD.encode() not in path.read_bytes()
+
+
+def test_mcp_token_uses_the_mdns_name_when_it_works(companion, saved_camera, monkeypatch):
+    monkeypatch.setattr(camera, "mdns_answers", lambda mdns, camera_id: True)
+    _, data = mcp_token(companion)
+    assert data["url"] == "http://cambot-ab12.local/mcp" and data["stable"] is True
+
+
+def test_mcp_token_refusals(companion, saved_camera):
+    status, data = mcp_token(companion, password="not-the-password")
+    assert status == 400 and "did not accept that password" in data["error"]
+    assert "not-the-password" not in data["error"]
+    assert mcp_token(companion, camera_id="cambot-none")[0] == 404
+    FakeCamera.seen.clear()
+    assert mcp_token(companion, password="")[0] == 400
+    for name in ("", "x" * 32, 'a "quote"', "back\\slash", "caf\u00e9"):
+        status, data = mcp_token(companion, name=name)
+        assert (status, data["code"]) == (400, "name"), name
+    assert not [p for m, p, b in FakeCamera.seen if m == "POST"]
+
+
+def test_mcp_token_not_asked_of_another_device(companion, saved_camera, monkeypatch):
+    monkeypatch.setattr(camera, "ping", lambda host, timeout=3.0: {"id": "cambot-zz99"})
+    assert mcp_token(companion)[0] == 502
+    assert not [p for m, p, b in FakeCamera.seen if m == "POST"]

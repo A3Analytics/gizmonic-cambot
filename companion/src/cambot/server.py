@@ -14,6 +14,9 @@ Routes
                                     with "reset": true and a BOOT press, also
                                     replace the password of a set-up camera
   POST /api/cameras/<id>/details    after setup: {"name", "tz"}
+  POST /api/cameras/<id>/mcp-token  {"password", "name"}: a new camera token
+                                    for another app, returned once and not
+                                    saved here (C-6)
   DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
   GET  /api/probe?host=             whether a camera answers there: its id, and
@@ -65,6 +68,7 @@ _STATIC_NAME = re.compile(r"^(setup/|setup/vendor/|setup/firmware/)?[A-Za-z0-9_-
 _TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json",
           ".bin": "application/octet-stream"}
 _DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
+_MCP_TOKEN_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/mcp-token$")
 _TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 _HISTORY_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/(timeline|sync|frame|clip)$")
@@ -217,6 +221,9 @@ class Handler(BaseHTTPRequestHandler):
         d = _DETAILS_ROUTE.match(path)
         if d and method == "POST":
             return self._camera_details(d.group(1))
+        t = _MCP_TOKEN_ROUTE.match(path)
+        if t and method == "POST":
+            return self._mcp_token(t.group(1))
         h = _HISTORY_ROUTE.match(path)
         if h:
             route = (method, h.group(2))
@@ -393,6 +400,35 @@ class Handler(BaseHTTPRequestHandler):
                 result, message = "error", str(exc)
         self._json(200, {"id": camera_id, "name": name or cam.name, "tz": tz, "camera": result,
                          "message": message})
+
+    def _mcp_token(self, camera_id: str) -> None:
+        """Make a token for an AI app (C-6). The password goes to the camera
+        only; the token goes to the page only. This computer's own token is
+        not handed out, so each app can be revoked by itself."""
+        cam = self.server.store.get(camera_id)
+        if cam is None:
+            return self._error(404, "No such camera.")
+        data = self._json_body()
+        if data is None:
+            return self._error(400, "Send JSON with password and name.")
+        password = str(data.get("password", ""))
+        name = str(data.get("name", "")).strip()
+        if not password:
+            return self._error(400, "Enter the camera password.", "password")
+        if not camera.token_name_ok(name):
+            return self._error(400, "Give the connection a name of 1 to 31 plain letters, digits or "
+                                    "punctuation, without quotes or backslashes.", "name")
+        # The name outlives a change of address; use it where it works.
+        stable = cam.host == cam.mdns or camera.mdns_answers(cam.mdns, cam.id)
+        try:
+            # Never send the password to another device that took the address.
+            if camera.ping(cam.host).get("id") != cam.id:
+                return self._error(502, "Another device answers at this camera's address. Try again in a minute.")
+            token = camera.create_token(cam.host, password, name)
+        except camera.CameraError as exc:
+            return self._camera_error(exc)
+        host = cam.mdns if stable else cam.host
+        self._json(200, {"id": cam.id, "url": f"http://{host}/mcp", "token": token, "stable": stable})
 
     def _credential(self, cam: Camera) -> str:
         """The saved token. A password saved by an older companion is swapped
