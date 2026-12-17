@@ -17,6 +17,9 @@ Routes
   POST /api/cameras/<id>/mcp-token  {"password", "name"}: a new camera token
                                     for another app, returned once and not
                                     saved here (C-6)
+  GET  /api/cameras/<id>/tokens     the apps and computers with a token on the
+                                    camera: names and dates, never values (X-1)
+  DELETE /api/cameras/<id>/tokens/<n>  revoke one, but not this computer's own
   DELETE /api/cameras/<id>          forget a camera, its token and its history
   GET  /api/discover                cameras advertising _cambot._tcp
   GET  /api/probe?host=             whether a camera answers there: its id, and
@@ -69,6 +72,7 @@ _TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".
           ".bin": "application/octet-stream"}
 _DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
 _MCP_TOKEN_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/mcp-token$")
+_TOKENS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/tokens(?:/([0-9]{1,10}))?$")
 _TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 _HISTORY_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/(timeline|sync|frame|clip)$")
@@ -231,6 +235,9 @@ class Handler(BaseHTTPRequestHandler):
         t = _MCP_TOKEN_ROUTE.match(path)
         if t and method == "POST":
             return self._mcp_token(t.group(1))
+        k = _TOKENS_ROUTE.match(path)
+        if k and (method, k.group(2) is None) in (("GET", True), ("DELETE", False)):
+            return self._tokens(k.group(1), k.group(2))
         h = _HISTORY_ROUTE.match(path)
         if h:
             route = (method, h.group(2))
@@ -436,6 +443,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._camera_error(exc)
         host = cam.mdns if stable else cam.host
         self._json(200, {"id": cam.id, "url": f"http://{host}/mcp", "token": token, "stable": stable})
+
+    def _tokens(self, camera_id: str, token_id: str | None) -> None:
+        """List the camera's tokens, or revoke one (X-1). This computer's own
+        is refused: revoking it would sign the app out of the camera."""
+        cam = self.server.store.get(camera_id)
+        if cam is None:
+            return self._error(404, "No such camera.")
+        token = self._credential(cam)
+        try:
+            tokens = camera.list_tokens(cam.host, token)
+            if token_id is None:
+                return self._json(200, {"tokens": tokens})
+            if any(t["current"] and t["id"] == int(token_id) for t in tokens):
+                return self._error(409, "That is this computer's own connection. Use Forget to remove the camera "
+                                        "from this computer.", "current")
+            camera.revoke_token(cam.host, token, int(token_id))
+        except camera.CameraError as exc:
+            return self._camera_error(exc)
+        self._json(200, {"ok": True})
 
     def _credential(self, cam: Camera) -> str:
         """The saved token. A password saved by an older companion is swapped

@@ -658,3 +658,39 @@ def test_mcp_token_not_asked_of_another_device(companion, saved_camera, monkeypa
     monkeypatch.setattr(camera, "ping", lambda host, timeout=3.0: {"id": "cambot-zz99"})
     assert mcp_token(companion)[0] == 502
     assert not [p for m, p, b in FakeCamera.seen if m == "POST"]
+
+
+# ---- apps and computers with access (X-1) --------------------------------------
+
+def tokens(companion, method="GET", token_id="", camera_id="cambot-ab12"):
+    path = f"/api/cameras/{camera_id}/tokens" + (f"/{token_id}" if token_id else "")
+    status, body, _ = call(companion, path, method)
+    return status, json.loads(body)
+
+
+def test_tokens_are_listed_without_values_and_removed(companion, saved_camera):
+    _, made = mcp_token(companion)
+    status, data = tokens(companion)
+    assert status == 200
+    assert [(t["id"], t["current"]) for t in data["tokens"]] == [(1, True), (2, False)]
+    assert all(set(t) == {"id", "name", "created", "current"} for t in data["tokens"])
+    assert TOKEN not in json.dumps(data) and made["token"] not in json.dumps(data)
+
+    assert tokens(companion, "DELETE", "2") == (200, {"ok": True})
+    assert made["token"] not in FakeCamera.tokens and TOKEN in FakeCamera.tokens
+    assert tokens(companion, "DELETE", "2")[0] == 200  # already gone
+
+
+def test_this_computers_own_token_is_not_removed(companion, saved_camera):
+    status, data = tokens(companion, "DELETE", "1")
+    assert (status, data["code"]) == (409, "current")
+    assert TOKEN in FakeCamera.tokens
+
+
+def test_tokens_errors(companion, saved_camera):
+    assert tokens(companion, camera_id="cambot-none")[0] == 404
+    assert call(companion, "/api/cameras/cambot-ab12/tokens", "DELETE")[0] == 404
+    assert companion.store.get("cambot-ab12") is not None
+    FakeCamera.tokens.clear()  # someone reset the camera's password
+    status, data = tokens(companion)
+    assert status == 400 and "did not accept this computer" in data["error"]

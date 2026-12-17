@@ -158,6 +158,29 @@ def mdns_answers(mdns: str, camera_id: str) -> bool:
         return False
 
 
+def list_tokens(host: str, token: str) -> list[dict]:
+    """The tokens on the camera: [{"id", "name", "created", "current"}]. The
+    camera never shows their values; `created` is Unix seconds or None."""
+    resp = request(host, "/api/v1/tokens", token=token)
+    if resp.status == 401:
+        raise CameraError("The camera did not accept this computer's token.", status=401)
+    try:
+        items = json.loads(resp.body)["tokens"] if resp.status == 200 else None
+        return [{"id": int(i["id"]), "name": str(i["name"]), "current": i["current"] is True,
+                 "created": i["created"] if isinstance(i["created"], int) else None} for i in items]
+    except (ValueError, KeyError, TypeError):
+        raise CameraError(f"The camera answered HTTP {resp.status} when asked for its connected apps.") from None
+
+
+def revoke_token(host: str, token: str, token_id: int) -> None:
+    """Revoke another client's token. One that is already gone is fine."""
+    resp = request(host, f"/api/v1/tokens/{token_id}", token=token, method="DELETE")
+    if resp.status == 401:
+        raise CameraError("The camera did not accept this computer's token.", status=401)
+    if resp.status not in (204, 404):
+        raise CameraError("The camera could not remove that connection. Try again.")
+
+
 def revoke_current_token(host: str, token: str) -> None:
     """Best effort: revoke the token used for this call (when replacing it)."""
     resp = request(host, "/api/v1/tokens", token=token, timeout=4.0)
