@@ -42,10 +42,12 @@ description of what the camera watches, and, if you want captions, an OpenAI API
 key. Recording works without one. Secrets go into hidden prompts or environment
 variables and are never committed.
 
-The path today: build and flash `firmware/` with ESP-IDF, join Wi-Fi with
+The path today: flash a
+[released firmware](https://github.com/A3Analytics/gizmonic-cambot/releases/latest)
+with `esptool`, or build `firmware/` with ESP-IDF. Join Wi-Fi with
 `firmware/tools/improv_wifi.py` over USB, then finish in the companion app,
 where you choose the camera's password with a one-time link or by pressing the
-BOOT button. There is no firmware release to download yet, and `cambot`
+BOOT button. `cambot`
 subcommands such as `cambot flash` are planned, not built. If something goes
 wrong, or you forget the password, see section 9 of the guide.
 

@@ -563,9 +563,9 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-9 | Yes | Yes |
 | S-10 | Yes | Not applicable |
 | S-11 | Yes. The companion serves the page and takes over the new camera | Yes, from the companion |
-| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
+| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; the PyPI package will carry them | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
-| L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
+| L-3 | Yes. The steps are in `fixr/SETUP.md` S4, option A, with the published v0.1.0 | Yes, v0.1.0: a new install up to waiting for Wi-Fi, and an update that kept the settings |
 | A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
@@ -590,7 +590,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
-| R-3 | Yes, the workflow. It ran once, for a trial draft (`v0.1.0-rc1`) | No board flashed from its files |
+| R-3 | Yes. v0.1.0 is published | Yes, v0.1.0 |
 | T-1 | Yes, for the release and development builds | Not applicable |
 | T-2 | Yes, as a rule for new code | Not applicable |
 | T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |

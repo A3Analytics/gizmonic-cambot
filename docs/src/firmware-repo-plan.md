@@ -838,7 +838,8 @@ side; the relative paths in the manifest need no change. The publish workflow
 puts them, with `SHA256SUMS` and the two license files, in the `cambot` package. Checked
 locally on a build of this tree: the merged image holds each part
 byte-for-byte at its offset, and `esptool image_info` reads the tag as the
-app version. Not yet flashed to a board from a release.
+app version. Both ways of flashing v0.1.0 were tried on a board: the merged
+image starts as a new camera, and the separate images keep the settings.
 
 ## 16. Inference from outside the camera (post-MVP)
 

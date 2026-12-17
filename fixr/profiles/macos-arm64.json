@@ -131,7 +131,7 @@
     {
       "step": "s4-release-flash",
       "result": "untested",
-      "detail": "No release is published. The release files were built and their checksums verified with shasum -a 256 on this computer, but no camera has been flashed from them."
+      "detail": "The v0.1.0 release files were downloaded and their checksums verified with shasum -a 256 on this computer. A camera was flashed from them, but from a Linux computer, not this one."
     },
     {
       "step": "s1-pipx-cambot",
