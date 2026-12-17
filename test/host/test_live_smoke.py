@@ -119,6 +119,8 @@ def test_a_good_camera_passes():
     ({"mostly_404": True}, "pictures just recorded"),       # cambot-c7e8, 14 Dec 2026
     ({"wrong_day": True}, "pictures just recorded"),        # the same fault, when it answered 200
     ({"wrong_day": True}, "old pictures"),
+    ({"wrong_day": True, "seeded": None}, "old pictures"),
+    ({"empty_clip": True, "seeded": None}, "old clip"),
     ({"wrong_day": True}, "a time with no footage answers 404"),
     ({"wrong_day": True, "no_time": True}, "pictures just recorded"),
     ({"no_time": True}, "pictures just recorded"),
@@ -130,7 +132,8 @@ def test_a_good_camera_passes():
     ({"open": True}, "pictures and recordings need a token"),
 ])
 def test_a_faulty_camera_fails(fault, check):
-    status, failed, test = run(**fault)
+    fault = dict(fault)
+    status, failed, test = run(fault.pop("seeded", SEEDED), **fault)
     assert status == 1 and check in failed
     assert "FAILED" in test.summary(status)
 
@@ -142,7 +145,7 @@ def test_what_cannot_be_tested_is_never_a_pass():
     assert run(seeded=None, hours=3)[0] == 2
     status, failed, test = run(seeded=None, hours=3, small=True)
     assert (status, failed) == (2, []) and "not a pass" in test.summary(status)
-    assert run(seeded=None, hours=20)[0] == 2  # old pictures not checked
+    assert run(seeded=None, hours=20)[0] == 0  # old pictures from the camera's own footage
     assert smoke.main(["--host", ""]) == 2
 
 

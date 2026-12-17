@@ -2,7 +2,7 @@
 """Live smoke test: can this camera record, list, show a picture and play a clip?
 
     CAMBOT_TOKEN=... python test/hil/smoke.py --host 192.168.1.20 \\
-        --commit 04fbddf --seeded seed.json
+        --commit 04fbddf
 
 Run it on the exact build a firmware or Timeline pull request would merge, and
 paste its summary there. It takes about three minutes and only reads from the
@@ -34,6 +34,8 @@ from pathlib import Path
 TIMEOUT_S = 45
 FULL_HOURS = 15          # 15 full hours are 900 index files
 TOLERANCE_S = 3          # recorded several times a second, so a picture this near exists
+OLD_TOLERANCE_S = 10     # older footage may have short gaps; the fault was hours or days off
+OLD_HOURS = (1, 3, 6, 10, 14)
 SLOW_S = 10              # a picture that takes longer fails
 MIN_FRAMES = 120         # recorded in a minute; test cameras have done 150 to 220
 KEPT = 0.8               # share of the quiet rate still recorded under load
@@ -125,6 +127,7 @@ class Smoke:
     say: object = print
     results: list = field(default_factory=list)  # (ok, name, detail)
     incomplete: str = ""
+    hours: int = 0
     fw: str = "?"
     camera_id: str = "?"
 
@@ -155,9 +158,10 @@ class Smoke:
             raise CannotRun("the camera's clock is not set")
         hours = health.get("hours_kept") or 0
         if not self.seeded and hours < FULL_HOURS:
-            self.incomplete = f"the card holds {hours} hours; {FULL_HOURS} are needed, or fill it with seed_card.py"
+            self.incomplete = f"the card holds {hours} hours of video; {FULL_HOURS} are needed, or fill it with seed_card.py"
             if not self.allow_small_card:
                 raise CannotRun(self.incomplete)
+        self.hours = hours
         return health
 
     # ---- checks ----
@@ -273,7 +277,10 @@ class Smoke:
         if self.seeded:
             self.pictures("old pictures", self.seeded_wanted())
         else:
-            self.incomplete = self.incomplete or "no --seeded manifest, so old pictures were not checked"
+            old = [quiet - h * 3600 + 30 for h in OLD_HOURS if h < self.hours]
+            if old:
+                self.pictures("old pictures", [(t, t, OLD_TOLERANCE_S) for t in old])
+                self.clip("old clip", old[-1], old[-1] + 9, max(1, before // 12))
         self.no_picture()
         self.clip("clip just recorded", quiet + 20, quiet + 29, max(1, before // 12))
         if self.seeded:
