@@ -749,6 +749,16 @@ recording, Wi-Fi and the registrar live view running.
   with it). Cost: image 2,806,577 to 2,852,937 bytes (45% of the 6 MB slot),
   static internal RAM 175,731 to 178,243 bytes, plus the mDNS task's 4 KB
   stack in internal RAM.
+- **Send buffer** (`CONFIG_LWIP_TCP_SND_BUF_DEFAULT` 23040, was the default
+  5760). Outside masking, most of a clip's time was the Wi-Fi send: a VGA
+  picture is about 21 KB, so each one waited several times for the viewer to
+  confirm, and a lost packet stalled the clip for about 1.5 s. Holding a whole
+  picture took a clip with masking off from 0.16–0.19 to 0.055 s a picture.
+  In a timing build that raised it for the clip connection only, a busy masked
+  clip went from 1.59 to 1.15 s a picture; the face search is the rest. The
+  buffers go to PSRAM first. Under six live viewers, or a clip with four
+  status pollers, the lowest free internal RAM was 39 KB, against 38 KB with
+  the default buffer.
 
 Still to check: recall on OT-2 bench footage, the fail-closed paths
 (corrupt JPEG, short timeout), a long `clip.mjpg` under masking, how often
