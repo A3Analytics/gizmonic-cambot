@@ -358,6 +358,8 @@ files that need ESP-IDF to compile (`recorder_http.c`, `indexer.c`,
 **Rule for contributors:** every bug fix adds a test at the lowest layer that
 would have caught it. A change to the recorder, face masking or the flash
 layout needs a hardware run before merge.
+`test/hil/smoke.py` is the first part of that run: it records, lists, fetches
+recorded pictures and plays a clip on the camera ([how to run it](../../test/hil/README.md)).
 
 Five layers, fastest first:
 
