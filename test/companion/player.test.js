@@ -38,18 +38,19 @@ function page({ mask = false } = {}) {
   const waits = [];
   const shown = [];
   const revoked = [];
+  const saved = [];
   let ids = 0;
   let now = 1000;
   const context = {
-    $, console, Uint8Array, Blob: class { constructor(parts) { this.n = parts[0][2]; } }, AbortController,
+    $, console, Uint8Array, Blob: class { constructor(parts) { this.n = parts[0][2]; this.parts = parts; } }, AbortController,
     Intl, HEADERS: {}, PRIVACY: {}, clearTimeout() {},
     setTimeout: (fn, ms) => { if (ms === 1000) waits.push(fn); return 0; },
     setInterval: (fn) => { timers.set(++ids, fn); return ids; },
     clearInterval: (id) => timers.delete(id),
     performance: { now: () => now },
     Image: class { set src(url) { setImmediate(() => (url.endsWith(":99") ? this.onerror() : this.onload())); } },
-    URL: { createObjectURL: (b) => { shown.push(b.n); return `blob:${shown.length}:${b.n}`; }, revokeObjectURL: (u) => revoked.push(u) },
-    document: { createElement: () => new El(), documentElement: {}, body: new El() },
+    URL: { createObjectURL: (b) => { if (b.parts[0].parts) { saved.push({ ns: b.parts.map((x) => x.n) }); return "blob:file"; } shown.push(b.n); return `blob:${shown.length}:${b.n}`; }, revokeObjectURL: (u) => revoked.push(u) },
+    document: { createElement: () => { const el = new El(); el.click = () => { saved.at(-1).name = el.download; saved.at(-1).href = el.href; }; return el; }, documentElement: {}, body: new El() },
     window: { addEventListener() {}, devicePixelRatio: 1 },
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     api: async () => ({ minutes: [], records: [], history: { minutes: 1, records: 0, last: null },
@@ -87,12 +88,12 @@ function page({ mask = false } = {}) {
   context.Timeline.init();
   context.Timeline.show({ id: "cam-a", name: "A" });
   const p = {
-    $, pieces, shown, revoked, waits, Timeline: context.Timeline,
-    async start() {
+    $, pieces, shown, revoked, saved, waits, Timeline: context.Timeline,
+    async start(button = "tl-play") {
       await settle();
       const e = { clientX: 0, clientY: 10 };
       $("tl-day").fire("pointerdown", e); $("tl-day").fire("pointerup", e);
-      $("tl-play").fire("click");
+      $(button).fire("click");
       await settle();
     },
     async run(seconds) {
@@ -311,6 +312,84 @@ const tests = {
     await settle(); await settle(); await settle(); await settle();
     await p.run(19);
     assert.deepEqual(p.shown, tens(0));
+  },
+
+  async "a download while the player loads waits for it and asks the camera nothing again"() {
+    const p = page();
+    await p.start();
+    await p.answer(0, tens(0));
+    await p.run(2);
+    p.$("tl-play").fire("click"); // paused, and loading goes on
+    p.$("tl-download").fire("click");
+    assert.equal(p.$("tl-download").textContent, "Preparing download… 33%");
+    assert.equal(p.$("tl-download").disabled, true);
+    assert.equal(p.pieces.length, 2);
+    await p.answer(1, tens(10));
+    assert.equal(p.$("tl-download").textContent, "Preparing download… 66%");
+    assert.equal(p.saved.length, 0);
+    await p.answer(2, tens(20));
+    assert.equal(p.pieces.length, 3);
+    assert.deepEqual(p.saved[0].ns, [...tens(0), ...tens(10), ...tens(20)]);
+    assert.match(p.saved[0].name, /^cam-a-\d{8}-\d{6}\.mjpg$/);
+    assert.equal(p.saved[0].href, "blob:file");
+    assert.equal(p.$("tl-download").textContent, "Download clip");
+    assert.equal(p.$("tl-download").disabled, false);
+    p.$("tl-download").fire("click"); // all here: saved at once
+    assert.equal(p.saved.length, 2);
+    assert.equal(p.pieces.length, 3);
+  },
+
+  async "a download without playing loads the range, keeps the chosen time, and can be played"() {
+    const p = page();
+    await p.start("tl-download");
+    const at = p.$("tl-at").textContent;
+    await p.answer(0, tens(0));
+    await p.run(3);
+    assert.deepEqual([p.play(), p.shown, p.$("tl-at").textContent], ["Play", [], at]);
+    assert.equal(p.loaded(), 33.3);
+    p.$("tl-play").fire("click");
+    await p.run(3);
+    assert.ok(p.shown.length);
+    await p.answer(1, tens(10));
+    await p.answer(2, tens(20));
+    assert.equal(p.saved.length, 1);
+  },
+
+  async "a download that fails says so, keeps what it has, and can be tried again"() {
+    const p = page();
+    await p.start("tl-download");
+    await p.answer(0, tens(0));
+    p.pieces[1].start(10);
+    p.pieces[1].send(10);
+    p.pieces[1].breakOff();
+    await settle();
+    assert.equal(p.$("tl-clip-error").hidden, false);
+    assert.equal(p.$("tl-clip-error").textContent, "Could not download the clip: The camera stopped sending the clip.");
+    assert.equal(p.$("tl-download").disabled, false);
+    p.$("tl-download").fire("click");
+    await settle();
+    assert.equal(p.$("tl-clip-error").hidden, true);
+    assert.equal(p.pieces[2].from, p.pieces[1].from);
+    await p.answer(2, tens(10));
+    await p.answer(3, tens(20));
+    assert.equal(p.saved[0].ns.length, 30);
+  },
+
+  async "a range without pictures fails to download each time, and choosing another time gives a download up"() {
+    const p = page();
+    await p.start("tl-download");
+    for (const i of [0, 1, 2]) { p.pieces[i].fail(404, "none", "no_frames"); await settle(); }
+    assert.match(p.$("tl-clip-error").textContent, /no pictures in that range/);
+    p.$("tl-download").fire("click");
+    await settle();
+    assert.equal(p.$("tl-clip-error").hidden, false);
+    const q = page();
+    await q.start("tl-download");
+    q.$("tl-clear").fire("click");
+    assert.equal(q.pieces[0].signal.aborted, true);
+    await settle();
+    assert.equal(q.saved.length, 0);
+    assert.equal(q.$("tl-download").textContent, "Download clip");
   },
 
   async "a picture that cannot be read is passed over"() {

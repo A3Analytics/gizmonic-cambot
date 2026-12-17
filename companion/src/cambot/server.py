@@ -26,10 +26,7 @@ Routes
   GET  /api/cameras/<id>/clip?from=&to=
                                     the recorded pictures from one Unix time up
                                     to another, JPEGs back to back, for the
-                                    Timeline's player
-  POST /api/cameras/<id>/clip       {"from", "to"}: a short-lived /clip/<ticket>
-                                    URL for a download link
-  GET  /clip/<ticket>               the clip as a file
+                                    Timeline's player and downloads
   *    /cam/<id>/api/v1/..., /mcp   forwarded to the camera with its token
 
 The UI calls camera routes as `<base>/api/v1/...`, where base is `/cam/<id>`
@@ -47,7 +44,6 @@ import http.client
 import json
 import mimetypes
 import re
-import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -72,10 +68,8 @@ _DETAILS_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/details$")
 _TZ = re.compile(r"^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){1,2})$")
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 _HISTORY_ROUTE = re.compile(r"^/api/cameras/([A-Za-z0-9_-]{1,64})/(timeline|sync|frame|clip)$")
-_CLIP_ROUTE = re.compile(r"^/clip/([A-Za-z0-9_-]{20,64})$")
 MAX_TIMELINE_S = 8 * 86400   # one request covers at most this much history
 MAX_CLIP_S = 10 * 60         # the camera streams a clip on its only HTTP task
-CLIP_TICKET_S = 120.0
 # Camera errors the UI can act on keep their status; anything else is 502.
 _PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
@@ -95,7 +89,6 @@ class CompanionServer(ThreadingHTTPServer):
         self.relocator = Relocator(store)
         self.history = history or History(store.root / "history.sqlite")
         self.syncer = Syncer(store, self.history)
-        self.clip_tickets: dict[str, dict] = {}
         self.camera_locks: dict[str, threading.Lock] = {}
         self.camera_busy: dict[str, str] = {}   # camera id -> "frame" or "clip" while the lock is held
         self._locks_lock = threading.Lock()
@@ -204,9 +197,6 @@ class Handler(BaseHTTPRequestHandler):
         api = path.startswith("/api/") or path.startswith("/cam/")
         if not self._guard(api):
             return
-        c = _CLIP_ROUTE.match(path)
-        if c and method == "GET":
-            return self._clip_download(c.group(1))
         m = _CAM_ROUTE.match(path)
         if m:
             return self._proxy(method, m.group(1), m.group(2), parts.query)
@@ -239,8 +229,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._frame_at(h.group(1), query)
             if route == ("GET", "clip"):
                 return self._clip_piece(h.group(1), query)
-            if route == ("POST", "clip"):
-                return self._clip_ticket(h.group(1))
             return self._error(405, "Method not allowed.")
         if path.startswith("/api/cameras/") and method == "DELETE":
             camera_id = path[len("/api/cameras/"):]
@@ -539,40 +527,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(502, f"The camera answered HTTP {resp.status} for that picture.")
         extra = {k: resp.headers[k] for k in ("X-Cambot-Privacy", "X-Cambot-Time") if k in resp.headers}
         self._send(200, resp.body, "image/jpeg", extra)
-
-    def _clip_ticket(self, camera_id: str) -> None:
-        cam = self.server.store.get(camera_id)
-        if cam is None:
-            return self._error(404, "No such camera.")
-        data = self._json_body()
-        if data is None:
-            return self._error(400, "Send JSON with from and to.")
-        try:
-            start, end = float(data.get("from")), float(data.get("to"))
-        except (TypeError, ValueError):
-            return self._error(400, "Give from and to as Unix seconds.")
-        if not (end > start) or start < 0 or end > 1e11:
-            return self._error(400, "Choose a range with an end after its start.")
-        if end - start > MAX_CLIP_S:
-            return self._error(400, "Choose at most 10 minutes for a clip.", "too_long")
-        now = time.time()
-        tickets = self.server.clip_tickets
-        for key in [k for k, v in tickets.items() if v["expires"] < now]:
-            tickets.pop(key, None)
-        ticket = secrets.token_urlsafe(24)
-        tickets[ticket] = {"camera": camera_id, "from": int(start), "to": int(end) + (end % 1 > 0),
-                           "expires": now + CLIP_TICKET_S}
-        self._json(200, {"url": f"/clip/{ticket}"})
-
-    def _clip_download(self, ticket: str) -> None:
-        """The masked JPEGs back to back (.mjpg, plays in VLC or `ffplay -f
-        mjpeg`). A link cannot send the client header, hence the ticket."""
-        info = self.server.clip_tickets.get(ticket)
-        if not info or info["expires"] < time.time():
-            return self._error(404, "That clip link has expired. Choose the range again.")
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(info["from"]))
-        self._clip_relay(info["camera"], info["from"], info["to"], {
-            "Content-Disposition": f'attachment; filename="{info["camera"]}-{stamp}.mjpg"'})
 
     def _clip_piece(self, camera_id: str, query: dict) -> None:
         """The pictures of [from, to), whole seconds, so that pieces played one

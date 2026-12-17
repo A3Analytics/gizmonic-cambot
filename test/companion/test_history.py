@@ -548,13 +548,13 @@ def test_card_failure_is_not_reported_as_no_picture(companion):
     status, body, _ = call(companion, f"/api/cameras/{CAM}/frame?t={now - 100}")
     data = json.loads(body)
     assert status == 502 and data["code"] == "card_failed" and "SD card" in data["error"]
-    status, body, _ = call(companion, clip(companion, now - 120, now - 60), client=False)
+    status, body, _ = piece(companion, now - 120, now - 60)
     assert status == 502 and "SD card" in json.loads(body)["error"]
 
 
 def test_clip_of_an_empty_range_is_an_error_not_an_empty_stream(companion):
     now = time.time() // 60 * 60
-    status, body, _ = call(companion, clip(companion, now - 9 * HOUR, now - 9 * HOUR + 60), client=False)
+    status, body, _ = piece(companion, now - 9 * HOUR, now - 9 * HOUR + 60)
     assert status == 404 and "no pictures" in json.loads(body)["error"]
 
 
@@ -566,14 +566,6 @@ def test_frame_route_one_at_a_time(companion):
     finally:
         lock.release()
     assert status == 409 and json.loads(body)["code"] == "busy"
-
-
-def clip(companion, start, end):
-    status, body, _ = call(companion, f"/api/cameras/{CAM}/clip", method="POST", body={"from": start, "to": end})
-    assert status == 200, body
-    url = json.loads(body)["url"]
-    assert url.startswith("/clip/")
-    return url
 
 
 def piece(companion, start, end, **kw):
@@ -627,27 +619,6 @@ def test_clip_broken_off_by_the_camera_is_not_complete(companion, monkeypatch):
         piece(companion, now - 120, now - 100)
 
 
-def test_clip_download(companion):
-    now = time.time() // 60 * 60
-    fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
-    url = clip(companion, now - 120, now - 60)
-    status, body, headers = call(companion, url, client=False)  # a link cannot send the header
-    assert status == 200 and body == fake.TINY_JPEG * 5  # 4 a minute, both ends included
-    assert headers["Content-Disposition"].startswith(f'attachment; filename="{CAM}-')
-    assert headers["Content-Disposition"].endswith('.mjpg"')
-
-
-def test_clip_limits(companion):
-    now = time.time()
-    for body in ({"from": now, "to": now - 1}, {"from": "a", "to": "b"}, {"from": now - 601, "to": now}):
-        assert call(companion, f"/api/cameras/{CAM}/clip", method="POST", body=body)[0] == 400
-    assert call(companion, "/clip/" + "x" * 32, client=False)[0] == 404
-    url = clip(companion, now - 60, now)
-    assert call(companion, url, client=False, host="evil.example:80")[0] == 403
-    companion.clip_tickets[url.rsplit("/", 1)[1]]["expires"] = 0
-    assert call(companion, url, client=False)[0] == 404
-
-
 def test_forget_removes_history(companion):
     companion.history.add_records(CAM, [json.dumps({"t": iso(time.time()), "motion": 0.1})])
     assert call(companion, f"/api/cameras/{CAM}", method="DELETE")[0] == 200
@@ -685,9 +656,8 @@ def test_live_view_gives_way_to_a_clip(companion):
     now = time.time() // 60 * 60
     fake.FakeHistoryCamera.history.record_minutes(now - 120, now)
     fake.FakeHistoryCamera.clip_delay = 0.05
-    url = clip(companion, now - 120, now - 60)
     done = {}
-    worker = threading.Thread(target=lambda: done.update(result=call(companion, url, client=False)))
+    worker = threading.Thread(target=lambda: done.update(result=piece(companion, now - 120, now - 60)))
     worker.start()
     try:
         deadline = time.time() + 5
