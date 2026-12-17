@@ -145,7 +145,6 @@
               <button class="btn btn-small" id="tl-download" type="button">Download clip</button>
               <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
             </div>
-            <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
             <p class="hint"><span id="tl-mask"></span> Clips can be up to 10 minutes long. Downloads are
               .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
             <h2>Keyframes</h2>
@@ -154,6 +153,15 @@
         </div>
       </section>
     </main>
+
+    <div class="save-card" id="save-card" role="status" hidden>
+      <span id="save-text"></span>
+      <div class="save-track"><div class="save-bar" id="save-bar"></div></div>
+      <div class="save-actions">
+        <button class="btn btn-small" id="save-retry" type="button">Try again</button>
+        <button class="btn btn-small" id="save-cancel" type="button">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <dialog class="dialog" id="add-dialog">

@@ -84,7 +84,7 @@ function page({ mask = false } = {}) {
   const code = ["picture.js", "player.js", "timeline.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
   vm.runInContext(`${code}\nthis.Timeline = Timeline;`, context);
   $("tl-frame").hidden = true;
-  $("tl-progress").hidden = $("tl-stamp").hidden = true;
+  $("tl-progress").hidden = $("tl-stamp").hidden = $("save-card").hidden = true;
   context.Timeline.init();
   context.Timeline.show({ id: "cam-a", name: "A" });
   const p = {
@@ -105,6 +105,7 @@ function page({ mask = false } = {}) {
     },
     async answer(i, ns) { pieces[i].start(ns.length); pieces[i].send(...ns); pieces[i].end(); await settle(); },
     play: () => $("tl-play").textContent,
+    card: () => ($("save-card").hidden ? "" : $("save-text").textContent),
     state: () => ($("tl-frame-state").hidden ? "" : $("tl-frame-text").textContent),
     loaded: () => parseFloat($("tl-loaded").style.width),
     played: () => parseFloat($("tl-played").style.width),
@@ -321,22 +322,25 @@ const tests = {
     await p.run(2);
     p.$("tl-play").fire("click"); // paused, and loading goes on
     p.$("tl-download").fire("click");
-    assert.equal(p.$("tl-download").textContent, "Preparing download… 33%");
+    assert.match(p.card(), /^Preparing download: A, .*\(33%\)$/);
     assert.equal(p.$("tl-download").disabled, true);
     assert.equal(p.pieces.length, 2);
     await p.answer(1, tens(10));
-    assert.equal(p.$("tl-download").textContent, "Preparing download… 66%");
+    assert.match(p.card(), /\(66%\)$/);
     assert.equal(p.saved.length, 0);
     await p.answer(2, tens(20));
     assert.equal(p.pieces.length, 3);
     assert.deepEqual(p.saved[0].ns, [...tens(0), ...tens(10), ...tens(20)]);
     assert.match(p.saved[0].name, /^cam-a-\d{8}-\d{6}\.mjpg$/);
     assert.equal(p.saved[0].href, "blob:file");
-    assert.equal(p.$("tl-download").textContent, "Download clip");
+    assert.equal(p.card(), "");
     assert.equal(p.$("tl-download").disabled, false);
     p.$("tl-download").fire("click"); // all here: saved at once
     assert.equal(p.saved.length, 2);
     assert.equal(p.pieces.length, 3);
+    p.$("tl-play").fire("click"); // the clip on show still plays
+    await p.run(1);
+    assert.equal(p.play(), "Pause");
   },
 
   async "a download without playing loads the range, keeps the chosen time, and can be played"() {
@@ -355,41 +359,72 @@ const tests = {
     assert.equal(p.saved.length, 1);
   },
 
-  async "a download that fails says so, keeps what it has, and can be tried again"() {
+  async "a download goes on when the Timeline is left or another time or camera is chosen"() {
+    const leave = {
+      page: (p) => p.Timeline.stop(),
+      time: (p) => p.$("tl-clear").fire("click"),
+      camera: (p) => p.Timeline.show({ id: "cam-b", name: "B" }),
+    };
+    for (const [what, go] of Object.entries(leave)) {
+      const p = page();
+      await p.start();
+      p.$("tl-download").fire("click");
+      go(p);
+      await p.answer(0, tens(0));
+      assert.match(p.card(), /^Preparing download: A, .*\(33%\)$/, what);
+      assert.deepEqual([p.play(), p.$("tl-progress").hidden, p.running()], ["Play", true, false], what);
+      await p.answer(1, tens(10));
+      await p.answer(2, tens(20));
+      assert.equal(p.saved[0].ns.length, 30, what);
+      assert.match(p.saved[0].name, /^cam-a-/, what);
+      assert.equal(p.card(), "", what);
+      assert.deepEqual(p.shown, [], what);
+    }
+  },
+
+  async "a download can be cancelled, on show or not"() {
+    for (const away of [false, true]) {
+      const p = page();
+      await p.start("tl-download");
+      if (away) p.Timeline.stop();
+      p.$("save-cancel").fire("click");
+      assert.equal(p.card(), "");
+      if (away) assert.equal(p.pieces[0].signal.aborted, true);
+      for (const i of [0, 1, 2]) if (p.pieces[i]) await p.answer(i, tens(i * 10));
+      assert.equal(p.saved.length, 0);
+    }
+  },
+
+  async "a download that fails says so, keeps what it has, and can be tried again from any page"() {
     const p = page();
     await p.start("tl-download");
+    p.Timeline.stop();
     await p.answer(0, tens(0));
     p.pieces[1].start(10);
     p.pieces[1].send(10);
     p.pieces[1].breakOff();
     await settle();
-    assert.equal(p.$("tl-clip-error").hidden, false);
-    assert.equal(p.$("tl-clip-error").textContent, "Could not download the clip: The camera stopped sending the clip.");
-    assert.equal(p.$("tl-download").disabled, false);
-    p.$("tl-download").fire("click");
+    assert.match(p.card(), /^Could not download A, .*: The camera stopped sending the clip\.$/);
+    assert.equal(p.$("save-retry").hidden, false);
+    p.$("save-retry").fire("click");
     await settle();
-    assert.equal(p.$("tl-clip-error").hidden, true);
+    assert.match(p.card(), /^Preparing/);
     assert.equal(p.pieces[2].from, p.pieces[1].from);
     await p.answer(2, tens(10));
     await p.answer(3, tens(20));
     assert.equal(p.saved[0].ns.length, 30);
   },
 
-  async "a range without pictures fails to download each time, and choosing another time gives a download up"() {
+  async "a range without pictures fails to download each time"() {
     const p = page();
     await p.start("tl-download");
     for (const i of [0, 1, 2]) { p.pieces[i].fail(404, "none", "no_frames"); await settle(); }
-    assert.match(p.$("tl-clip-error").textContent, /no pictures in that range/);
-    p.$("tl-download").fire("click");
+    assert.match(p.card(), /no pictures in that range/);
+    p.$("save-retry").fire("click");
     await settle();
-    assert.equal(p.$("tl-clip-error").hidden, false);
-    const q = page();
-    await q.start("tl-download");
-    q.$("tl-clear").fire("click");
-    assert.equal(q.pieces[0].signal.aborted, true);
-    await settle();
-    assert.equal(q.saved.length, 0);
-    assert.equal(q.$("tl-download").textContent, "Download clip");
+    assert.match(p.card(), /no pictures in that range/);
+    p.$("save-cancel").fire("click");
+    assert.equal(p.card(), "");
   },
 
   async "a picture that cannot be read is passed over"() {

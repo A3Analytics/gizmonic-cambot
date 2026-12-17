@@ -179,8 +179,9 @@ Set `CAMBOT_HOME` to use another folder.
     strip: older firmware, not read from the card yet, or no longer on the card.
   - The note by the clip buttons says whether the camera's face masking is on.
   - **Download clip** saves the pictures the player has loaded, and loads the
-    rest first, showing how far it is. The camera is not asked twice. Leaving
-    the Timeline or choosing another time gives the download up.
+    rest first, showing how far it is. The camera is not asked twice. It goes
+    on while you look at another time, camera or page; closing or reloading the
+    page ends it, after a warning.
   - **Play** loads the range 20 seconds at a time (`static/player.js`,
     `GET /api/cameras/<id>/clip`) and starts as soon as the rest of
     a piece should arrive in time. The bar under the picture shows what is loaded (light) and played
