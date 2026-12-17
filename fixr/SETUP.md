@@ -7,9 +7,8 @@ date: "Guide rev B · firmware and companion on main · December 2026"
 
 <div class="note">
 <strong>Status.</strong> Steps S1 to S10 use only what is in this repository today. You
-build the firmware from source, join Wi-Fi with a script over USB, and finish
-setup in the companion app. No release has been published yet, so there is no
-ready-made firmware to download: skip S4 option A until there is one. Today <code>cambot</code> only starts the
+flash a released firmware (S4, option A) or build it from source (option B), join
+Wi-Fi with a script over USB, and finish setup in the companion app. Today <code>cambot</code> only starts the
 companion app: subcommands such as <code>cambot flash</code> or
 <code>cambot provision</code> are planned and not built (Appendix B). Do not
 invent <code>cambot</code> commands.
@@ -89,11 +88,11 @@ password → S6 verify → S7 model → S8 scene → S9 mount and aim → S10 ed
 
 ## S1. Install the tools
 
-You need the companion app and a way to flash the firmware: ESP-IDF 5.5, which
-builds it from source. Once a release is published, the small `esptool` program
-is enough (S4, option A) and you can skip ESP-IDF.
+You need the companion app and a way to flash the firmware. To flash a release,
+the small `esptool` program is enough (S4, option A): skip ESP-IDF. You need
+ESP-IDF 5.5 only to build the firmware from source.
 
-**ESP-IDF:** install v5.5.x for the `esp32s3` target with
+**ESP-IDF** (only for option B)**:** install v5.5.x for the `esp32s3` target with
 [Espressif's guide](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32s3/get-started/index.html).
 This guide assumes it is in `~/esp/esp-idf`. Then, in each new terminal:
 
@@ -163,11 +162,11 @@ Flashing replaces the firmware on the board. Confirm with the user first if the
 board was in use. Whether its Wi-Fi, password and settings survive depends on
 the option below.
 
-### Option A. Flash a released build (not available yet)
+### Option A. Flash a released build
 
-**No release has been published, so the download below fails with 404. Use
-option B.** This option needs no ESP-IDF. Nobody has yet flashed a camera from a
-release file.
+This option needs no ESP-IDF. The files are in the
+[latest release](https://github.com/A3Analytics/gizmonic-cambot/releases/latest).
+Both commands below were tried with v0.1.0 on a camera, from a Linux computer.
 
 **Run**, from the root of this repository:
 
@@ -568,7 +567,7 @@ missing software on their computer.
 | Planned | Use today |
 |---|---|
 | `pipx install cambot`, `uvx cambot` (the package is ready but not on PyPI), `cambot doctor` | Install from this repository (S1) |
-| `cambot ports`, `cambot flash`, a web flasher, downloadable firmware | `idf.py` (S3, S4) |
+| `cambot ports`, `cambot flash` | `esptool` or `idf.py` (S3, S4) |
 | `cambot provision`, Wi-Fi setup over Bluetooth or in a web page | `firmware/tools/improv_wifi.py` (S5) |
 | Holding BOOT for 5 seconds to open a `Cambot-Setup-XXXX` network | USB (S5) |
 | `cambot status`, `snap`, `logs`, `live` | `/health`, the companion, the serial log |
