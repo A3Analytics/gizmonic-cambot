@@ -1,8 +1,7 @@
 # Release checklist
 
-What to do for a firmware release and for the first `cambot` package on PyPI. The
-firmware is published; the package is not. Steps marked **Owner** need
-the owner's GitHub or PyPI account.
+What to do for a firmware release and for a `cambot` package on PyPI. Both are
+published. Steps marked **Owner** need the owner's GitHub or PyPI account.
 
 ## 1. License
 
@@ -17,7 +16,9 @@ The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
 
 ## 2. Firmware release
 
-Done for v0.1.0, published on 16 December 2026. Repeat it for the next version.
+Done for v0.1.0, published on 16 December 2026. v0.1.1 followed on 17 December;
+its release files were checked but not flashed, because the one change was tried
+on a camera from a build of `main`. Repeat this for the next version.
 
 - [x] CI is green on `main`.
 - [x] Tag `main` and push the tag. This makes a **draft**, never a published
@@ -60,12 +61,12 @@ Done for v0.1.0, published on 16 December 2026. Repeat it for the next version.
 
 ## 3. `cambot` on PyPI
 
-`cambot` was free on 16 December 2026. A pending publisher does not reserve the
-name; only the first upload does.
+Done for 0.1.0 with firmware v0.1.1, uploaded on 17 December 2026. The first
+three steps were needed once. For the next version, start at the version check.
 
-- [ ] **Owner:** make a PyPI account at <https://pypi.org/account/register/> and
+- [x] **Owner:** make a PyPI account at <https://pypi.org/account/register/> and
       turn on two-factor sign-in.
-- [ ] **Owner:** at <https://pypi.org/manage/account/publishing/>, add a
+- [x] **Owner:** at <https://pypi.org/manage/account/publishing/>, add a
       **pending publisher** for GitHub:
 
   | Field | Value |
@@ -76,16 +77,16 @@ name; only the first upload does.
   | Workflow name | `publish-companion.yml` |
   | Environment name | `pypi` |
 
-- [ ] **Owner:** in the GitHub repository, **Settings > Environments**, create
+- [x] **Owner:** in the GitHub repository, **Settings > Environments**, create
       `pypi`. Add yourself as a required reviewer, and allow only the `main`
       branch.
-- [ ] Check the version in `companion/src/cambot/__init__.py`. PyPI never accepts
+- [x] Check the version in `companion/src/cambot/__init__.py`. PyPI never accepts
       the same version twice, even after a delete.
-- [ ] The browser setup page is on `main` and the firmware release above is
+- [x] The browser setup page is on `main` and the firmware release above is
       published. The workflow puts that release's firmware in the package.
-- [ ] **Owner:** start the upload from **Actions > Publish companion to PyPI >
+- [x] **Owner:** start the upload from **Actions > Publish companion to PyPI >
       Run workflow**, on `main`, with that version and the firmware tag. Approve it when GitHub asks.
-- [ ] On a computer without this repository, run `pipx install cambot`, then
-      `cambot`. Then try `uvx cambot`.
-- [ ] Change the install steps to `pipx install cambot` in
+- [x] In empty folders, run `pipx install cambot`, then `cambot`. Then try
+      `uvx cambot`. (For 0.1.0 this was one Mac; no clean laptop yet.)
+- [x] Change the install steps to `pipx install cambot` in
       `companion/README.md`, `fixr/SETUP.md` (S1 and Appendix B) and `README.md`.

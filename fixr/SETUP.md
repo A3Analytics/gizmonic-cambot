@@ -100,20 +100,23 @@ This guide assumes it is in `~/esp/esp-idf`. Then, in each new terminal:
 . "$HOME/esp/esp-idf/export.sh"
 ```
 
-**Companion**, from the root of this repository, with Python 3.10 or newer:
+**Companion**, with Python 3.10 or newer and
+[pipx](https://pipx.pypa.io/stable/installation/):
 
 ```bash
-python3 -m venv companion/.venv
-companion/.venv/bin/pip install -e companion
-companion/.venv/bin/cambot --version
+pipx install cambot
+cambot --version
 ```
 
-**Expect:** `idf.py --version` prints v5.5, and `cambot --version` prints a
-version.
+With `uv` instead of pipx, use `uvx cambot` wherever this guide says `cambot`.
+
+**Expect:** `cambot --version` prints a version. For option B,
+`idf.py --version` prints v5.5.
 
 | If it fails | Fix |
 |---|---|
-| `python3` is older than 3.10 (common on macOS) | Use a newer interpreter by its full path, for example `/opt/homebrew/bin/python3.13 -m venv companion/.venv` |
+| `cambot` not found after installing | Run `pipx ensurepath`, then open a new terminal |
+| Python is older than 3.10 (common on macOS) | Give pipx a newer one by its full path, for example `pipx install --python /opt/homebrew/bin/python3.13 cambot`. Use the same one in place of `python3` in S4 |
 | `cmake` or `ninja` not found | macOS `brew install cmake ninja`; Debian/Ubuntu `sudo apt install cmake ninja-build` |
 | No serial port later on Windows or older macOS | Install the WCH CH340/CH341 driver, then replug the board |
 
@@ -168,11 +171,12 @@ This option needs no ESP-IDF. The files are in the
 [latest release](https://github.com/A3Analytics/gizmonic-cambot/releases/latest).
 Both commands below were tried with v0.1.0 on a camera, from a Linux computer.
 
-**Run**, from the root of this repository:
+**Run:**
 
 ```bash
-companion/.venv/bin/pip install esptool
 mkdir -p ~/cambot-release
+python3 -m venv ~/cambot-release/.venv
+~/cambot-release/.venv/bin/pip install esptool
 curl -fL --output-dir ~/cambot-release \
   -O https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/cambot-esp32s3-merged.bin \
   -O https://github.com/A3Analytics/gizmonic-cambot/releases/latest/download/SHA256SUMS
@@ -180,15 +184,15 @@ curl -fL --output-dir ~/cambot-release \
 ```
 
 On Linux use `sha256sum` in place of `shasum -a 256`. **Expect**
-`cambot-esp32s3-merged.bin: OK`. If it says anything else, delete the folder and
-download again. Do not flash the file.
+`cambot-esp32s3-merged.bin: OK`. If it says anything else, delete both files and
+download them again. Do not flash the file.
 
 ⚠ **The merged file erases the camera's settings:** Wi-Fi, password, API tokens
 and everything else saved on the board. Recordings on the SD card stay. Use it
 for a new board, or one you want to set up again, and ask the user first:
 
 ```bash
-companion/.venv/bin/python -m esptool --chip esp32s3 --port PORT --baud 115200 \
+~/cambot-release/.venv/bin/python -m esptool --chip esp32s3 --port PORT --baud 115200 \
   write_flash 0x0 ~/cambot-release/cambot-esp32s3-merged.bin
 ```
 
@@ -197,7 +201,7 @@ into that folder, check them the same way, and flash the separate images, which
 skip the settings area:
 
 ```bash
-(cd ~/cambot-release && "$OLDPWD/companion/.venv/bin/python" -m esptool \
+(cd ~/cambot-release && .venv/bin/python -m esptool \
   --chip esp32s3 --port PORT --baud 115200 write_flash @flash_args)
 ```
 
@@ -205,7 +209,7 @@ Then open the log, **user does:** tap **RST**, and look for the boot lines under
 *Expect* below. An `App version:` line just before them gives the release:
 
 ```bash
-companion/.venv/bin/python -m serial.tools.miniterm PORT 115200
+~/cambot-release/.venv/bin/python -m serial.tools.miniterm PORT 115200
 ```
 
 ### Option B. Build from source
@@ -255,8 +259,8 @@ wifi=unset (no SSID saved; waiting for setup)
 
 **Wi-Fi.** Run this from the repository root, in a terminal where ESP-IDF is
 loaded (it has the `pyserial` package the script needs). If you flashed a
-release, use `companion/.venv/bin/python` instead of `python`; `esptool` brought
-`pyserial` with it. Close the serial
+release, use `~/cambot-release/.venv/bin/python` instead of `python`; `esptool`
+brought `pyserial` with it. Close the serial
 monitor first. The Wi-Fi password never appears on the command line:
 
 ```bash
@@ -274,7 +278,7 @@ prints a fresh link, which replaces the last one.
 **Password.** Start the companion:
 
 ```bash
-companion/.venv/bin/cambot
+cambot
 ```
 
 It opens `http://127.0.0.1:8766/`. **User does:**
@@ -566,7 +570,7 @@ missing software on their computer.
 
 | Planned | Use today |
 |---|---|
-| `pipx install cambot`, `uvx cambot` (the package is ready but not on PyPI), `cambot doctor` | Install from this repository (S1) |
+| `cambot doctor` | The *Expect* checks in each step |
 | `cambot ports`, `cambot flash` | `esptool` or `idf.py` (S3, S4) |
 | `cambot provision`, Wi-Fi setup over Bluetooth or in a web page | `firmware/tools/improv_wifi.py` (S5) |
 | Holding BOOT for 5 seconds to open a `Cambot-Setup-XXXX` network | USB (S5) |

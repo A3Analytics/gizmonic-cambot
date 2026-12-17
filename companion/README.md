@@ -13,11 +13,17 @@ It replaces the LAN registrar in `fixr/registrar/` for the first public release
 
 ## Run it
 
-Once it is on PyPI (it is not yet), one command will install it, with Python
-3.10 or newer: `pipx install cambot`, then `cambot`. Or run it without
-installing: `uvx cambot`.
+With Python 3.10 or newer and [pipx](https://pipx.pypa.io/stable/installation/):
 
-From this repo, in its own virtual environment:
+```bash
+pipx install cambot
+cambot
+```
+
+Or run it without installing: `uvx cambot`. To update it later, run
+`pipx upgrade cambot`.
+
+To work on it, install it from this repo in its own virtual environment:
 
 ```bash
 python3 -m venv companion/.venv
