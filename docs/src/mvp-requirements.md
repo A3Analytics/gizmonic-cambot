@@ -586,7 +586,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | F-2 | Yes | Failure paths: no |
 | F-6, F-11 | Partly. Times are measured; there is no miss rate on a test set | Yes, informally |
 | F-7, F-8, F-9, F-10 | Yes | Yes |
-| X-1 | Yes. The companion lists and revokes tokens under **Connect an AI app** | Yes, except removing one from the companion (fake camera only) |
+| X-1 | Yes. The companion lists and revokes tokens under **Connect an AI app** | Yes |
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
