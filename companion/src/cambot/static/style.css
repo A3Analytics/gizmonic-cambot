@@ -110,7 +110,8 @@ h2 { font-size: 13px; }
   margin-bottom: 14px;
 }
 .live-sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.live-tools { display: flex; align-items: center; gap: 12px; }
+.live-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.live-tools .btn { white-space: nowrap; }
 
 .frame-wrap {
   position: relative;
@@ -224,7 +225,7 @@ h2 { font-size: 13px; }
 
 .field { display: grid; gap: 6px; margin-bottom: 14px; }
 .field span { font-size: 13px; font-weight: 550; }
-.field input {
+.field input, .field select {
   height: 36px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 8px;
   background: var(--bg); color: var(--text);
@@ -237,6 +238,14 @@ h2 { font-size: 13px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .dialog-aside { margin-right: auto; padding-left: 0; }
 .dialog-lead { color: var(--muted); margin: -8px 0 16px; }
+.connect-lead { margin-top: 0; }
+.connect-steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }
+.connect-config {
+  max-height: 220px; overflow: auto; margin: 0 0 14px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+#connect-done > p { margin: 0 0 12px; }
 .hint { color: var(--muted); font-size: 12.5px; margin: -6px 0 14px; }
 .empty-actions { display: flex; justify-content: center; gap: 8px; }
 

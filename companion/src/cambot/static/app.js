@@ -707,6 +707,10 @@ function init() {
   $("details-skip").addEventListener("click", closeSetup);
   $("setup-dialog").addEventListener("close", clearSecrets);
   $("forget-camera").addEventListener("click", forget);
+  $("connect-open").addEventListener("click", () => {
+    const cam = state.cameras.find((c) => c.id === state.selected);
+    if (cam) Connect.open(cam);
+  });
   $("orientation").addEventListener("change", setOrientation);
   $("grid-toggle").addEventListener("change", (e) => { $("grid-overlay").hidden = !e.target.checked; });
   $("live-pause").addEventListener("click", () => setLivePaused(!state.live.paused));
@@ -715,6 +719,7 @@ function init() {
     tab.addEventListener("click", () => showPage(tab.dataset.page));
   }
   Timeline.init();
+  Connect.init();
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);
   api("/api/app").then((app) => { $("app-version").textContent = `v${app.version}`; }).catch(() => {});
