@@ -1,58 +1,117 @@
 # Gizmonic Cambot
 
-![Cambot](assets/cambot.png)
+### A flight recorder for your lab and factory equipment that your AI agent can rewind.
 
-Open hardware and firmware for a cheap ESP32-S3 camera that records a rolling
-buffer to its microSD card, indexes what happened with a vision model, and lets
-you find it again — for example "show me between 12:00 and 12:30 where the
-machine picks up a pipette tip." Faces are masked before a picture leaves the
-camera.
+<p align="center"><img src="assets/cambot-render.jpg" alt="Cambot on its magnetic arm" width="360"></p>
 
-**Cambot is for watching equipment, not people.** Please don't use it for
-surveillance. See [how we want Cambot to be used](USE_POLICY.md).
+Cambot is a **free, open-source, AI-enabled camera** for monitoring industrial  
+and lab equipment. Stick it to a machine, and it records everything to its own  
+SD card. When a run fails, point your favorite agent at it (works with Claude Code, Codex, Cursor and more) and ask what happened.
 
-**Cambot is not a safety or security device.** Don't rely on it to protect people
-or property, or to raise an alarm.
+- **Under $10 of silicon.** It runs on the ESP32-S3-CAM board, which costs
+less than $10 in bulk.
+- **Print the case yourself.** The case was designed with OpenAI Astra and  
+prints in PLA or PETG. It mounts on a magnetic arm.  The design is modular and the mounting can be easily redesigned.  The stalk can also be extended by printing copies.
+- **About 9 days of video on a 64 GB card.** The camera records VGA at
+about 3 frames a second to a rolling buffer on its microSD card, and drops the
+oldest video when the card is full. On a test camera that is about 280 MB an
+hour, or 6.7 GB a day. Busy, detailed scenes fill the card faster.
+- **Built for AI agents.** Each camera runs an MCP server, so Claude Code,  
+Codex, Cursor and other agents can search its index, pull up the frames  
+around a moment and make clips on their own.  The agent can use a vision model to pinpoint the exact moment a failure occurred.
+- **Live semantic indexing** *(in progress)*. Vision models caption what the
+  camera sees, and TypeSafe.ai decision models answer yes/no questions on
+  every frame cheaply enough to run in real time, for example "Alert if you
+  see a bent pipette tip."
 
-You use it through `cambot`, a companion app on a computer on the same network
-([`companion/`](companion/README.md)). It is in progress. Today it finds
-cameras, sets up a new one, resets a forgotten password, and shows live view and
-a timeline of recordings, captions and scores. The camera keeps recording,
-indexing and masking faces without it. Install it with `pipx install cambot`
-(Python 3.10 or newer), then run `cambot`.
+A demo of an early version: [Cambot on YouTube](https://www.youtube.com/watch?v=MEkpdgEEsck).
 
-Asking questions in plain language, and the pages for model keys, watch
-questions and settings, are not in the companion yet. For those, use the
-camera's API, or the older LAN registrar, a development tool in
-[`fixr/`](fixr/README.md) that the companion is replacing. What the first public
-release needs, and what is done, is in
-[`docs/src/mvp-requirements.md`](docs/src/mvp-requirements.md) (draft).
+## Field test: why did the red liquid never arrive?
 
-Watch the build and walkthrough: [Cambot on YouTube](https://www.youtube.com/watch?v=MEkpdgEEsck).
+An Opentrons OT-2 liquid-handling robot ran a protocol that moves blue liquid,
+then red liquid, into a plate. The red never arrived, and the robot's log said
+every step succeeded. Two Cambots were watching the deck. We gave Claude Code
+the protocol, the log and the two cameras over MCP, and asked it why.
 
-## How to use this repository
+![Close-up camera at the tip rack. Top row: first pickup. Bottom row: second pickup.](assets/field-test-tip-pickup.jpg)
 
-Point a coding agent (Cursor, Claude Code, Codex, and similar) at this repo and
-tell it to set up the camera. The agent should follow [`fixr/SETUP.md`](fixr/SETUP.md)
-from the top — section 0 is the contract — then the closest host profile under
-`fixr/profiles/` (start with [`macos-arm64`](fixr/profiles/macos-arm64.md) on
-Apple Silicon Macs).
+*Close-up camera, about 0.3 s between frames. **Top row, 22:14:01:** the
+nozzle presses into tip A1 and rises with a clear tip on it (green). **Bottom
+row, 22:14:33:** the nozzle presses into B1, one position over, and rises bare
+(red). The log reports this pickup as "succeeded".*
 
-You will need to supply the Wi-Fi SSID and password, the time zone, a short
-description of what the camera watches, and, if you want captions, an OpenAI API
-key. Recording works without one. Secrets go into hidden prompts or environment
-variables and are never committed.
+Claude Code lined the log up against the camera clocks, wrote down its
+hypotheses before looking at any picture, then checked each against the
+frames. It found that the pipette never picked up a tip for the red transfer.
+It drew up and dispensed nothing, and the robot reported success. The wide
+camera agreed: a tip is visible over the plate and the trash on the first
+transfer, and none on the second. The likely reason is that the rack was
+already partly used and B1 was empty, because the protocol assumes a full
+rack.
 
-The path today: flash a
-[released firmware](https://github.com/A3Analytics/gizmonic-cambot/releases/latest)
-with `esptool`, or build `firmware/` with ESP-IDF. Join Wi-Fi with
-`firmware/tools/improv_wifi.py` over USB, then finish in the companion app,
-where you choose the camera's password with a one-time link or by pressing the
-BOOT button. `cambot`
-subcommands such as `cambot flash` are planned, not built. If something goes
-wrong, or you forget the password, see section 9 of the guide.
+## Get started
 
-People can follow the same guide by hand. Agents are the intended path.
+You need a [camera board](#camera-board), a microSD card, a USB-C **data**
+cable, and a Mac, Linux or Windows computer with Python 3.10 or newer and Chrome
+or Edge. Only macOS has been tried so far. The camera needs a **2.4 GHz** Wi-Fi
+network.
+
+1. **Install the companion app.** With [pipx](https://pipx.pypa.io/stable/installation/):
+
+   ```bash
+   pipx install cambot
+   cambot
+   ```
+
+   It opens `http://127.0.0.1:8766/` in your browser. (`uvx cambot` also works.)
+
+2. **Insert the SD card** and plug the camera's **TTL** USB-C port into the
+   computer.
+
+3. **Install the firmware and join Wi-Fi.** In the companion, choose
+   **Set up a new camera** and follow the page. It writes the firmware over USB, from a copy that comes
+   with the app, then sends the Wi-Fi name and password to the camera.
+
+4. **Choose the camera's admin password.** The setup page hands the new camera
+   to the companion, which asks for a password. From then on the camera is
+   saved in the companion.
+
+5. **Connect your agent.** On the camera's **Live** tab, choose
+   **Connect an AI app**. It makes a token for that app and shows ready-to-copy
+   settings for Claude Code, Cursor or Claude Desktop. Then ask your agent
+   something like *"What did the camera see five minutes ago?"*
+
+6. **Mount and aim it.** Print the [case](#3d-printed-mount), stick the magnetic
+   foot to something steel, and check the view on the Live tab.
+
+Recording works with no model key. To have the camera caption what it sees,
+add an OpenAI API key; see section S7 of the [setup guide](fixr/SETUP.md).
+
+### Or let your agent do it
+
+Point a coding agent (Claude Code, Codex, Cursor and similar) at this
+repository and tell it to set up the camera. It follows
+[`fixr/SETUP.md`](fixr/SETUP.md) from the top (section 0 is the contract), then
+the closest host profile under `fixr/profiles/` (start with
+[`macos-arm64`](fixr/profiles/macos-arm64.md) on Apple Silicon Macs). It will
+ask you for the Wi-Fi name, the time zone and what the camera watches, and
+leave the plugging in and button presses to you. Passwords and keys go into
+hidden prompts, never into chat or the repository.
+
+The guide also covers flashing with `esptool` or building from source with
+ESP-IDF, and, in section 9, what to do when a camera isn't found, the clock
+isn't set, or you forget the password.
+
+### What the companion does today
+
+The companion is in progress. It finds cameras, sets up a new one, resets a
+forgotten password, connects AI apps, and shows live view and a timeline of
+recordings, captions and scores. The camera keeps recording, indexing and
+masking faces without it. Asking questions in plain language, and the pages
+for model keys, watch questions and settings, are not in it yet; for those, use
+the camera's API or MCP. What the first public release needs, and what is
+done, is in [`docs/src/mvp-requirements.md`](docs/src/mvp-requirements.md)
+(draft).
 
 ## Camera board
 
@@ -72,7 +131,8 @@ the TTL port at **115200** baud.
 
 ## 3D-printed mount
 
-The printable kit in [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/)
+The case was designed with OpenAI Astra and prints in PLA or PETG. The
+printable kit in [`hardware/cambot-minimum-petg-kit/`](hardware/cambot-minimum-petg-kit/)
 contains an M3 screw case with a solid-hold-down cover, modular arm rods, and a dual-magnet foot
 that sticks to steel. Print the three plate 3MFs (or the individual part files),
 assemble with the hardware below, and aim the camera. Full print settings,
@@ -125,6 +185,16 @@ layout, serial naming, ESP-IDF path), add `fixr/profiles/<id>.json` and
 `fixr/profiles/<id>.md` with the useful notes, keep secrets out, and open a
 pull request so other agents can reuse them.
 
+## Use policy
+
+**Cambot is for watching equipment, not people.** Please don't use it for
+surveillance. Faces are masked before a picture leaves the camera, but masking
+can miss. See [how we want Cambot to be used](USE_POLICY.md). It is a request,
+not a license term.
+
+**Cambot is not a safety or security device.** Don't rely on it to protect
+people or property, or to raise an alarm.
+
 ## Licenses
 
 | Part | License |
@@ -135,6 +205,3 @@ pull request so other agents can reuse them.
 
 See [`LICENSE.md`](LICENSE.md) for the split. The printable kit also has
 [`hardware/cambot-minimum-petg-kit/LICENSE.md`](hardware/cambot-minimum-petg-kit/LICENSE.md).
-
-We also ask that you follow our [use policy](USE_POLICY.md): equipment, not
-people. It is a request, not a license term.

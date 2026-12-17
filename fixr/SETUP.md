@@ -80,7 +80,7 @@ password → S6 verify → S7 model → S8 scene → S9 mount and aim → S10 ed
 | Item | Notes |
 |---|---|
 | FORIOT ESP32-S3-CAM (OV3660, N16R8) | The only board the firmware supports today |
-| microSD card, 8–128 GB, FAT32 | High-endurance recommended. 32 GB holds about 1.5 days at default settings. |
+| microSD card, 8–128 GB, FAT32 | High-endurance recommended. 32 GB holds about 4 days at default settings. |
 | USB-C **data** cable | Charge-only cables are the most common setup failure |
 | Computer | macOS 12+, Linux, or Windows 10+, with Python 3.10+. Only macOS has been tried. |
 | 2.4 GHz Wi-Fi | Most dual-band routers broadcast it, sometimes under a separate name |
