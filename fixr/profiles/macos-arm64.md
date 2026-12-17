@@ -22,7 +22,7 @@ The schema is
 | PlatformIO | Optional; not required for the ESP-IDF path |
 | ffmpeg | Homebrew |
 | esptool | Inside the ESP-IDF / Espressif Python env, not always on PATH. Without ESP-IDF, `pip install esptool` in a Python 3.13 venv works |
-| `cambot` | Install the companion from `companion/` (SETUP.md S1); it has no subcommands |
+| `cambot` | `pipx install cambot` (SETUP.md S1); it has no subcommands |
 | LAN | Wi-Fi interface `en0`; detect the current IPv4 at setup time |
 | Wi-Fi name | Ask the user; must be 2.4 GHz WPA2 or WPA3 Personal |
 | Companion | port 8766, on this computer only |
@@ -118,7 +118,7 @@ contacts facing the board, until it clicks.
 
 1. **Python.** Default `python3` can be 3.9.x, too old for the companion and for
    FIXR. Use Homebrew 3.13 to make the companion's environment:
-   `/opt/homebrew/bin/python3.13 -m venv companion/.venv`.
+   `pipx install --python /opt/homebrew/bin/python3.13 cambot`.
 2. **Serial.** TTL device names look like `/dev/cu.usbserial-XXXX` and change
    on replug. A first `wifi=disconnected` is not a failure if `wifi=ip=...`
    follows.

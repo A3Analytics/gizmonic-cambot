@@ -511,7 +511,7 @@ enterprise Wi-Fi (S-8) only if pilot feedback calls for it.
 | Q-4 | Is iPhone-only setup a P0? | P1 (SoftAP). Pilot users almost all have a laptop with Chrome |
 | Q-5 | Proxy model calls through the camera, or let the browser call providers? | **Settled by draft 2:** the companion calls providers directly; no proxy on the camera |
 | Q-6 | Do pilot labs pay for their own model usage? | Yes, with their own keys; we provide a cost table in the docs and a default daily cap |
-| Q-7 | Package name and install command | `cambot`: free on PyPI when checked on 16 December 2026, and not reserved until the first upload. Document `pipx install` first, `uvx` second |
+| Q-7 | Package name and install command | `cambot`: published on PyPI on 17 December 2026. Document `pipx install` first, `uvx` second |
 | Q-8 | Should the companion also flash and set up Wi-Fi? | **Decided (December 2026):** yes. The setup page runs in the companion (S-11), and on a public website after the MVP (S-12). A command-line `cambot flash` / `cambot wifi` with esptool and Improv serial, for agents and browsers without Web Serial, stays P1 |
 | Q-9 | Must the camera run inference itself, or can people bring their own agent? | **Decided (December 2026):** outside inference with two-way annotation sync is post-MVP (I-7, I-8). The MVP keeps on-camera indexing optional and makes the record format ready for it (I-5, I-6, A-12) |
 
@@ -563,10 +563,10 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-9 | Yes | Yes |
 | S-10 | Yes | Not applicable |
 | S-11 | Yes. The companion serves the page and takes over the new camera | Yes, from the companion |
-| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; the PyPI package will carry them | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
+| L-1 | Yes, on the setup page. The PyPI package carries a release's firmware files for it | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
 | L-3 | Yes. The steps are in `fixr/SETUP.md` S4, option A, with the published v0.1.0 | Yes, v0.1.0: a new install up to waiting for Wi-Fi, and an update that kept the settings |
-| A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
+| A-1 | Yes. 0.1.0 is on PyPI, and CI builds, installs and runs the package on Python 3.10 to 3.14. Clean laptops (L-5) are not tested | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Yes, from an erased board to a live picture |
@@ -590,7 +590,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
-| R-3 | Yes. v0.1.0 is published | Yes, v0.1.0 |
+| R-3 | Yes. v0.1.1 is the latest | v0.1.0: yes. v0.1.1: a build from `main` with the same change, not the release files |
 | T-1 | Yes, for the release and development builds | Not applicable |
 | T-2 | Yes, as a rule for new code | Not applicable |
 | T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |

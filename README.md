@@ -18,7 +18,8 @@ You use it through `cambot`, a companion app on a computer on the same network
 ([`companion/`](companion/README.md)). It is in progress. Today it finds
 cameras, sets up a new one, resets a forgotten password, and shows live view and
 a timeline of recordings, captions and scores. The camera keeps recording,
-indexing and masking faces without it.
+indexing and masking faces without it. Install it with `pipx install cambot`
+(Python 3.10 or newer), then run `cambot`.
 
 Asking questions in plain language, and the pages for model keys, watch
 questions and settings, are not in the companion yet. For those, use the

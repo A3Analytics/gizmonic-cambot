@@ -136,7 +136,7 @@
     {
       "step": "s1-pipx-cambot",
       "result": "ok",
-      "detail": "pipx 1.7.1 installed a locally built cambot wheel with Homebrew Python 3.12 and 3.14, and the app ran. The package is not on PyPI yet."
+      "detail": "pipx 1.7.1 installed a locally built cambot wheel with Homebrew Python 3.12 and 3.14, and the app ran. 17 December 2026: pipx installed cambot 0.1.0 from PyPI with Homebrew Python 3.13, and uvx ran it."
     }
   ]
 }
