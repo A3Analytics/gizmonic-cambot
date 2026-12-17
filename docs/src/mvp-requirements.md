@@ -563,23 +563,23 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | S-9 | Yes | Yes |
 | S-10 | Yes | Not applicable |
 | S-11 | Yes. The companion serves the page and takes over the new camera | Yes, from the companion |
-| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; none is published | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
+| L-1 | Yes, on the setup page. It needs a release's firmware files beside it; the PyPI package will carry them | Yes, from Chrome on a Mac at 115200 baud, on a blank board and over an older install. Keeping settings: from a script only |
 | L-2 | Yes, except charge-only cables and missing drivers, which the page can only suggest | Wrong password and unknown network: yes. The rest: fake board only |
-| L-3 | Partly. The steps are in `fixr/SETUP.md` S4, option A; nothing is published to download | No |
+| L-3 | Yes. The steps are in `fixr/SETUP.md` S4, option A, with the published v0.1.0 | Yes, v0.1.0: a new install up to waiting for Wi-Fi, and an update that kept the settings |
 | A-1 | Partly. The package is built, installed and run in CI on Python 3.10 to 3.14; not on PyPI | Not applicable |
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Yes, from an erased board to a live picture |
-| A-6 | Yes, plus pause, orientation and the face masking switch (F-7) | Yes, except pausing, giving way to slow requests and the masking switch |
+| A-6 | Yes, plus pause, orientation and the face masking switch (F-7) | Yes, except pausing and giving way to slow requests |
 | A-7 | Camera side only (P-2). No page, no **Test** button | See P-2 |
-| A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's clip player in a browser: yes with masking off, except that it starts early; with masking on: fake camera only |
+| A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's clip player in a browser: yes, 1-minute clips with masking off and on |
 | A-10 | Camera side only (P-1). The registrar still has the editor | See P-1 |
 | A-11 | Camera side only (P-4). No page, and the companion does not set the clock | See P-4 |
 | A-12 | Partly. The cache is not yet rebuilt when its schema version is old | Partly. Copying the index from a card: no |
 | P-1, P-2, P-3 | Yes | Yes, with the contract suite |
 | P-4 | Yes | Yes, with the contract suite |
 | P-5 | Yes | Yes |
-| C-6 | Not in the companion. `fixr/SETUP.md` S10 has the config | No |
+| C-6 | Yes, **Connect an AI app** in the companion | Yes, with Cursor. The Claude Code and Claude Desktop settings have not been tried |
 | I-1 | Camera side only, through the API | Yes, with the contract suite |
 | I-4 | Partly. The cap pauses indexing until midnight UTC, not local time | No record of a test |
 | F-1, F-3, F-4, F-5 | Yes | Yes, except a long clip |
@@ -590,7 +590,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | X-2, X-3 | Yes | Yes |
 | X-4 | Yes for what exists; there is no support bundle yet | Yes, with the contract suite |
 | R-2 | Yes | Layout: yes. Rollback: no record of a test |
-| R-3 | Yes, the workflow. It ran once, for a trial draft (`v0.1.0-rc1`) | No board flashed from its files |
+| R-3 | Yes. v0.1.0 is published | Yes, v0.1.0 |
 | T-1 | Yes, for the release and development builds | Not applicable |
 | T-2 | Yes, as a rule for new code | Not applicable |
 | T-3 | Partly. Spec and contract suite; no simulator to run it against in CI | Yes |

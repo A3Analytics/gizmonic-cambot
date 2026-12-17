@@ -1,7 +1,7 @@
 # Release checklist
 
-What is left to do before the first firmware release and the first `cambot`
-package on PyPI. Nothing here has been published. Steps marked **Owner** need
+What to do for a firmware release and for the first `cambot` package on PyPI. The
+firmware is published; the package is not. Steps marked **Owner** need
 the owner's GitHub or PyPI account.
 
 ## 1. License
@@ -17,8 +17,10 @@ The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
 
 ## 2. Firmware release
 
-- [ ] CI is green on `main`.
-- [ ] Tag `main` and push the tag. This makes a **draft**, never a published
+Done for v0.1.0, published on 16 December 2026. Repeat it for the next version.
+
+- [x] CI is green on `main`.
+- [x] Tag `main` and push the tag. This makes a **draft**, never a published
       release:
 
   ```bash
@@ -29,7 +31,7 @@ The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
   git push origin v0.1.0
   ```
 
-- [ ] When the Release workflow is green, download the draft's files into an
+- [x] When the Release workflow is green, download the draft's files into an
       empty folder and check them:
 
   ```bash
@@ -40,14 +42,15 @@ The software is Apache-2.0. `USE_POLICY.md` is a request, not a license term.
   (cd cambot-v0.1.0 && shasum -a 256 -c SHA256SUMS)
   ```
 
-- [ ] Flash a spare camera with the merged image (`fixr/SETUP.md` S4, option A)
-      and set it up from the start. **This erases its settings.**
-- [ ] Update a camera that is already set up with `write_flash @flash_args`, and
+- [x] Flash a spare camera with the merged image (`fixr/SETUP.md` S4, option A)
+      and set it up from the start. **This erases its settings.** (For v0.1.0 this
+      was checked up to waiting for Wi-Fi.)
+- [x] Update a camera that is already set up with `write_flash @flash_args`, and
       check that it keeps its Wi-Fi and password.
-- [ ] **Owner:** open the draft on GitHub, read the notes, and press **Publish
+- [x] **Owner:** open the draft on GitHub, read the notes, and press **Publish
       release**. Leave *Set as a pre-release* off, or the `releases/latest`
       links in the setup guide do not work.
-- [ ] Remove "not available yet" from `fixr/SETUP.md` (the status note, S4 and
+- [x] Remove "not available yet" from `fixr/SETUP.md` (the status note, S4 and
       Appendix B) and from `README.md`.
 - [ ] Delete the trial draft and its tag, if they are still there:
 

@@ -98,6 +98,16 @@ Set `CAMBOT_HOME` to use another folder.
   `POST /api/v1/settings`. Firmware without the settings API answers 404 and
   the step reports that the time zone was not changed. The companion does not
   set the camera's clock yet.
+- **Connect an AI app** (requirement C-6), on the **Live** tab. It logs in with
+  the camera password, makes a token just for that app and shows it once inside
+  settings to copy: a command for Claude Code, JSON for Cursor and Claude
+  Desktop, or the plain address and header. Neither the password nor the token
+  is saved here. The address is the camera's `.local` name if this computer
+  reaches it that way, else its saved address. Claude Desktop reaches local
+  servers only through a program it starts, so its settings use the npm package
+  `mcp-remote` (MIT, version pinned, not bundled) and need Node.js 18 or newer.
+  Tokens cannot be listed or revoked here yet (X-1); `fixr/SETUP.md` section 9
+  shows how.
 - mDNS discovery when `zeroconf` is installed, as it is by default. It
   lists IPv4 addresses first and never offers an IPv6 link-local address.
 - A camera keeps working when the router gives it a new IP address. Cameras
@@ -128,8 +138,8 @@ Set `CAMBOT_HOME` to use another folder.
   camera's own setting, and stays off-limits until the camera has given it.
   Turning masking off asks first: faces then show in everything the camera
   sends, for everyone who uses it, pictures for AI models included. The camera
-  applies a change at once and keeps it through a restart. Tried with a fake
-  camera only.
+  applies a change at once and keeps it through a restart. Tried on a
+  camera.
 - Image orientation menu on the live view: rotated 180° (the firmware
   default, because the case holds the board upside down), rotated 90° or 270°
   (for a camera on its side), upright, flipped vertically or mirrored. The camera applies it and keeps it, so face
@@ -185,8 +195,9 @@ Set `CAMBOT_HOME` to use another folder.
     strip: older firmware, not read from the card yet, or no longer on the card.
   - The note by the clip buttons says whether the camera's face masking is on.
   - **Download clip** saves the pictures the player has loaded, and loads the
-    rest first, showing how far it is. The camera is not asked twice. Leaving
-    the Timeline or choosing another time gives the download up.
+    rest first, showing how far it is. The camera is not asked twice. It goes
+    on while you look at another time, camera or page; closing or reloading the
+    page ends it, after a warning.
   - **Play** loads the range 20 seconds at a time (`static/player.js`,
     `GET /api/cameras/<id>/clip`) and starts as soon as the rest of
     a piece should arrive in time. The bar under the picture shows what is loaded (light) and played

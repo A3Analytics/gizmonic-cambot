@@ -9,6 +9,7 @@
   <script src="/static/player.js" defer></script>
   <script src="/static/masking.js" defer></script>
   <script src="/static/timeline.js" defer></script>
+  <script src="/static/connect.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -65,6 +66,8 @@
             <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
             <button class="btn btn-small" id="live-pause" type="button" aria-pressed="false"
                     title="Stop pulling frames. The camera then does no face search or Wi-Fi transfer for this view; recording goes on.">Pause live view</button>
+            <button class="btn btn-small" id="connect-open" type="button"
+                    title="Let Claude Code, Cursor or another AI app use this camera">Connect an AI app</button>
             <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
           </div>
         </div>
@@ -150,7 +153,6 @@
               <button class="btn btn-small" id="tl-download" type="button">Download clip</button>
               <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
             </div>
-            <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
             <p class="hint"><span id="tl-mask"></span> Clips can be up to 10 minutes long. Downloads are
               .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
             <h2>Keyframes</h2>
@@ -159,6 +161,15 @@
         </div>
       </section>
     </main>
+
+    <div class="save-card" id="save-card" role="status" hidden>
+      <span id="save-text"></span>
+      <div class="save-track"><div class="save-bar" id="save-bar"></div></div>
+      <div class="save-actions">
+        <button class="btn btn-small" id="save-retry" type="button">Try again</button>
+        <button class="btn btn-small" id="save-cancel" type="button">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <dialog class="dialog" id="add-dialog">
@@ -275,6 +286,46 @@
         <button class="btn btn-primary" id="details-submit" type="submit">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="dialog" id="connect-dialog" aria-labelledby="connect-title">
+    <h2 id="connect-title"></h2>
+    <label class="field">
+      <span>App</span>
+      <select id="connect-app"></select>
+    </label>
+    <p class="hint" id="connect-before"></p>
+
+    <form id="connect-form" novalidate>
+      <p class="dialog-lead connect-lead">The app gets its own access token. With it, the app can see
+        live and recorded pictures and change the camera's settings.</p>
+      <label class="field">
+        <span>Camera password</span>
+        <input id="connect-password" type="password" autocomplete="off" required>
+      </label>
+      <label class="field">
+        <span>Name for this connection</span>
+        <input id="connect-name" maxlength="31" autocomplete="off" placeholder="Such as Cursor on my laptop">
+      </label>
+      <p class="form-error" id="connect-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="connect-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="connect-submit" type="submit">Create token</button>
+      </div>
+    </form>
+
+    <div id="connect-done" hidden>
+      <ol class="connect-steps" id="connect-steps"></ol>
+      <pre class="connect-config" id="connect-config" tabindex="0" aria-label="Settings to copy"></pre>
+      <p class="form-notice" id="connect-address" hidden>This uses the camera's current network address.
+        If the app stops finding the camera, your router may have given it a new one: connect the app again.</p>
+      <p>Then ask the app: <em>What did the camera see five minutes ago?</em></p>
+      <p class="form-notice">The token is shown only now, and this app keeps no copy. Treat it like a password.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="connect-close" type="button">Done</button>
+        <button class="btn btn-primary" id="connect-copy" type="button">Copy</button>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>
