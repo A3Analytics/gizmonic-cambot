@@ -55,6 +55,7 @@ const Connect = (() => {
     $("connect-before").textContent = before;
     $("connect-form").hidden = Boolean(made);
     $("connect-done").hidden = !made;
+    $("connected").hidden = Boolean(made);
     if (!made) {
       if (!$("connect-name").dataset.typed) $("connect-name").value = name === "Another app" ? "" : name;
       return;
@@ -79,6 +80,64 @@ const Connect = (() => {
     draw();
     $("connect-dialog").showModal();
     $("connect-app").focus();
+    loadConnected(cam);
+  }
+
+  // ---- what already has access (X-1) ------------------------------------
+
+  function note(text) {
+    const li = document.createElement("li");
+    li.className = "note";
+    li.textContent = text;
+    $("connected-list").replaceChildren(li);
+  }
+
+  const tokensUrl = (cam) => `/api/cameras/${encodeURIComponent(cam.id)}/tokens`;
+
+  async function loadConnected(cam) {
+    $("connected-error").hidden = true;
+    note("Asking the camera…");
+    try {
+      const { tokens } = await api(tokensUrl(cam), { cache: "no-store" });
+      if (camera === cam) $("connected-list").replaceChildren(...tokens.map((token) => row(cam, token)));
+    } catch (err) {
+      if (camera === cam) note(err.message);
+    }
+  }
+
+  function row(cam, { id, name, created, current }) {
+    const li = document.createElement("li");
+    li.className = "connected-item";
+    const text = document.createElement("span");
+    text.textContent = name;
+    const when = document.createElement("small");
+    const date = created ? `Added ${new Date(created * 1000).toLocaleDateString()}` : "Date not known";
+    when.textContent = current ? `${date} · This computer` : date;
+    text.append(when);
+    li.append(text);
+    if (!current) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-small";
+      button.textContent = "Remove";
+      button.setAttribute("aria-label", `Remove ${name}`);
+      button.addEventListener("click", () => remove(cam, id, name, button));
+      li.append(button);
+    }
+    return li;
+  }
+
+  async function remove(cam, id, name, button) {
+    if (!confirm(`Remove "${name}"? It loses access to ${cam.name} until it is connected again.`)) return;
+    button.disabled = true;
+    try {
+      await api(`${tokensUrl(cam)}/${id}`, { method: "DELETE" });
+      if (camera === cam) await loadConnected(cam);
+    } catch (err) {
+      button.disabled = false;
+      $("connected-error").textContent = err.message;
+      $("connected-error").hidden = false;
+    }
   }
 
   async function submit(event) {
@@ -124,6 +183,7 @@ const Connect = (() => {
     camera = null;
     $("connect-password").value = "";
     $("connect-config").textContent = "";
+    $("connected-list").replaceChildren();
   }
 
   function init() {
