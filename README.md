@@ -4,9 +4,7 @@
 
 <p align="center"><img src="assets/cambot-render.jpg" alt="Cambot on its magnetic arm" width="360"></p>
 
-Cambot is a **free, open-source, AI-enabled camera** for monitoring industrial  
-and lab equipment. Stick it to a machine, and it records everything to its own  
-SD card. When a run fails, point your favorite agent at it (works with Claude Code, Codex, Cursor and more) and ask what happened.
+Cambot is a **free, open-source, AI-enabled camera** for monitoring industrial and lab equipment. Stick it to a machine, and it records everything to its own SD card. When a run fails, point your favorite agent at it (works with Claude Code, Codex, Cursor and more) and ask what happened.
 
 - **Under $10 of silicon.** It runs on the ESP32-S3-CAM board, which costs
 less than $10 in bulk.
