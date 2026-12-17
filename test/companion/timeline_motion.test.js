@@ -55,7 +55,7 @@ async function page(minutes, { records = [], sync = {} } = {}) {
     api: async () => data,
   };
   vm.createContext(context);
-  const code = ["picture.js", "timeline.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
+  const code = ["picture.js", "player.js", "timeline.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
   vm.runInContext(`${code}\nthis.Timeline = Timeline;`, context);
   context.Timeline.init();
   context.Timeline.show({ id: "cam-a", name: "A" });

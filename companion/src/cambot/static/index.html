@@ -6,6 +6,7 @@
   <title>Cambot</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/picture.js" defer></script>
+  <script src="/static/player.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/connect.js" defer></script>
   <script src="/static/app.js" defer></script>
@@ -125,6 +126,11 @@
                 <span class="spinner" id="tl-frame-spinner" aria-hidden="true" hidden></span>
                 <span id="tl-frame-text"></span>
               </div>
+              <span class="tl-stamp" id="tl-stamp" title="About when this picture was taken" hidden></span>
+              <div class="tl-progress" id="tl-progress" role="img" aria-label="Clip: played and loaded" hidden>
+                <i class="loaded" id="tl-loaded"></i>
+                <i class="played" id="tl-played"></i>
+              </div>
             </div>
             <div class="tl-step">
               <button class="btn btn-small" id="tl-back" type="button">&#8722;10 s</button>
@@ -142,7 +148,6 @@
               <button class="btn btn-small" id="tl-download" type="button">Download clip</button>
               <button class="btn btn-quiet btn-small" id="tl-clear" type="button">Clear</button>
             </div>
-            <p class="form-error" id="tl-clip-error" role="alert" hidden></p>
             <p class="hint"><span id="tl-mask"></span> Clips can be up to 10 minutes long. Downloads are
               .mjpg files: open them in VLC, or run <code>ffplay -f mjpeg file.mjpg</code>.</p>
             <h2>Keyframes</h2>
@@ -151,6 +156,15 @@
         </div>
       </section>
     </main>
+
+    <div class="save-card" id="save-card" role="status" hidden>
+      <span id="save-text"></span>
+      <div class="save-track"><div class="save-bar" id="save-bar"></div></div>
+      <div class="save-actions">
+        <button class="btn btn-small" id="save-retry" type="button">Try again</button>
+        <button class="btn btn-small" id="save-cancel" type="button">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <dialog class="dialog" id="add-dialog">

@@ -188,11 +188,24 @@ Set `CAMBOT_HOME` to use another folder.
   - Minutes whose motion is not known are hatched, with the reason above the
     strip: older firmware, not read from the card yet, or no longer on the card.
   - The note by the clip buttons says whether the camera's face masking is on.
-  - The camera sends `clip.mjpg` as JPEGs back to back with no multipart
-    boundaries, which a browser cannot play. The companion re-frames it as
-    `multipart/x-mixed-replace` for an `<img>`, at about the recorded frame
-    rate, through a short-lived `/clip/<ticket>` URL (an `<img>` or a
-    download link cannot send the client header).
+  - **Download clip** saves the pictures the player has loaded, and loads the
+    rest first, showing how far it is. The camera is not asked twice. It goes
+    on while you look at another time, camera or page; closing or reloading the
+    page ends it, after a warning.
+  - **Play** loads the range 20 seconds at a time (`static/player.js`,
+    `GET /api/cameras/<id>/clip`) and starts as soon as the rest of
+    a piece should arrive in time. The bar under the picture shows what is loaded (light) and played
+    (dark), the picture carries its time, and the marker on the Timeline moves
+    along. If loading falls behind, it says so and waits. A paused or finished
+    clip keeps what it has loaded; choosing another time drops it. There is no
+    seeking yet.
+  - The camera sends the pictures of a clip without their times, so the player
+    spreads them evenly over each 20 seconds. The times shown are estimates.
+  - Face masking makes clips slow, and the page says so. Measured on a camera
+    on 16 Dec 2026, one minute of video took about 50 s to load with masking
+    off, 2 min 20 s with it on and nothing moving, and 4 min 50 s with movement
+    and a face now and then. The page has no switch for masking yet; it comes
+    with the Settings page.
   - The camera answers recorded pictures and clips one by one, so the
     companion sends one at a time per camera and waits up to 30 s for it.
   - The picture shown is the recorded one nearest the time chosen, up to 60 s

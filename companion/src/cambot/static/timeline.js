@@ -16,6 +16,7 @@
 const Timeline = (() => {
   const REFRESH_MS = 30000;
   const STEP_S = 10;
+  const SLOW = "With face masking on, video loads slowly: one minute can take several minutes.";
   const MAX_CLIP_S = 600;
   const YES = 0.5;
   const NOUL_GAP_S = 300;  // longer than this without a score breaks the line
@@ -40,14 +41,16 @@ const Timeline = (() => {
     timer: 0,
     token: 0,
     sel: null,           // {from, to} Unix seconds
+    save: null,          // the download: {clip, cam}; its clip may no longer be the one on show
     at: null,            // previewed time, Unix seconds
     hover: null,
     drag: null,
     // The picture panel. turn goes up whenever something else should be shown;
     // an answer to an older turn is dropped. want: the time still to be asked
     // for. busy: cameras with a request open.
-    frame: { url: "", turn: 0, want: null, busy: new Set(), taken: null },
-    playing: false,
+    frame: { url: "", turn: 0, want: null, busy: new Set(), taken: null, swapping: false },
+    clip: null,          // the ClipPlayer of the selection, once Play was pressed
+    shown: null,         // the clip picture on the page
   };
 
   // ---- time helpers ------------------------------------------------------
@@ -97,6 +100,9 @@ const Timeline = (() => {
     });
     $("tl-play").addEventListener("click", play);
     $("tl-download").addEventListener("click", download);
+    $("save-cancel").addEventListener("click", endSave);
+    $("save-retry").addEventListener("click", fetchSave);
+    window.addEventListener("beforeunload", (e) => { if (tl.save && tl.save.clip.loading) e.preventDefault(); });
     $("tl-clear").addEventListener("click", () => { stopClip(); tl.sel = null; tl.at = null; clearPicture(); renderDetail(); draw(); });
     $("tl-back").addEventListener("click", () => step(-STEP_S));
     $("tl-fwd").addEventListener("click", () => step(STEP_S));
@@ -210,7 +216,7 @@ const Timeline = (() => {
   // Clips are masked, or not, by the camera's setting at the time they are sent.
   function renderMask() {
     const mask = tl.data ? tl.data.sync.face_mask : null;
-    $("tl-mask").textContent = mask === true ? "The camera masks faces in clips and pictures."
+    $("tl-mask").textContent = mask === true ? `The camera masks faces in clips and pictures. ${SLOW}`
       : mask === false ? "Face masking is off on this camera: faces in clips and pictures are not hidden."
         : "It is not known whether this camera masks faces.";
   }
@@ -814,15 +820,12 @@ const Timeline = (() => {
     const wasHidden = detail.hidden;
     detail.hidden = false;
     if (reveal && wasHidden) detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    $("tl-at").textContent = tl.playing ? "Playing" : tl.at !== null ? clock(tl.at) : "";
+    $("tl-at").textContent = tl.at !== null ? clock(tl.at) : "";
     showTaken();
-    $("tl-back").disabled = tl.playing;
-    $("tl-fwd").disabled = tl.playing;
     const sel = tl.sel;
     $("tl-range").textContent = sel ? `${clock(sel.from)} – ${clock(sel.to)} (${span(sel.from, sel.to)})` : "Nothing selected.";
     $("tl-play").disabled = !sel;
-    $("tl-download").disabled = !sel;
-    $("tl-play").textContent = tl.playing ? "Stop" : "Play";
+    renderClip();
     const list = $("tl-records");
     list.replaceChildren();
     const recs = (tl.data ? tl.data.records : []).filter((r) => sel && r.t >= sel.from && r.t <= sel.to);
@@ -866,6 +869,56 @@ const Timeline = (() => {
     }
   }
 
+  // What changes while a clip loads and plays: the button, the bar under the
+  // picture, the time on it and the message over it.
+  function renderClip() {
+    const { clip } = tl;
+    $("tl-play").textContent = clip && clip.playing ? "Pause" : "Play";
+    $("tl-download").disabled = !tl.sel || Boolean(tl.save && tl.save.clip.loading);
+    $("tl-progress").hidden = !clip;
+    $("tl-stamp").hidden = !(clip && clip.picture);
+    if (!clip) return;
+    const part = (t) => `${Math.min(100, (100 * (t - clip.from)) / (clip.to - clip.from)).toFixed(1)}%`;
+    $("tl-loaded").style.width = part(clip.loaded);
+    $("tl-played").style.width = part(clip.at);
+    $("tl-progress").setAttribute("aria-valuetext", `${clock(clip.at)}, loaded to ${clock(clip.loaded)}`);
+    if (clip.picture) $("tl-stamp").textContent = clock(clip.picture.t);
+    if (clip.error && !clip.playing) frameState(clip.error);
+    else if (clip.playing && clip.waiting) {
+      const slow = tl.data && tl.data.sync.face_mask === true ? ` ${SLOW}` : "";
+      frameState((clip.at > clip.from ? "Loading more video…" : "Loading the video…") + slow, true);
+    } else frameState("");
+  }
+
+  function onClip(clip) {
+    if (tl.save && tl.save.clip === clip) saveWhenLoaded();
+    if (clip !== tl.clip) return;
+    renderClip();
+    if (!clip.playing && !clip.picture) return;  // only downloading: the chosen time stays
+    tl.at = clip.at;
+    $("tl-at").textContent = clock(tl.at);
+    showClipPicture();
+    draw();
+  }
+
+  // One picture at a time; the latest one when the last is on the page.
+  async function showClipPicture() {
+    const f = tl.frame;
+    const { clip } = tl;
+    if (f.swapping || !clip || !clip.picture || clip.picture === tl.shown) return;
+    const { turn } = f;
+    tl.shown = clip.picture;
+    f.swapping = true;
+    const old = f.url;
+    f.url = URL.createObjectURL(clip.picture.blob);
+    try {
+      await Picture.swap($("tl-frame"), f.url);
+    } catch { /* a bad picture: the one before stays */ }
+    f.swapping = false;
+    if (old) URL.revokeObjectURL(old);
+    if (turn === f.turn) showClipPicture();
+  }
+
   function frameState(text, loading = false) {
     $("tl-frame-text").textContent = text;
     $("tl-frame-spinner").hidden = !loading;
@@ -890,7 +943,7 @@ const Timeline = (() => {
   // The nearest frame can be up to a minute off; say so when it shows.
   function showTaken() {
     const { taken } = tl.frame;
-    const off = taken !== null && tl.at !== null && !tl.playing && Math.abs(taken - tl.at) >= 3;
+    const off = taken !== null && tl.at !== null && !tl.clip && Math.abs(taken - tl.at) >= 3;
     $("tl-taken").textContent = off ? `nearest picture: ${clock(taken)}` : "";
   }
 
@@ -957,62 +1010,92 @@ const Timeline = (() => {
     pill.hidden = false;
   }
 
-  async function clipUrl(download) {
-    const error = $("tl-clip-error");
-    error.hidden = true;
-    try {
-      const data = await api(`/api/cameras/${encodeURIComponent(tl.cam.id)}/clip`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: tl.sel.from, to: tl.sel.to, download }),
-      });
-      return data.url;
-    } catch (err) {
-      error.textContent = err.message;
-      error.hidden = false;
-      return "";
+  // Play, or pause; a paused or finished clip keeps what it has loaded.
+  function play() {
+    if (tl.clip) {
+      if (!tl.clip.picture) clearPicture();
+      if (tl.clip.playing) tl.clip.pause(); else tl.clip.play();
+      return;
     }
+    if (!tl.sel) return;
+    clearPicture();
+    openClip();
+    tl.clip.play();
   }
 
-  async function play() {
-    if (tl.playing) { stopClip(); preview(tl.at); renderDetail(); return; }
-    if (!tl.sel) return;
-    const { cam, sel } = tl;
-    const turn = clearPicture();
-    tl.at = sel.from;
-    frameState("Loading the clip…", true);
-    const url = await clipUrl(false);
-    if (turn !== tl.frame.turn || tl.cam !== cam) return; // something else was chosen
-    if (!url) { frameState("The clip could not be started."); return; }
-    tl.playing = true;
-    renderDetail();
-    draw();
-    const ended = (text) => { tl.playing = false; frameState(text); renderDetail(); };
-    try {
-      const shown = await Picture.show($("tl-frame"), url,
-        () => { if (turn === tl.frame.turn) ended("The clip stopped. The camera may be busy or offline."); });
-      if (shown && turn === tl.frame.turn) frameState("");
-    } catch {
-      if (turn === tl.frame.turn) ended("The clip could not be played. The camera may have no pictures in that range, be busy or offline.");
-    }
+  function openClip() {
+    const clip = ClipPlayer.open(tl.cam.id, tl.sel.from, tl.sel.to, () => onClip(clip));
+    tl.clip = clip;
   }
 
   function stopClip() {
-    if (!tl.playing) return;
-    tl.playing = false;
-    clearPicture();  // closes the stream
+    const { clip } = tl;
+    if (!clip) return;
+    tl.clip = null;
+    if (tl.save && tl.save.clip === clip && clip.loading) clip.pause(); // still being downloaded
+    else {
+      clip.close();
+      if (tl.save && tl.save.clip === clip) endSave();
+    }
+    tl.shown = null;
+    clearPicture();
+    renderClip();
   }
 
-  async function download() {
-    if (!tl.sel) return;
-    const url = await clipUrl(true);
-    if (!url) return;
+  // ---- downloads -----------------------------------------------------------
+  // The file is made of the player's pictures, so the camera sends the range
+  // once, whether it is played, downloaded or both. A download goes on when
+  // another time, camera or page is chosen; its card shows on every page.
+  function download() {
+    if (!tl.sel || (tl.save && tl.save.clip.loading)) return;
+    endSave();
+    if (!tl.clip) openClip();
+    tl.save = { clip: tl.clip, cam: tl.cam };
+    fetchSave();
+  }
+
+  function fetchSave() {
+    tl.save.clip.fetchAll();
+    saveWhenLoaded();
+  }
+
+  // Finished, given up or cancelled. The clip stays if it is still on show.
+  function endSave() {
+    const { save } = tl;
+    tl.save = null;
+    if (save && save.clip !== tl.clip) save.clip.close();
+    renderSave();
+  }
+
+  function renderSave() {
+    const { save } = tl;
+    $("tl-download").disabled = !tl.sel || Boolean(save && save.clip.loading);
+    $("save-card").hidden = !save;
+    if (!save) return;
+    const { clip, cam } = save;
+    const what = `${cam.name}, ${clock(clip.from)} – ${clock(clip.to)}`;
+    const part = Math.floor((100 * (clip.loaded - clip.from)) / (clip.to - clip.from));
+    $("save-text").textContent = clip.loading ? `Preparing download: ${what} (${part}%)`
+      : `Could not download ${what}: ${clip.error}`;
+    $("save-bar").style.width = `${part}%`;
+    $("save-retry").hidden = clip.loading;
+    $("save-cancel").textContent = clip.loading ? "Cancel" : "Close";
+  }
+
+  function saveWhenLoaded() {
+    const { clip, cam } = tl.save;
+    const file = clip.loading ? null : clip.file();
+    if (!file) return renderSave();
+    const d = new Date(clip.from * 1000);
+    const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "";
+    a.download = `${cam.id}-${dateValue(d).replaceAll("-", "")}-${clock(clip.from).replaceAll(":", "")}.mjpg`;
     document.body.append(a);
     a.click();
     a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    endSave();
   }
 
   return { init, show, stop };

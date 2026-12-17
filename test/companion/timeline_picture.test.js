@@ -53,7 +53,7 @@ function page() {
     })),
   };
   vm.createContext(context);
-  const code = ["picture.js", "timeline.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
+  const code = ["picture.js", "player.js", "timeline.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
   vm.runInContext(`${code}\nthis.Timeline = Timeline; this.Picture = Picture;`, context);
   const img = $("tl-frame");
   img.hidden = true; // as in index.html
@@ -171,60 +171,6 @@ const tests = {
     p.img.onload();
     await settle();
     assert.equal(p.img.hidden, false);
-  },
-
-  async "a clip: loading, playing, broken off, and stopped"() {
-    const p = page();
-    p.clickAt(0);
-    p.frames[0].ok();
-    await settle();
-    p.img.onload();
-    await settle();
-    p.$("tl-play").fire("click");
-    gone(p);
-    assert.equal(p.state(), "Loading the clip…");
-    await settle();
-    assert.equal(p.img.src, "/clip/x");
-    gone(p);
-    p.img.onload();
-    await settle();
-    assert.equal(p.img.hidden, false);
-    assert.equal(p.state(), "");
-    p.img.onload(); // later frames of the stream change nothing
-    p.img.onerror();
-    await settle();
-    gone(p);
-    assert.match(p.state(), /^The clip stopped/);
-    // one that never starts
-    p.$("tl-play").fire("click");
-    await settle();
-    p.img.onerror();
-    await settle();
-    gone(p);
-    assert.match(p.state(), /^The clip could not be played/);
-    // Stop goes back to the picture at that time
-    p.$("tl-play").fire("click");
-    await settle();
-    p.img.onload();
-    await settle();
-    p.$("tl-play").fire("click");
-    gone(p);
-    assert.ok(p.loading());
-  },
-
-  async "choosing a time while the clip link is on its way wins"() {
-    const p = page();
-    p.clickAt(0);
-    p.frames[0].ok();
-    await settle();
-    let give;
-    p.onClip(() => new Promise((r) => { give = r; }));
-    p.$("tl-play").fire("click");
-    p.$("tl-fwd").fire("click");
-    give({ url: "/clip/late" });
-    await settle();
-    assert.ok(!p.img.sources.includes("/clip/late"));
-    assert.ok(p.loading());
   },
 
   async "a busy camera is asked again"() {
