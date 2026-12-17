@@ -16,7 +16,7 @@
 const Timeline = (() => {
   const REFRESH_MS = 30000;
   const STEP_S = 10;
-  const SLOW = "With face masking on, video loads slowly: one minute can take several minutes.";
+  const SLOW = "With face masking on, video loads slowly: one minute can take several minutes. You can turn it off on the Live page.";
   const MAX_CLIP_S = 600;
   const YES = 0.5;
   const NOUL_GAP_S = 300;  // longer than this without a score breaks the line

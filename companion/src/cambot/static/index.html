@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/picture.js" defer></script>
   <script src="/static/player.js" defer></script>
+  <script src="/static/masking.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -59,12 +60,16 @@
                 <option value="mirror">Mirrored</option>
               </select>
             </label>
+            <label class="toggle" title="Hide faces in everything the camera sends: live view, pictures, video, and pictures for AI models. Video loads faster with it off.">
+              <input type="checkbox" id="mask-toggle" disabled> Face masking</label>
             <label class="toggle"><input type="checkbox" id="grid-toggle"> Aim grid</label>
             <button class="btn btn-small" id="live-pause" type="button" aria-pressed="false"
                     title="Stop pulling frames. The camera then does no face search or Wi-Fi transfer for this view; recording goes on.">Pause live view</button>
             <button class="btn btn-quiet" id="forget-camera" type="button">Forget</button>
           </div>
         </div>
+
+        <p class="form-error" id="mask-error" role="alert" hidden></p>
 
         <div class="frame-wrap" id="frame-wrap">
           <img id="frame" hidden alt="Live view from the camera">

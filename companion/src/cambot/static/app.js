@@ -111,6 +111,7 @@ function renderMain() {
   $("live-name").textContent = cam.name;
   showLiveHost(cam);
   loadOrientation(cam);
+  Masking.show(cam);
   startLive(cam);
 }
 
@@ -715,6 +716,7 @@ function init() {
     tab.addEventListener("click", () => showPage(tab.dataset.page));
   }
   Timeline.init();
+  Masking.init();
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);
   api("/api/app").then((app) => { $("app-version").textContent = `v${app.version}`; }).catch(() => {});

@@ -667,9 +667,21 @@ class Handler(BaseHTTPRequestHandler):
             if exc.status == 502:
                 self.server.relocator.request(camera_id)
             return self._error(exc.status, str(exc))
+        if method == "POST" and path == "/api/v1/privacy" and resp.status == 200:
+            self._note_masking(camera_id, resp.body)
         headers = dict(resp.headers)
         ctype = headers.pop("Content-Type", "application/octet-stream")
         self._send(resp.status, resp.body, ctype, headers)
+
+    def _note_masking(self, camera_id: str, reply: bytes) -> None:
+        """Keep what the camera just answered, so that the Timeline does not
+        show the old setting until the next sync pass."""
+        try:
+            mask = json.loads(reply).get("face_mask")
+        except (ValueError, AttributeError):
+            return
+        if mask in ("on", "off"):
+            self.server.history.update_sync(camera_id, face_mask=mask == "on")
 
 
 def make_server(port: int = 8766, store: CameraStore | None = None, sync: bool = False) -> CompanionServer:

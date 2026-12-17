@@ -299,6 +299,8 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
             return self.wfile.write(body)
         if path == "/api/v1/orientation":
             return self._json({"orientation": "rotate180"})
+        if path == "/api/v1/privacy" and cls.face_mask is not None:
+            return self._json({"face_mask": "on" if cls.face_mask else "off"})
         if path == "/api/v1/index/latest":
             with cls.history.lock:
                 files = sorted(cls.history.files)
@@ -372,6 +374,12 @@ class FakeHistoryCamera(BaseHTTPRequestHandler):
         cls.seen.append(("POST", self.path))
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
+        if self.path == "/api/v1/privacy" and cls.face_mask is not None:
+            wanted = json.loads(body).get("face_mask")
+            if wanted not in ("on", "off"):
+                return self._send(400, b"send face_mask (on or off)", "text/html")
+            cls.face_mask = wanted == "on"
+            return self._json({"face_mask": wanted})
         if self.path != "/mcp":
             return self._send(404, b"Nothing matches the given URI", "text/html")
         msg = json.loads(body)

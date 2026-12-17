@@ -570,7 +570,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | A-2, A-3 | Yes | Yes |
 | A-4 | Yes, including a camera whose address changed | Finding and adding: yes. Address change: no |
 | A-5 | Partly. Code, link or BOOT; password, name, time zone. No model keys step; the token goes in a file, not the OS keychain | Yes, from an erased board to a live picture |
-| A-6 | Yes, plus pause and orientation | Yes, except pausing and giving way to slow requests |
+| A-6 | Yes, plus pause, orientation and the face masking switch (F-7) | Yes, except pausing, giving way to slow requests and the masking switch |
 | A-7 | Camera side only (P-2). No page, no **Test** button | See P-2 |
 | A-9 | Partly. Cameras, Live and Timeline. No Ask, Scene, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's clip player in a browser: yes with masking off, except that it starts early; with masking on: fake camera only |
 | A-10 | Camera side only (P-1). The registrar still has the editor | See P-1 |
