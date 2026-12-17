@@ -25,6 +25,7 @@ def test_camera_images_start_hidden_and_go_through_picture_js():
     "timeline_picture.test.js",
     "timeline_motion.test.js",
     "player.test.js",
+    "masking.test.js",
     "connect.test.js",
 ])
 def test_page_script(script):

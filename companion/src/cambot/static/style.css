@@ -106,12 +106,11 @@ h2 { font-size: 13px; }
 .live { max-width: 1040px; margin: 0 auto; }
 
 .live-head {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 16px;
   margin-bottom: 14px;
 }
 .live-sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.live-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.live-tools .btn { white-space: nowrap; }
+.live-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; white-space: nowrap; }
 
 .frame-wrap {
   position: relative;

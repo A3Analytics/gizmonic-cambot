@@ -619,6 +619,23 @@ def test_clip_broken_off_by_the_camera_is_not_complete(companion, monkeypatch):
         piece(companion, now - 120, now - 100)
 
 
+def test_masking_change_shows_on_the_timeline_at_once(companion):
+    def told():
+        status, body, _ = call(companion, f"/api/cameras/{CAM}/timeline?from=0&to=60")
+        assert status == 200
+        return json.loads(body)["sync"]["face_mask"]
+
+    assert told() is None  # no sync pass yet
+    for wanted, shown in (("off", False), ("on", True)):
+        status, body, _ = call(companion, f"/cam/{CAM}/api/v1/privacy", method="POST", body={"face_mask": wanted})
+        assert status == 200 and json.loads(body)["face_mask"] == wanted
+        assert fake.FakeHistoryCamera.face_mask is shown and told() is shown
+    # a refused change leaves it alone, and so does reading
+    assert call(companion, f"/cam/{CAM}/api/v1/privacy", method="POST", body={"face_mask": "no"})[0] == 400
+    assert call(companion, f"/cam/{CAM}/api/v1/privacy")[0] == 200
+    assert told() is True
+
+
 def test_forget_removes_history(companion):
     companion.history.add_records(CAM, [json.dumps({"t": iso(time.time()), "motion": 0.1})])
     assert call(companion, f"/api/cameras/{CAM}", method="DELETE")[0] == 200

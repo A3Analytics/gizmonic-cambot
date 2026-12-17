@@ -134,6 +134,12 @@ Set `CAMBOT_HOME` to use another folder.
   frames, so the camera does no face search, frame copy or Wi-Fi transfer
   for it; recording goes on. The view shows "Live view paused" with a Resume
   button. The choice is kept across reloads.
+- **Face masking** switch on the live view (requirement F-7). It shows the
+  camera's own setting, and stays off-limits until the camera has given it.
+  Turning masking off asks first: faces then show in everything the camera
+  sends, for everyone who uses it, pictures for AI models included. The camera
+  applies a change at once and keeps it through a restart. Tried on a
+  camera.
 - Image orientation menu on the live view: rotated 180° (the firmware
   default, because the case holds the board upside down), rotated 90° or 270°
   (for a camera on its side), upright, flipped vertically or mirrored. The camera applies it and keeps it, so face
@@ -204,8 +210,7 @@ Set `CAMBOT_HOME` to use another folder.
   - Face masking makes clips slow, and the page says so. Measured on a camera
     on 16 Dec 2026, one minute of video took about 50 s to load with masking
     off, 2 min 20 s with it on and nothing moving, and 4 min 50 s with movement
-    and a face now and then. The page has no switch for masking yet; it comes
-    with the Settings page.
+    and a face now and then.
   - The camera answers recorded pictures and clips one by one, so the
     companion sends one at a time per camera and waits up to 30 s for it.
   - The picture shown is the recorded one nearest the time chosen, up to 60 s
