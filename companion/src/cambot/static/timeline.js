@@ -41,6 +41,7 @@ const Timeline = (() => {
     timer: 0,
     token: 0,
     sel: null,           // {from, to} Unix seconds
+    saving: false,       // the clip is to be saved as a file once it is loaded
     at: null,            // previewed time, Unix seconds
     hover: null,
     drag: null,
@@ -821,7 +822,6 @@ const Timeline = (() => {
     const sel = tl.sel;
     $("tl-range").textContent = sel ? `${clock(sel.from)} – ${clock(sel.to)} (${span(sel.from, sel.to)})` : "Nothing selected.";
     $("tl-play").disabled = !sel;
-    $("tl-download").disabled = !sel;
     renderClip();
     const list = $("tl-records");
     list.replaceChildren();
@@ -871,6 +871,9 @@ const Timeline = (() => {
   function renderClip() {
     const { clip } = tl;
     $("tl-play").textContent = clip && clip.playing ? "Pause" : "Play";
+    $("tl-download").textContent = tl.saving
+      ? `Preparing download… ${Math.floor((100 * (clip.loaded - clip.from)) / (clip.to - clip.from))}%` : "Download clip";
+    $("tl-download").disabled = !tl.sel || tl.saving;
     $("tl-progress").hidden = !clip;
     $("tl-stamp").hidden = !(clip && clip.picture);
     if (!clip) return;
@@ -889,9 +892,11 @@ const Timeline = (() => {
   function onClip() {
     const { clip } = tl;
     if (!clip) return;
+    saveWhenLoaded();
+    renderClip();
+    if (!clip.playing && !clip.picture) return;  // only downloading: the chosen time stays
     tl.at = clip.at;
     $("tl-at").textContent = clock(tl.at);
-    renderClip();
     showClipPicture();
     draw();
   }
@@ -1008,6 +1013,7 @@ const Timeline = (() => {
   // Play, or pause; a paused or finished clip keeps what it has loaded.
   function play() {
     if (tl.clip) {
+      if (!tl.clip.picture) clearPicture();
       if (tl.clip.playing) tl.clip.pause(); else tl.clip.play();
       return;
     }
@@ -1022,33 +1028,45 @@ const Timeline = (() => {
     if (!tl.clip) return;
     tl.clip.close();
     tl.clip = null;
+    tl.saving = false;
     tl.shown = null;
     clearPicture();
     renderClip();
   }
 
-  async function download() {
+  // The file is made of the player's pictures, so the camera sends the range
+  // once, whether it is played, downloaded or both.
+  function download() {
     if (!tl.sel) return;
-    const error = $("tl-clip-error");
-    error.hidden = true;
-    let url;
-    try {
-      ({ url } = await api(`/api/cameras/${encodeURIComponent(tl.cam.id)}/clip`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: tl.sel.from, to: tl.sel.to }),
-      }));
-    } catch (err) {
-      error.textContent = err.message;
-      error.hidden = false;
+    $("tl-clip-error").hidden = true;
+    if (!tl.clip) tl.clip = ClipPlayer.open(tl.cam.id, tl.sel.from, tl.sel.to, onClip);
+    tl.saving = true;
+    tl.clip.fetchAll();
+    saveWhenLoaded();
+    renderClip();
+  }
+
+  function saveWhenLoaded() {
+    const { clip } = tl;
+    if (!tl.saving || clip.loading) return;
+    tl.saving = false;
+    const file = clip.file();
+    if (!file) {
+      $("tl-clip-error").textContent = `Could not download the clip: ${clip.error}`;
+      $("tl-clip-error").hidden = false;
       return;
     }
+    const d = new Date(clip.from * 1000);
+    const two = (n) => String(n).padStart(2, "0");
+    const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "";
+    a.download = `${tl.cam.id}-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}`
+      + `-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.mjpg`;
     document.body.append(a);
     a.click();
     a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   return { init, show, stop };

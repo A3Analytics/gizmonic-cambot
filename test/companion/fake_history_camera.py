@@ -468,7 +468,7 @@ if __name__ == "__main__":
     parser.add_argument("--mask-off", action="store_true", help="face masking off")
     parser.add_argument("--no-clock", action="store_true")
     parser.add_argument("--empty", action="store_true")
-    parser.add_argument("--clip-delay", type=float, default=0.0,
+    parser.add_argument("--clip-delay", type=float, default=0.05,
                         help="seconds per clip frame, to watch the live view give way")
     args = parser.parse_args()
     hist = reset(time_synced=not args.no_clock, indexing=not args.indexing_off)
@@ -485,7 +485,6 @@ if __name__ == "__main__":
             FakeHistoryCamera.has_motion = True
         threading.Timer(args.update_after, update).start()
     FakeHistoryCamera.real_jpegs = True
-    FakeHistoryCamera.clip_delay = 0.05
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), FakeHistoryCamera)
     print(f"fake camera {CAMERA_ID} on 127.0.0.1:{args.port}")
     srv.serve_forever()

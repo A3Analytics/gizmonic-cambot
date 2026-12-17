@@ -56,7 +56,7 @@ const ClipPlayer = (() => {
       loading: false,
       ended: false,
       error: "",
-      play, pause, close,
+      play, pause, close, fetchAll, file,
     };
     const pics = [];     // {t, blob}, in order
     let done = from;     // complete pieces reach up to here
@@ -206,6 +206,17 @@ const ClipPlayer = (() => {
       last = performance.now();
       timer = setInterval(tick, TICK_MS);
       tell();
+    }
+
+    // Load the rest of the range, playing or not.
+    function fetchAll() {
+      if (!closed && !clip.loading && (done < to || !pics.length)) load();
+    }
+
+    // The whole range as one file, JPEGs back to back; null until it is here.
+    function file() {
+      if (done < to || !pics.length) return null;
+      return new Blob(pics.map((p) => p.blob), { type: "video/x-motion-jpeg" });
     }
 
     // Loading goes on.
