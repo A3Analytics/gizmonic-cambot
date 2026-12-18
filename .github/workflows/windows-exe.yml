@@ -1,0 +1,148 @@
+name: Windows cambot.exe
+
+# Builds the companion as one cambot.exe with PyInstaller on Windows, with the
+# released firmware in its setup page, and runs it: every file under static/
+# (the firmware manifest and images included) must be served unchanged, and
+# mDNS discovery must be available. It also runs `uvx cambot` from PyPI with a
+# Python that uv downloads, the other way to run it without installing Python.
+#
+# Run by hand (Actions > Windows cambot.exe > Run workflow) with `release` set
+# to attach the .exe to that existing GitHub release. It never creates one.
+
+on:
+  pull_request:
+    paths:
+      - companion/**
+      - test/companion/smoke_installed.py
+      - .github/workflows/windows-exe.yml
+  workflow_dispatch:
+    inputs:
+      firmware:
+        description: Published firmware release to put in the setup page
+        required: true
+        default: v0.1.1
+        type: string
+      release:
+        description: Existing release tag to attach cambot.exe to (empty = only build)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    name: Build and run cambot.exe
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      FIRMWARE: ${{ inputs.firmware || 'v0.1.1' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Add the released firmware to the setup page
+        # Same as publish-companion.yml: the folder is not in git.
+        run: |
+          dir=companion/src/cambot/static/setup/firmware
+          mkdir -p "$dir"
+          cd "$dir"
+          get() { gh release download "$FIRMWARE" --repo "$GITHUB_REPOSITORY" -p "$1"; }
+          get manifest.json
+          get SHA256SUMS
+          get LICENSE.txt
+          get THIRD_PARTY_NOTICES.txt
+          jq -er '.builds[].parts[].path' manifest.json | tr -d '\r' > "$RUNNER_TEMP/images"
+          while read -r image; do get "$image"; done < "$RUNNER_TEMP/images"
+          sha256sum -c --ignore-missing SHA256SUMS
+          [[ "$(jq -r .version manifest.json)" == "$FIRMWARE" ]]
+          ls -l
+      - name: Build cambot.exe
+        run: |
+          python -m pip install pyinstaller ./companion
+          pyinstaller --onefile --console --name cambot \
+            --paths companion/src \
+            --collect-data cambot --collect-submodules cambot \
+            --collect-submodules zeroconf \
+            --distpath dist --workpath "$RUNNER_TEMP/pyi" --specpath "$RUNNER_TEMP/pyi" \
+            companion/windows/cambot_exe.py
+          ls -l dist
+          ./dist/cambot.exe --version
+      - name: Run it and fetch every page and firmware file
+        run: |
+          python test/companion/smoke_installed.py --run dist/cambot.exe
+      - name: Settings go to %APPDATA%\cambot
+        run: |
+          python - <<'PY'
+          import os, subprocess, re
+          env = {k: v for k, v in os.environ.items() if k != "CAMBOT_HOME"}
+          p = subprocess.Popen(["dist/cambot.exe", "--port", "0", "--no-browser"],
+                               stdout=subprocess.PIPE, text=True, env=env)
+          lines = [p.stdout.readline() for _ in range(2)]
+          subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)])
+          print("".join(lines))
+          want = os.path.join(os.environ["APPDATA"], "cambot")
+          assert lines[1].strip() == f"settings in {want}", lines
+          PY
+      - name: Defender scan of the .exe
+        # A false positive here is what users would see. Runners may have
+        # Defender off; then this step only says so.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion | Format-List
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\dist\cambot.exe" -DisableRemediation
+          "exit code $LASTEXITCODE (0 = nothing found, 2 = threat found)"
+      - name: Size and checksum
+        run: |
+          ls -l dist/cambot.exe
+          sha256sum dist/cambot.exe | tee dist/cambot.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cambot-windows
+          path: dist/cambot.exe*
+          if-no-files-found: error
+
+  uvx:
+    # What a Windows user types without Python: install uv, then `uvx cambot`.
+    name: Run uvx cambot from PyPI with uv's own Python
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv with its one-line installer
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+          "$env:USERPROFILE\.local\bin" | Out-File -Append $env:GITHUB_PATH
+      - name: Run it (uv downloads Python; the runner's Python is not used)
+        shell: pwsh
+        env:
+          UV_PYTHON_PREFERENCE: only-managed
+        run: |
+          uv --version
+          # The runner's Python only runs the checker; cambot runs on uv's.
+          $py = (Get-Command python).Source
+          & $py test/companion/smoke_installed.py --run uvx cambot
+          uv python list --only-installed
+
+  attach:
+    name: Attach cambot.exe to the release
+    if: github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main'
+    needs: exe
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cambot-windows
+          path: dist
+      - run: gh release upload "$RELEASE" dist/cambot.exe dist/cambot.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"
