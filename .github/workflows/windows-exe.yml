@@ -6,10 +6,15 @@ name: Windows cambot.exe
 # mDNS discovery must be available. It also runs `uvx cambot` from PyPI with a
 # Python that uv downloads, the other way to run it without installing Python.
 #
-# Run by hand (Actions > Windows cambot.exe > Run workflow) with `release` set
-# to attach the .exe to that existing GitHub release. It never creates one.
+# Publishing a GitHub release runs it too: it builds the .exe from the
+# release's commit, with that release's firmware, and attaches cambot.exe and
+# cambot.exe.sha256 to it. For a release that is already published, run it by
+# hand (Actions > Windows cambot.exe > Run workflow) with `release` set. It
+# never creates or publishes a release.
 
 on:
+  release:
+    types: [published]
   pull_request:
     paths:
       - companion/**
@@ -39,7 +44,7 @@ jobs:
       run:
         shell: bash
     env:
-      FIRMWARE: ${{ inputs.firmware || 'v0.1.1' }}
+      FIRMWARE: ${{ github.event.release.tag_name || inputs.firmware || 'v0.1.1' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -143,14 +148,16 @@ jobs:
 
   attach:
     name: Attach cambot.exe to the release
-    if: github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.release != '' && github.ref == 'refs/heads/main')
     needs: exe
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE: ${{ inputs.release }}
+      RELEASE: ${{ github.event.release.tag_name || inputs.release }}
     steps:
       - uses: actions/download-artifact@v4
         with:
