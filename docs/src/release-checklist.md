@@ -90,3 +90,18 @@ three steps were needed once. For the next version, start at the version check.
       `uvx cambot`. (For 0.1.0 this was one Mac; no clean laptop yet.)
 - [x] Change the install steps to `pipx install cambot` in
       `companion/README.md`, `fixr/SETUP.md` (S1 and Appendix B) and `README.md`.
+
+## 4. `cambot.exe` for Windows
+
+Publishing a release runs **Windows cambot.exe**, which attaches `cambot.exe`
+and `cambot.exe.sha256` to it. The install steps point to it.
+
+- [ ] **Owner, once:** v0.1.1 was published before this workflow. Start
+      **Actions > Windows cambot.exe > Run workflow** on `main` with `release`
+      set to `v0.1.1`.
+- [ ] After each release, check that the release page lists `cambot.exe`.
+- [ ] On a Windows PC, download it from the release page with Edge, double-click
+      it, then run `companion/windows/test-windows.ps1` next to it. Note what
+      SmartScreen and the Firewall showed.
+- [ ] Optional: sign it (Azure Artifact Signing, about $10 a month) so the
+      **Windows protected your PC** screen goes away as reputation builds.

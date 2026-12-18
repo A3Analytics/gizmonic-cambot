@@ -23,6 +23,39 @@ cambot
 Or run it without installing: `uvx cambot`. To update it later, run
 `pipx upgrade cambot`.
 
+### On Windows, without Python
+
+Download `cambot.exe` from the
+[latest release](https://github.com/A3Analytics/gizmonic-cambot/releases/latest)
+and double-click it. It needs no Python and no installer.
+
+1. The file is not signed yet, so Windows shows **Windows protected your PC**.
+   Choose **More info**, then **Run anyway**. Windows asks only the first time.
+2. A black window opens and the companion opens in your browser. Keep the
+   window open while you use it. Close it to stop the companion.
+3. If Windows Firewall asks about `cambot.exe`, allow **Private networks**.
+   That lets it find cameras by mDNS. If you cancel, or the Wi-Fi is set to
+   **Public**, add cameras by IP address instead.
+
+To update, download the new `cambot.exe` and replace the old one. Your cameras
+and settings stay in `%APPDATA%\cambot`.
+
+Plug the camera's **TTL** port in. If Chrome or Edge lists no serial port,
+install the WCH CH340 driver (Windows Update usually adds it by itself), then
+replug.
+
+Or, with no download page: install [uv](https://docs.astral.sh/uv/) in
+PowerShell, open a new PowerShell window, and run `uvx cambot`. uv downloads
+its own Python.
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+uvx cambot
+```
+
+The `Windows cambot.exe` workflow builds the .exe and runs it on Windows in CI.
+`companion/windows/test-windows.ps1` checks what CI cannot, on a real PC.
+
 To work on it, install it from this repo in its own virtual environment:
 
 ```bash

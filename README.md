@@ -50,8 +50,8 @@ rack.
 ## Get started
 
 You need a [camera board](#camera-board), a microSD card, a USB-C **data**
-cable, and a Mac, Linux or Windows computer with Python 3.10 or newer and Chrome
-or Edge. Only macOS has been tried so far. The camera needs a **2.4 GHz** Wi-Fi
+cable, and a Mac, Linux or Windows computer with Chrome or Edge, and Python
+3.10 or newer (not on Windows: there is a `cambot.exe`). Only macOS has been tried so far. The camera needs a **2.4 GHz** Wi-Fi
 network.
 
 1. **Install the companion app.** With [pipx](https://pipx.pypa.io/stable/installation/):
@@ -62,6 +62,9 @@ network.
    ```
 
    It opens `http://127.0.0.1:8766/` in your browser. (`uvx cambot` also works.)
+   On Windows, without Python: download `cambot.exe` from the
+   [latest release](https://github.com/A3Analytics/gizmonic-cambot/releases/latest)
+   and double-click it ([details](companion/README.md#on-windows-without-python)).
 
 2. **Insert the SD card** and plug the camera's **TTL** USB-C port into the
    computer.
