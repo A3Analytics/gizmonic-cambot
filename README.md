@@ -65,6 +65,11 @@ network.
    On Windows, without Python: download `cambot.exe` from the
    [latest release](https://github.com/A3Analytics/gizmonic-cambot/releases/latest)
    and double-click it ([details](companion/README.md#on-windows-without-python)).
+   **Windows support is still being tested.** `cambot.exe` builds and passes
+   its checks, but it has not been tried on a real Windows PC yet, and the
+   current release doesn't include it yet. Expect a SmartScreen warning (the
+   file is unsigned), and Chrome or Edge may not see the camera's USB port
+   until the CH340 driver is installed.
 
 2. **Insert the SD card** and plug the camera's **TTL** USB-C port into the
    computer.
