@@ -247,7 +247,7 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 |---|---|
 | `GET /` | Health as a small HTML page (no script) with the next step: set up the camera, or open the cambot app for live view |
 | `GET /health` | Coarse health, no token: `status` (`ok`, `degraded`, `setup`), `problems`, id, name, firmware, uptime, RSSI, time synced and `time_source` (`ntp`, `http`, `companion`, `none`), SD present/ok/free, camera ok, recording and frame rate, face masking, configured |
-| `GET /api/v1/health` | Everything in `/health` plus indexing and watch switches, hours of video kept, indexed frames today against the daily cap, last model error, memory (companion Health page, A-11/P-4) |
+| `GET /api/v1/health` | Everything in `/health` plus indexing and watch switches, hours of video kept, indexed frames today against the daily cap, last model error, memory, `keep_on`, and `alerts` (counts sent and failed, the last sent and the last failure: time, noul, yes or no, HTTP status, milliseconds from picture to reply, error; never the address) (companion Health page, A-11/P-4) |
 | `POST /api/v1/time` | `{epoch_s, ms?}` from the companion's clock (P-4). Applied when the clock is unset, or more than 1 s off a clock set by HTTP or the companion, or more than 60 s off NTP. 200 `{result, applied, source, offset_ms}`; 400 `body` or `time` (before 2026 or from 2100) |
 | `GET /api/v1/ping` | Liveness, id, firmware version and whether a password is saved (`{"ok":true,"id":"cambot-ab12","fw":"...","configured":true}`) |
 | `GET /setup` | Setup page: reads the code from `#code=...`, asks for the admin password twice |
@@ -267,9 +267,9 @@ text, key, token or network detail beyond the Wi-Fi RSSI.
 | `GET`/`PUT /api/v1/nouls` | The whole noul list (read, replace) |
 | `POST /api/v1/nouls` | Add one noul. 201, 409 `exists` or `full` (8), 400 `{"error":"noul","detail":...}` |
 | `GET`/`PUT`/`DELETE /api/v1/nouls/{name}` | One noul; delete also removes its example images |
-| `POST /api/v1/nouls/test` | `{name}` or `{noul}`: JEV scores the noul on the masked live frame, no alert, nothing stored. Blocks up to 45 s. 409 `no_key` without a JEV key |
+| `POST /api/v1/nouls/test` | `{name}` or `{noul}`: JEV scores the noul on the masked live frame, no alert, nothing stored. Blocks up to 45 s. 409 `no_key` without a JEV key; 502 `{"error":"model","reason","status"}` with reason `network`, `key`, `credit`, `limit`, `not_found`, `server`, `request` or `reply` |
 | `GET`/`PUT`/`DELETE /api/v1/nouls/{name}/examples/{id}` | Example JPEGs |
-| `GET`/`POST /api/v1/settings` | Settings page (P-1): name, tz, scene, orientation, face_mask, face_model, and `indexing` (enabled, watch, active_s, idle_s, motion_min, caption_model, daily_cap). POST takes any subset, checks everything first; 400 `{"error":"invalid"\|"unknown","field":...}` |
+| `GET`/`POST /api/v1/settings` | Settings page (P-1): name, tz, scene, orientation, face_mask, face_model, and `indexing` (enabled, watch, keep_on, active_s, idle_s, motion_min, caption_model, daily_cap). POST takes any subset, checks everything first; 400 `{"error":"invalid"\|"unknown","field":...}` |
 | `GET /api/v1/timezones` | IANA zones the camera can use (`components/timebase/tz.c`) |
 | `GET /api/v1/keys` | Model keys (P-2): `set` and, for keys of 16+ characters, `last4`. Never a value |
 | `PUT`/`DELETE /api/v1/keys/{openai,anthropic,jev}` | Set `{key}` or clear a key; applies at once |
