@@ -408,8 +408,15 @@ const Scene = (() => {
 
     const alertBox = document.createElement("div");
     alertBox.className = "noul-alert";
-    alertBox.append(field("Alert web address (Slack incoming webhook or any HTTPS address)", url),
-      field("Send an alert", side), remove);
+    // How to make a Telegram address. The token is in the address: it stays hidden like a webhook.
+    const telegram = document.createElement("details");
+    telegram.className = "muted";
+    telegram.innerHTML = "<summary>Send to Telegram</summary>"
+      + "<p>In Telegram, message @BotFather, send <code>/newbot</code> and copy the token. Send your bot a message, then open "
+      + "<code>https://api.telegram.org/bot&lt;TOKEN&gt;/getUpdates</code> and copy <code>chat.id</code>. Paste "
+      + "<code>https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage?chat_id=&lt;CHAT_ID&gt;</code> above.</p>";
+    alertBox.append(field("Alert web address (Slack incoming webhook, Telegram bot or any HTTPS address)", url),
+      telegram, field("Send an alert", side), remove);
 
     const out = document.createElement("p");
     out.hidden = true;

@@ -575,7 +575,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | A-6 | Yes, plus pause, orientation and the face masking switch (F-7) | Yes, except pausing and giving way to slow requests |
 | A-7 | Yes, on the **Scene and alerts** page: set or clear the JEV, OpenAI and Anthropic keys, last four shown. **Test** for JEV only; it names the error (network, bad key, no credit, rate limit, model not found). The chat key is not in the keychain yet | Yes, with a JEV key on a camera, 18 Dec 2026 |
 | A-9 | Partly. Cameras, Live, Timeline and **Scene and alerts**. No Ask, Settings or Health page | Partly. Recorded pictures, 10-second clips and the sync of recorded minutes: yes. The Timeline's clip player in a browser: yes, 1-minute clips with masking off and on |
-| A-10 | Partly. Noul editor with starter nouls, **Test** on the live frame, and per noul an alert address and "alert when yes or no". No aim grid or scene description field yet | Yes, on a camera: a hand-in-view noul sent Slack alerts, 18 Dec 2026 |
+| A-10 | Partly. Noul editor with starter nouls, **Test** on the live frame, and per noul an alert address and "alert when yes or no". No aim grid or scene description field yet | Yes, on a camera: a hand-in-view noul sent Slack alerts, and Telegram alerts through a bot's `sendMessage` address, 18 Dec 2026 |
 | A-11 | Camera side only (P-4). No Health page, and the companion does not set the clock. The Scene page shows the alert status: last alert sent and last failure (time, noul, HTTP status, never the address) | See P-4 |
 | A-12 | Partly. The cache is not yet rebuilt when its schema version is old | Partly. Copying the index from a card: no |
 | P-1, P-2, P-3 | Yes | Yes, with the contract suite |
@@ -583,7 +583,7 @@ note in section 8, this table is newer. Requirements not listed are not started.
 | P-5 | Yes | Yes |
 | C-6 | Yes, **Connect an AI app** in the companion | Yes, with Cursor. The Claude Code and Claude Desktop settings have not been tried |
 | I-1 | Camera side only, through the API | Yes, with the contract suite |
-| Noul alerts | Yes. A Slack-style `{"text": ...}` POST when a noul's answer turns to the chosen side. Setting `indexing.keep_on` (off by default) restores the caption and watch switches at boot; nothing is scored before the clock is set | Yes, on a camera, 18 Dec 2026: about 1.5 s from picture to Slack's reply, and alerts still sent after a restart with `keep_on` |
+| Noul alerts | Yes. A Slack-style `{"text": ...}` POST when a noul's answer turns to the chosen side. Telegram works with the same POST: the address is `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`, and the companion explains how to make one. Setting `indexing.keep_on` (off by default) restores the caption and watch switches at boot; nothing is scored before the clock is set | Yes, on a camera, 18 Dec 2026: about 1.5 s from picture to Slack's reply, and alerts still sent after a restart with `keep_on`. Telegram: HTTP 200 and the message in the chat, 3.9 s from picture to reply |
 | I-4 | Partly. The cap pauses indexing until midnight UTC, not local time | No record of a test |
 | F-1, F-3, F-4, F-5 | Yes | Yes, except a long clip |
 | F-2 | Yes | Failure paths: no |
