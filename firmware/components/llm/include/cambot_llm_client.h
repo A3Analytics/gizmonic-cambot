@@ -21,6 +21,9 @@ esp_err_t cambot_llm_jev(const char *api_key, const uint8_t *jpeg, size_t jpeg_l
 
 /* body is a finished System One JSON document. The key is not logged. */
 esp_err_t cambot_llm_jev_post(const char *api_key, const char *body, char *out, size_t out_cap);
+/* The HTTP status of the last JEV call, 0 when it got no reply. */
+int cambot_llm_jev_last_status(void);
 
-/* Slack-compatible {"text":"..."} POST. The URL is not logged. Timeout is short. */
-esp_err_t cambot_llm_alert(const char *url, const char *json_body);
+/* Slack-compatible {"text":"..."} POST. The URL is not logged. Timeout is short.
+ * http_status, if not NULL, gets the reply's status, or 0 without a reply. */
+esp_err_t cambot_llm_alert(const char *url, const char *json_body, int *http_status);

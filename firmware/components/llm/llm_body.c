@@ -172,3 +172,25 @@ int cambot_jev_request(char *dst, size_t cap, const char *model, const char *pho
     }
     return (int)used;
 }
+
+const char *cambot_llm_failure_reason(int http_status) {
+    if (http_status <= 0) {
+        return "network";
+    }
+    if (http_status == 401 || http_status == 403) {
+        return "key";
+    }
+    if (http_status == 402) {
+        return "credit";
+    }
+    if (http_status == 429) {
+        return "limit";
+    }
+    if (http_status == 404) {
+        return "not_found";
+    }
+    if (http_status >= 500) {
+        return "server";
+    }
+    return http_status >= 400 ? "request" : "reply";
+}

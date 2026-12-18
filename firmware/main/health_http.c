@@ -23,6 +23,15 @@ static const char *id;
 static const cambot_config_t *cfg;
 static bool (*is_authorized)(httpd_req_t *req);
 
+static void copy_alert(cambot_health_alert_t *dst, const cambot_alert_event_t *src) {
+    dst->at = src->at;
+    snprintf(dst->noul, sizeof dst->noul, "%s", src->noul);
+    snprintf(dst->when, sizeof dst->when, "%s", src->when);
+    dst->http_status = src->http_status;
+    dst->latency_ms = src->latency_ms;
+    snprintf(dst->error, sizeof dst->error, "%s", src->error);
+}
+
 static void gather(cambot_health_t *h, bool detail) {
     memset(h, 0, sizeof *h);
     snprintf(h->id, sizeof h->id, "%s", id);
@@ -61,11 +70,18 @@ static void gather(cambot_health_t *h, bool detail) {
     h->heap_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     h->heap_min_free = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
     h->psram_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    h->keep_on = cfg && strcmp(cfg->idx_keep, "on") == 0;
+    cambot_alert_log_t log;
+    cambot_index_alert_log(&log);
+    h->alerts_sent = log.sent;
+    h->alerts_failed = log.failed;
+    copy_alert(&h->last_alert, &log.last_sent);
+    copy_alert(&h->last_alert_failure, &log.last_failure);
 }
 
 static esp_err_t send_json(httpd_req_t *req, bool detail) {
     cambot_health_t h;
-    char body[1024];
+    char body[1600];
     gather(&h, detail);
     if (cambot_health_json(&h, detail, body, sizeof body) < 0) {
         return httpd_resp_send_500(req);

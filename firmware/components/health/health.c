@@ -115,6 +115,37 @@ static void put_common(out_t *o, const cambot_health_t *h) {
         b(h->recording), fps, b(h->face_mask), b(h->configured));
 }
 
+static void put_alert(out_t *o, const char *name, const cambot_health_alert_t *a) {
+    put(o, ",\"%s\":", name);
+    if (!a->at) {
+        put(o, "null");
+        return;
+    }
+    put(o, "{\"at\":%lld,\"noul\":", (long long)a->at);
+    put_json_str(o, a->noul);
+    put(o, ",\"when\":");
+    put_json_str(o, a->when);
+    put(o, ",\"status\":");
+    if (a->http_status > 0) {
+        put(o, "%d", a->http_status);
+    } else {
+        put(o, "null");
+    }
+    put(o, ",\"latency_ms\":");
+    if (a->latency_ms >= 0) {
+        put(o, "%d", a->latency_ms);
+    } else {
+        put(o, "null");
+    }
+    put(o, ",\"error\":");
+    if (a->error[0]) {
+        put_json_str(o, a->error);
+    } else {
+        put(o, "null");
+    }
+    put(o, "}");
+}
+
 int cambot_health_json(const cambot_health_t *h, bool detail, char *dst, size_t cap) {
     out_t o = {dst, cap, 0, cap == 0};
     if (!h || !dst) {
@@ -138,6 +169,11 @@ int cambot_health_json(const cambot_health_t *h, bool detail, char *dst, size_t 
         }
         put(&o, "},\"memory\":{\"heap_free\":%lu,\"heap_min_free\":%lu,\"psram_free\":%lu}",
             (unsigned long)h->heap_free, (unsigned long)h->heap_min_free, (unsigned long)h->psram_free);
+        put(&o, ",\"keep_on\":%s,\"alerts\":{\"sent\":%lu,\"failed\":%lu", b(h->keep_on),
+            (unsigned long)h->alerts_sent, (unsigned long)h->alerts_failed);
+        put_alert(&o, "last_sent", &h->last_alert);
+        put_alert(&o, "last_failure", &h->last_alert_failure);
+        put(&o, "}");
     }
     put(&o, "}");
     if (o.overflow) {

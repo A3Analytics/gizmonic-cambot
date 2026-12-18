@@ -90,5 +90,40 @@ int main(void) {
         failed |= require(previous == 0, "latch cleared");
         failed |= require(cambot_alert_edge(&previous, 0.7, 1) == 1, "yes after no sends");
     }
+    {
+        cambot_alert_log_t log;
+        cambot_alert_event_t event;
+        memset(&log, 0, sizeof log);
+        cambot_alert_event(&event, 1797273005, "hand", true, 0.93, true, 200, 2450);
+        cambot_alert_log_note(&log, &event);
+        failed |= require(log.sent == 1 && log.failed == 0, "a sent alert is counted");
+        failed |= require(strcmp(log.last_sent.noul, "hand") == 0 && strcmp(log.last_sent.when, "yes") == 0,
+                          "last sent keeps the noul and side");
+        failed |= require(log.last_sent.http_status == 200 && log.last_sent.latency_ms == 2450 &&
+                              log.last_sent.error[0] == '\0',
+                          "last sent keeps status and latency");
+        cambot_alert_event(&event, 1797273100, "hand", false, 0.2, false, 404, -5);
+        cambot_alert_log_note(&log, &event);
+        failed |= require(log.failed == 1 && strcmp(log.last_failure.error, "http") == 0, "a 404 is an http failure");
+        failed |= require(log.last_failure.latency_ms == -1 && strcmp(log.last_failure.when, "no") == 0,
+                          "unknown latency is -1");
+        failed |= require(log.last_sent.at == 1797273005, "a failure keeps the last sent");
+        cambot_alert_event(&event, 1797273200, "a_very_long_noul_name_that_goes_on_and_on_past_the_end_of_it", true,
+                           0.9, false, 0, 100);
+        cambot_alert_log_note(&log, &event);
+        failed |= require(strcmp(log.last_failure.error, "network") == 0 && log.last_failure.http_status == 0,
+                          "no reply is a network failure");
+        failed |= require(strlen(log.last_failure.noul) == sizeof log.last_failure.noul - 1, "long names are cut");
+        failed |= require(log.failed == 2 && log.sent == 1, "counts add up");
+    }
+    failed |= require(strcmp(cambot_llm_failure_reason(0), "network") == 0, "no reply is network");
+    failed |= require(strcmp(cambot_llm_failure_reason(401), "key") == 0, "401 is the key");
+    failed |= require(strcmp(cambot_llm_failure_reason(403), "key") == 0, "403 is the key");
+    failed |= require(strcmp(cambot_llm_failure_reason(402), "credit") == 0, "402 is credit");
+    failed |= require(strcmp(cambot_llm_failure_reason(429), "limit") == 0, "429 is a limit");
+    failed |= require(strcmp(cambot_llm_failure_reason(404), "not_found") == 0, "404 is not found");
+    failed |= require(strcmp(cambot_llm_failure_reason(503), "server") == 0, "5xx is the server");
+    failed |= require(strcmp(cambot_llm_failure_reason(400), "request") == 0, "other 4xx is the request");
+    failed |= require(strcmp(cambot_llm_failure_reason(200), "reply") == 0, "a bad 2xx is the reply");
     return failed;
 }

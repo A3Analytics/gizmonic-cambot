@@ -27,6 +27,7 @@ def test_camera_images_start_hidden_and_go_through_picture_js():
     "player.test.js",
     "masking.test.js",
     "connect.test.js",
+    "scene.test.js",
 ])
 def test_page_script(script):
     done = subprocess.run(["node", str(HERE / script)], capture_output=True, text=True, timeout=60)

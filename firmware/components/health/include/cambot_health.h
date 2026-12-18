@@ -21,6 +21,16 @@ extern "C" {
 #define CAMBOT_HEALTH_WEAK_RSSI (-80) /* dBm; below this the link is weak */
 #define CAMBOT_HEALTH_PROBLEM_MAX 8
 
+/* One alert, as GET /api/v1/health reports it. Never the web address. */
+typedef struct {
+    int64_t at;      /* Unix seconds; 0 for none */
+    char noul[48];   /* the noul's name */
+    char when[4];    /* "yes" or "no" */
+    int http_status; /* the reply's status; 0 for none */
+    int latency_ms;  /* keyframe taken to reply; -1 unknown */
+    char error[12];  /* "", "http" or "network" */
+} cambot_health_alert_t;
+
 typedef struct {
     /* Public: /health and / */
     char id[24];   /* cambot-XXXX */
@@ -52,6 +62,11 @@ typedef struct {
     uint32_t heap_free;
     uint32_t heap_min_free;
     uint32_t psram_free;
+    bool keep_on;              /* indexing switches restored at boot */
+    uint32_t alerts_sent;      /* since boot */
+    uint32_t alerts_failed;
+    cambot_health_alert_t last_alert;         /* at 0 for none */
+    cambot_health_alert_t last_alert_failure; /* at 0 for none */
 } cambot_health_t;
 
 /* "setup" when no password is saved, else "degraded" when any problem is

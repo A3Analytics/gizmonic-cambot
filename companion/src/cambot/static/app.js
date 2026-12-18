@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   cameras: [],
   selected: localStorage.getItem("cambot.selected") || "",
-  page: localStorage.getItem("cambot.page") === "timeline" ? "timeline" : "live",
+  page: ["timeline", "scene"].includes(localStorage.getItem("cambot.page")) ? localStorage.getItem("cambot.page") : "live",
   live: {
     timer: 0, url: "", lastOk: 0, inFlight: false, token: 0,
     // The user paused the live view (kept across reloads); the camera then
@@ -98,14 +98,20 @@ function renderMain() {
   $("tabs").hidden = !cam;
   $("live").hidden = !cam || state.page !== "live";
   $("timeline").hidden = !cam || state.page !== "timeline";
+  $("scene").hidden = !cam || state.page !== "scene";
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-current", String(tab.dataset.page === state.page));
   }
   stopLive();
   Timeline.stop();
+  Scene.stop();
   if (!cam) return;
   if (state.page === "timeline") {
     Timeline.show(cam);
+    return;
+  }
+  if (state.page === "scene") {
+    Scene.show(cam);
     return;
   }
   $("live-name").textContent = cam.name;
@@ -722,6 +728,7 @@ function init() {
   Timeline.init();
   Masking.init();
   Connect.init();
+  Scene.init();
   setInterval(updateAge, 1000);
   setInterval(loadCamerasQuietly, 15000);
   api("/api/app").then((app) => { $("app-version").textContent = `v${app.version}`; }).catch(() => {});

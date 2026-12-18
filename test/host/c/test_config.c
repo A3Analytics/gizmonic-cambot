@@ -16,7 +16,7 @@ static int failures = 0;
 static void test_fields(void) {
     size_t count = 0;
     const cambot_config_field_t *fields = cambot_config_fields(&count);
-    CHECK(count == 18);
+    CHECK(count == 19);
     for (size_t i = 0; i < count; i++) {
         /* NVS keys are at most 15 characters. */
         CHECK(strlen(fields[i].key) <= 15);
@@ -41,6 +41,7 @@ static void test_defaults_are_valid_and_not_ready(void) {
     CHECK(strcmp(cfg.orientation, "rotate180") == 0);
     CHECK(strcmp(cfg.face_mask, "on") == 0);
     CHECK(strcmp(cfg.face_model, "accurate") == 0);
+    CHECK(strcmp(cfg.idx_keep, "off") == 0);
     CHECK(cfg.api_token[0] == '\0');
     CHECK(!cambot_config_wifi_ready(&cfg));
 }
@@ -266,6 +267,15 @@ static void test_orientation(void) {
     CHECK(strcmp(cambot_config_get(&cfg, "orientation"), "flip") == 0);
 }
 
+static void test_keep_indexing_setting(void) {
+    CHECK(cambot_config_check("idx_keep", "on") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_keep", "off") == CAMBOT_CONFIG_OK);
+    CHECK(cambot_config_check("idx_keep", "") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(cambot_config_check("idx_keep", "1") == CAMBOT_CONFIG_BAD_VALUE);
+    CHECK(!cambot_config_field("idx_keep")->secret);
+    CHECK(!cambot_config_field("idx_keep")->seed);
+}
+
 static void test_face_settings(void) {
     CHECK(cambot_config_check("face_mask", "on") == CAMBOT_CONFIG_OK);
     CHECK(cambot_config_check("face_mask", "off") == CAMBOT_CONFIG_OK);
@@ -283,6 +293,7 @@ int main(void) {
     test_fields();
     test_defaults_are_valid_and_not_ready();
     test_wifi_password_rules();
+    test_keep_indexing_setting();
     test_ssid_rules();
     test_other_rules();
     test_set_and_get();

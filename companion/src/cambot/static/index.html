@@ -10,6 +10,7 @@
   <script src="/static/masking.js" defer></script>
   <script src="/static/timeline.js" defer></script>
   <script src="/static/connect.js" defer></script>
+  <script src="/static/scene.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -41,6 +42,7 @@
       <nav class="tabs" id="tabs" aria-label="Camera pages" hidden>
         <button class="tab" type="button" data-page="live" id="tab-live">Live</button>
         <button class="tab" type="button" data-page="timeline" id="tab-timeline">Timeline</button>
+        <button class="tab" type="button" data-page="scene" id="tab-scene">Scene and alerts</button>
       </nav>
 
       <section class="live" id="live" hidden>
@@ -159,6 +161,57 @@
             <ol class="tl-records" id="tl-records"></ol>
           </div>
         </div>
+      </section>
+
+      <section class="scene" id="scene" hidden>
+        <div class="live-head">
+          <div>
+            <h1 id="sc-name"></h1>
+            <div class="live-sub">Watch questions (nouls), their alerts, and the model keys</div>
+          </div>
+        </div>
+
+        <section class="panel" aria-labelledby="sc-watch-title">
+          <h2 id="sc-watch-title">Watching</h2>
+          <label class="toggle"><input type="checkbox" id="sc-watch-on" disabled>
+            Watch: score the nouls on each keyframe and send their alerts</label>
+          <label class="toggle"><input type="checkbox" id="sc-keep-on" disabled>
+            Keep watching and captions on after a restart or power cut</label>
+          <p class="hint" id="sc-keep-old" hidden>This camera's firmware turns them off at every restart. Update it to keep them on.</p>
+          <p class="hint">Off by default: after a restart the camera then scores nothing until someone turns
+            Watch on again. Nothing is scored until the camera clock is set.</p>
+          <p class="form-notice" id="sc-clock" hidden>The camera clock is not set, so nothing is scored yet.</p>
+          <p class="form-error" id="sc-watch-error" role="alert" hidden></p>
+          <dl class="alert-status" id="sc-alerts" hidden>
+            <dt>Last alert sent</dt><dd id="sc-sent"></dd>
+            <dt>Last alert failure</dt><dd id="sc-failed"></dd>
+            <dt></dt><dd class="muted" id="sc-counts"></dd>
+          </dl>
+          <p class="hint">Cambot is not a safety or security device. Don't rely on its alerts to protect people or property.</p>
+        </section>
+
+        <section class="panel" aria-labelledby="sc-nouls-title">
+          <h2 id="sc-nouls-title">Nouls</h2>
+          <p class="hint">A noul is a yes-or-no question the camera asks JEV about each keyframe. An alert goes
+            to its web address once each time the answer turns yes (or no), not again while it stays that way.
+            The camera holds up to 8.</p>
+          <p class="form-error" id="sc-nouls-error" role="alert" hidden></p>
+          <p class="muted" id="sc-nouls-empty" hidden>No nouls on this camera yet.</p>
+          <ol class="noul-list" id="sc-nouls"></ol>
+          <div class="noul-add">
+            <button class="btn btn-small" id="sc-add" type="button">New noul</button>
+            <span class="muted">or start from an example:</span>
+            <span class="noul-starters" id="sc-starters"></span>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="sc-keys-title">
+          <h2 id="sc-keys-title">Model keys</h2>
+          <p class="hint">Saved on the camera, which calls the model itself. A key cannot be read back: the camera
+            shows only its last four characters.</p>
+          <p class="form-error" id="sc-keys-error" role="alert" hidden></p>
+          <ul class="key-list" id="sc-keys"></ul>
+        </section>
       </section>
     </main>
 

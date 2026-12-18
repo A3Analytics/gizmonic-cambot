@@ -82,6 +82,14 @@ MAX_CLIP_S = 10 * 60         # the camera streams a clip on its only HTTP task
 _PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
 
+def _proxy_timeout(path: str) -> float:
+    """Seconds to wait for the camera. A noul test waits for JEV on the
+    camera, up to 45 s."""
+    if path == "/api/v1/nouls/test":
+        return 50.0
+    return 30.0 if path == "/mcp" else 8.0
+
+
 def camera_path_allowed(path: str) -> bool:
     if ".." in path or "%" in path or "\\" in path or "//" in path:
         return False
@@ -646,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the viewer closed the page, or the camera stopped sending
 
     def _proxy(self, method: str, camera_id: str, path: str, query: str) -> None:
-        if method not in ("GET", "POST", "PUT"):
+        if method not in ("GET", "POST", "PUT", "DELETE"):
             return self._error(405, "Method not allowed.")
         if not camera_path_allowed(path):
             return self._error(404, "Not a camera API path.")
@@ -654,7 +662,7 @@ class Handler(BaseHTTPRequestHandler):
         if cam is None:
             return self._error(404, "No such camera.")
         body = None
-        if method != "GET":
+        if method in ("POST", "PUT"):
             body = self._body()
             if body is None:
                 return self._error(413, "Request too large.")
@@ -677,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
                 method=method,
                 body=body,
                 content_type=self.headers.get("Content-Type", "") if body is not None else "",
-                timeout=30.0 if path == "/mcp" else 8.0,
+                timeout=_proxy_timeout(path),
             )
         except camera.CameraError as exc:
             if exc.status == 502:
