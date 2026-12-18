@@ -48,11 +48,13 @@ class Camera:
     def with_token(self, token: str) -> "Camera":
         return Camera(self.base, token)
 
-    def request(self, method: str, path: str, body=None, auth: bool = True) -> Reply:
-        data = None if body is None else json.dumps(body).encode()
+    def request(self, method: str, path: str, body=None, auth: bool = True, content_type: str = "") -> Reply:
+        """body: JSON for a dict or list, sent as it is for bytes (with content_type)."""
+        raw = isinstance(body, (bytes, bytearray))
+        data = None if body is None else bytes(body) if raw else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, data=data, method=method)
         if data is not None:
-            req.add_header("Content-Type", "application/json")
+            req.add_header("Content-Type", content_type or ("application/octet-stream" if raw else "application/json"))
         if auth and self._token:
             req.add_header("Authorization", "Bearer " + self._token)
         try:

@@ -1388,13 +1388,14 @@ static void run_noul_test(struct noul_test *test) {
         test_reply(test, 503, "{\"error\":\"privacy\"}");
         return;
     }
-    free(frame);
+    /* With masking off, safe.jpeg is frame itself: keep it until JEV is done. */
     cJSON *watch = cJSON_CreateObject();
     cJSON *boxes = cJSON_CreateArray();
     char iso[40], day[16], hour[8];
     stamp(time(NULL), iso, sizeof iso, day, sizeof day, hour, sizeof hour);
     bool answered = watch && boxes && ask_jev(safe.jpeg, safe.len, &question, 1, watch, boxes, iso, false, 0);
     cambot_privacy_done(&safe);
+    free(frame);
     if (!answered) {
         cJSON_Delete(watch);
         cJSON_Delete(boxes);

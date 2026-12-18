@@ -84,9 +84,11 @@ _PASS_STATUS = {401: 400, 400: 400, 403: 403, 409: 409, 429: 429}
 
 def _proxy_timeout(path: str) -> float:
     """Seconds to wait for the camera. A noul test waits for JEV on the
-    camera, up to 45 s."""
+    camera, up to 45 s. Storing an example picture waits for face masking."""
     if path == "/api/v1/nouls/test":
         return 50.0
+    if path.startswith("/api/v1/nouls/") and "/examples/" in path:
+        return 20.0
     return 30.0 if path == "/mcp" else 8.0
 
 

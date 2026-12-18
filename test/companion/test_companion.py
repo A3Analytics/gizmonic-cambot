@@ -43,6 +43,7 @@ class FakeCamera(BaseHTTPRequestHandler):
     settings: dict = {}
     zones = ["America/New_York", "Europe/London", "UTC"]
     password = PASSWORD
+    example: tuple = ()  # (Content-Type, bytes) of the last example picture stored
 
     def log_message(self, *args):
         pass
@@ -145,9 +146,12 @@ class FakeCamera(BaseHTTPRequestHandler):
     def do_PUT(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length)
-        FakeCamera.seen.append(("PUT", self.path, body.decode()))
+        FakeCamera.seen.append(("PUT", self.path, body.decode(errors="replace")))
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
+        if "/examples/" in self.path:
+            FakeCamera.example = (self.headers.get("Content-Type"), body)
+            return self._send(200, b'{"ok":true}')
         if self.path == "/api/v1/keys/jev":
             return self._send(200, b'{"keys":{"jev":{"set":true,"last4":"wxyz"}}}')
         return self._send(200, body)
@@ -177,6 +181,7 @@ def fake_camera():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeCamera)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     FakeCamera.seen = []
+    FakeCamera.example = ()
     FakeCamera.tokens = {}
     FakeCamera.has_tokens = True
     FakeCamera.limited = False
@@ -346,11 +351,27 @@ def test_proxy_puts_and_deletes_keys_and_nouls(companion, fake_camera):
     assert status in (404, 405, 501)
 
 
+def test_proxy_stores_an_example_picture_as_sent(companion, fake_camera):
+    """The Scene page's example pictures (A-10): JPEG bytes reach the camera
+    unchanged, with their type."""
+    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    jpeg = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 200 + b"\xff\xd9"  # 51 KB, not text
+    port = companion.server_address[1]
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/cam/cambot-ab12/api/v1/nouls/hand/examples/yes-1",
+                                 method="PUT", data=jpeg)
+    req.add_header("X-Cambot-Client", "1")
+    req.add_header("Content-Type", "image/jpeg")
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        assert resp.status == 200
+    assert FakeCamera.example == ("image/jpeg", jpeg)
+
+
 def test_noul_tests_wait_for_the_model():
     """A noul test blocks on the camera for up to 45 s while JEV answers."""
     assert _proxy_timeout("/api/v1/nouls/test") > 45
     assert _proxy_timeout("/mcp") == 30.0
     assert _proxy_timeout("/api/v1/frame.jpg") == 8.0
+    assert _proxy_timeout("/api/v1/nouls/hand/examples/yes-1") == 20.0
 
 
 def test_unreachable_camera_reports_cleanly(companion):

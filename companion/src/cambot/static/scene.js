@@ -448,8 +448,22 @@ const Scene = (() => {
       meta.textContent = "New, not on the camera yet.";
     }
     li.append(field("Question", label), field("What counts as yes", instructions), alertBox, meta, tools, out);
+    if (noul && typeof Examples !== "undefined") li.append(Examples.box(noul, examplesHooks));
     return li;
   }
+
+  // What examples.js needs from this page (A-10): the camera, the page turn,
+  // and a redraw once a noul's examples changed on the camera.
+  const examplesHooks = {
+    base,
+    turn: () => sc.turn,
+    async onChange(name, text) {
+      const mine = sc.turn;
+      await loadNouls(mine);
+      const out = $("sc-nouls").querySelector(`[data-noul="${name}"] .noul-examples [role=status]`);
+      if (out && mine === sc.turn) say(out, text);
+    },
+  };
 
   // The noul to send: the saved one with its examples and box, and the edits.
   function build(noul, v) {

@@ -276,6 +276,12 @@ Set `CAMBOT_HOME` to use another folder.
     `https://api.telegram.org/bot<TOKEN>/getUpdates`, and use
     `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`. The bot
     token is in that address, so treat it like a Slack webhook.
+  - **Example pictures** (`static/examples.js`): up to four yes and no
+    pictures per saved noul, from **Save live frame as yes / as no** or
+    **Upload picture** (JPEG or PNG, scaled to 640 x 480 and sent as a JPEG
+    under 80 KB). Thumbnails show each one's side; switch the side or delete
+    one. Unless face masking is off, the camera masks faces before it stores
+    a picture. **Test** and Watch score the noul against its examples.
   - **Model keys:** set or clear the JEV, OpenAI and Anthropic keys; the page
     shows only the last four characters. **Test** (JEV only) scores one frame
     and names the problem: network, bad key, no credit, rate limit.

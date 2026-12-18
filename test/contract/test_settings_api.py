@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import io
 import time
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops, ImageStat
 
 TEST_NOUL = "contract_check"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 TEST_KEY_VALUE = "sk-contract-check-0000WXYZ"  # not a real key; cleared again
 
 
@@ -34,6 +36,9 @@ def test_new_routes_need_a_token(camera):
         ("PUT", "/api/v1/nouls/x", {"label": "x", "instructions": "x"}),
         ("DELETE", "/api/v1/nouls/x", None),
         ("POST", "/api/v1/nouls/test", {"name": "x"}),
+        ("GET", "/api/v1/nouls/x/examples/a", None),
+        ("PUT", "/api/v1/nouls/x/examples/a", b"\xff\xd8\xff\xd9"),
+        ("DELETE", "/api/v1/nouls/x/examples/a", None),
     ]:
         reply = camera.request(method, path, body, auth=False)
         assert reply.status == 401, (method, path)
@@ -395,3 +400,51 @@ def test_noul_test_on_the_live_frame(authed, validate, nouls_kept):
         validate(body, "NoulTestResult")
         assert body["name"] == TEST_NOUL
         assert body["yes"] == (body["score"] >= 0.5)
+
+
+def test_noul_examples_store_list_read_and_delete(authed, validate, nouls_kept):
+    """What the companion's example pictures rely on (A-10). The test noul and
+    its pictures are deleted again; the pictures show no people."""
+    if len(nouls_kept) >= 8:
+        pytest.skip("8 nouls stored; no room for a test noul")
+    assert authed.request("POST", "/api/v1/nouls", _noul()).status == 201
+    where = f"/api/v1/nouls/{TEST_NOUL}/examples"
+    yes = (FIXTURES / "pipette_tip_yes.jpg").read_bytes()
+    no = (FIXTURES / "pipette_tip_no.jpg").read_bytes()
+    try:
+        assert authed.request("PUT", f"{where}/yes-1", yes, content_type="image/jpeg").status == 200
+        assert authed.request("PUT", f"{where}/no-1", no, content_type="image/jpeg").status == 200
+
+        # Stored masked, read back as a JPEG of about the same picture.
+        got = authed.request("GET", f"{where}/yes-1")
+        assert got.status == 200 and got.headers["content-type"].startswith("image/jpeg")
+        assert got.body[:2] == b"\xff\xd8"
+        assert Image.open(io.BytesIO(got.body)).size == Image.open(io.BytesIO(yes)).size
+        assert authed.request("GET", f"{where}/missing").status == 404
+
+        # Listed in the noul, which is what the indexer and the test read.
+        examples = [{"id": "yes-1", "polarity": "yes"}, {"id": "no-1", "polarity": "no"}]
+        reply = authed.request("PUT", f"/api/v1/nouls/{TEST_NOUL}", _noul(examples=examples))
+        assert reply.status == 200
+        validate(reply.json(), "Noul")
+        assert reply.json()["examples"] == examples
+        five = [{"id": f"e{i}", "polarity": "yes"} for i in range(5)]
+        assert authed.request("PUT", f"/api/v1/nouls/{TEST_NOUL}", _noul(examples=five)).status == 400
+
+        # Refused: not a JPEG, over 80 KB, a bad id.
+        assert authed.request("PUT", f"{where}/png", b"\x89PNG\r\n\x1a\n" + b"0" * 64,
+                              content_type="image/png").status == 400
+        big = b"\xff\xd8" + b"\0" * (80 * 1024)
+        assert authed.request("PUT", f"{where}/big", big, content_type="image/jpeg").status == 400
+        assert authed.request("PUT", f"{where}/has.dot", yes, content_type="image/jpeg").status == 400
+
+        # One example deleted; the noul's list stays as it was until it is saved.
+        assert authed.request("DELETE", f"{where}/no-1").status == 204
+        assert authed.request("GET", f"{where}/no-1").status == 404
+        reply = authed.request("DELETE", f"{where}/no-1")
+        assert reply.status == 404 and reply.json() == {"error": "example"}
+        assert authed.request("GET", f"/api/v1/nouls/{TEST_NOUL}").json()["examples"] == examples
+    finally:
+        authed.request("DELETE", f"/api/v1/nouls/{TEST_NOUL}")
+    # Deleting the noul deletes its pictures.
+    assert authed.request("GET", f"{where}/yes-1").status == 404
