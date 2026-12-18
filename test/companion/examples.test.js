@@ -44,6 +44,11 @@ assert.deepEqual(next.examples, [{ id: "a", polarity: "yes" }]);
 assert.deepEqual(Examples.withExample({ name: "new" }, "a", "yes").examples, [{ id: "a", polarity: "yes" }]);
 assert.equal(JSON.stringify(noul), before);
 
+// The note under the buttons says what happens to faces, from the camera's setting.
+assert.match(Examples.maskNote({ face_mask: "off" }), /off/);
+assert.match(Examples.maskNote({ face_mask: "fast" }), /masks faces/);
+assert.equal(Examples.maskNote(null), "", "unknown: say nothing rather than guess");
+
 // Thumbnails go through Picture, like every camera picture on the page.
 const source = fs.readFileSync(file, "utf8");
 assert.ok(!/\.src\s*=/.test(source), "use Picture.show");

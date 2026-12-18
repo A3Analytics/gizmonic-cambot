@@ -9,8 +9,8 @@
 // PUT /api/v1/nouls/{name}/examples/{id}, and {id, polarity} in the noul's
 // `examples` list. The indexer sends only pictures that are listed, so a new
 // picture is stored first and listed second, and a removed one is unlisted
-// first and its file deleted second. The camera masks faces in every example
-// before it stores it.
+// first and its file deleted second. Unless the owner turned face masking
+// off, the camera masks faces in every example before it stores it.
 const Examples = (() => {
   const MAX = 4;                 // CAMBOT_NOUL_EXAMPLE_MAX
   const LIMIT = 80 * 1024;       // CAMBOT_NOUL_JPEG_MAX
@@ -119,7 +119,7 @@ const Examples = (() => {
       return say(out, err.message, true);
     }
     if (mine !== c.turn()) return;
-    say(out, "Sending it to the camera… (it masks faces before storing it)");
+    say(out, "Sending it to the camera…");
     const id = newId(polarity, noul.examples || []);
     const where = `/nouls/${encodeURIComponent(noul.name)}`;
     const put = await fetchCam(`${where}/examples/${id}`, { method: "PUT", body: jpeg,
@@ -258,11 +258,36 @@ const Examples = (() => {
     }
     const note = document.createElement("span");
     note.className = "muted";
-    note.textContent = full ? `Full: delete one to add another.` : "Faces are masked, as in the live view.";
+    note.textContent = full ? "Full: delete one to add another." : "";
+    if (!full) masking(c).then((text) => { note.textContent = text; });
     adds.append(...addButtons, pick, file, note);
 
     wrap.append(head, thumbs, adds, out);
     return wrap;
+  }
+
+  // What happens to faces in a new example, from the camera's own setting.
+  // Asked once per page turn, not once per noul.
+  let maskAsk = { turn: -1, answer: null };
+  function masking(c) {
+    if (maskAsk.turn !== c.turn()) {
+      maskAsk = { turn: c.turn(), answer: (async () => {
+        try {
+          const resp = await fetch(`${c.base()}/privacy`, { headers: HEADERS, cache: "no-store" });
+          return maskNote(resp.ok ? await resp.json() : null);
+        } catch {
+          return maskNote(null);
+        }
+      })() };
+    }
+    return maskAsk.answer;
+  }
+
+  function maskNote(privacy) {
+    const mode = privacy && privacy.face_mask;
+    if (mode === "off") return "Face masking is off on this camera: faces stay in example pictures.";
+    if (mode) return "The camera masks faces before it stores a picture.";
+    return "";
   }
 
   async function loadThumb(c, name, id, img) {
@@ -281,5 +306,5 @@ const Examples = (() => {
     URL.revokeObjectURL(url);  // the picture is decoded; the page keeps no copy
   }
 
-  return { box, fit, newId, withExample, MAX, LIMIT };
+  return { box, fit, newId, withExample, maskNote, MAX, LIMIT };
 })();
