@@ -268,9 +268,14 @@ Set `CAMBOT_HOME` to use another folder.
     alert address is never shown.
   - **Nouls:** list, add, edit, delete, and four starter nouls to copy. **Test**
     scores a noul on the live frame without alerting. Each noul can have an
-    alert address (https, a Slack incoming webhook or anything that takes
-    `{"text": ...}`) and fire when the answer turns yes or turns no. The address
-    is a hidden field and the page never displays it.
+    alert address (https, a Slack incoming webhook, a Telegram bot, or anything
+    that takes `{"text": ...}`) and fire when the answer turns yes or turns no.
+    The address is a hidden field and the page never displays it. **Send to
+    Telegram** under the field explains the Telegram address: make a bot with
+    @BotFather (`/newbot`), send it a message, read the chat id from
+    `https://api.telegram.org/bot<TOKEN>/getUpdates`, and use
+    `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`. The bot
+    token is in that address, so treat it like a Slack webhook.
   - **Example pictures** (`static/examples.js`): up to four yes and no
     pictures per saved noul, from **Save live frame as yes / as no** or
     **Upload picture** (JPEG or PNG, scaled to 640 x 480 and sent as a JPEG
@@ -281,7 +286,9 @@ Set `CAMBOT_HOME` to use another folder.
     shows only the last four characters. **Test** (JEV only) scores one frame
     and names the problem: network, bad key, no credit, rate limit.
   - Tested on a camera on 18 Dec 2026: about 1.5 s from picture to Slack's
-    reply, and alerts still sent after a restart with keep-on.
+    reply, and alerts still sent after a restart with keep-on. Telegram, same
+    day and same firmware: HTTP 200 and the message in the chat, 3.9 s from
+    picture to reply.
 
 Next, in the order of the plan: model keys in first-run setup, settings,
 health, ask.
