@@ -66,10 +66,33 @@ def _restore(authed, before):
             "name": before["name"],
             "scene": before["scene"],
             "tz": before["tz"],
-            "indexing": {k: idx[k] for k in ("active_s", "idle_s", "motion_min", "caption_model", "daily_cap")},
+            "indexing": {k: idx[k] for k in ("active_s", "idle_s", "motion_min", "caption_model", "daily_cap",
+                                             "keep_on") if k in idx},
         },
     )
     assert reply.status == 200
+
+
+def test_keep_on_is_stored_and_reported(authed, validate):
+    before = authed.request("GET", "/api/v1/settings").json()
+    if "keep_on" not in before["indexing"]:
+        pytest.skip("firmware without indexing.keep_on")
+    flipped = not before["indexing"]["keep_on"]
+    try:
+        reply = authed.request("POST", "/api/v1/settings", {"indexing": {"keep_on": flipped}})
+        assert reply.status == 200
+        body = reply.json()
+        validate(body, "Settings")
+        assert body["indexing"]["keep_on"] is flipped
+        # Changing it does not switch indexing or watch.
+        assert body["indexing"]["enabled"] == before["indexing"]["enabled"]
+        assert body["indexing"]["watch"] == before["indexing"]["watch"]
+        health = authed.request("GET", "/api/v1/health").json()
+        assert health["keep_on"] is flipped
+        bad = authed.request("POST", "/api/v1/settings", {"indexing": {"keep_on": "yes"}})
+        assert bad.status == 400 and bad.json() == {"error": "invalid", "field": "keep_on"}
+    finally:
+        _restore(authed, before)
 
 
 def test_settings_change_and_restore(authed, validate):

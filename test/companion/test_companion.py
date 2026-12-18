@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from cambot import camera
-from cambot.server import camera_path_allowed, make_server
+from cambot.server import _proxy_timeout, camera_path_allowed, make_server
 from cambot.store import Camera, CameraStore, normalize_host
 
 PASSWORD = "fake-camera-password"
@@ -142,10 +142,26 @@ class FakeCamera(BaseHTTPRequestHandler):
         return self._send(200, json.dumps(reply).encode())
 
 
+    def do_PUT(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length)
+        FakeCamera.seen.append(("PUT", self.path, body.decode()))
+        if not self._authed():
+            return self._send(401, b"unauthorized\n", "text/plain")
+        if self.path == "/api/v1/keys/jev":
+            return self._send(200, b'{"keys":{"jev":{"set":true,"last4":"wxyz"}}}')
+        return self._send(200, body)
+
     def do_DELETE(self):
         FakeCamera.seen.append(("DELETE", self.path, ""))
         if not self._authed():
             return self._send(401, b"unauthorized\n", "text/plain")
+        if self.path == "/api/v1/keys/jev":
+            return self._send(200, b'{"keys":{"jev":{"set":false,"last4":null}}}')
+        if self.path.startswith("/api/v1/nouls/"):
+            self.send_response(204)
+            self.end_headers()
+            return
         wanted = int(self.path.rsplit("/", 1)[1])
         for value, i in list(FakeCamera.tokens.items()):
             if i == wanted:
@@ -311,6 +327,30 @@ def test_proxy_post_and_refusals(companion, fake_camera):
     assert status == 404
     status, _, _ = call(companion, "/cam/unknown/api/v1/frame.jpg")
     assert status == 404
+
+
+def test_proxy_puts_and_deletes_keys_and_nouls(companion, fake_camera):
+    """The Scene page sets and clears keys and deletes nouls through the proxy."""
+    call(companion, "/api/cameras", "POST", {"host": fake_camera, "password": PASSWORD})
+    status, body, _ = call(companion, "/cam/cambot-ab12/api/v1/keys/jev", "PUT", {"key": "k" * 20})
+    assert status == 200 and json.loads(body)["keys"]["jev"]["last4"] == "wxyz"
+    assert ("PUT", "/api/v1/keys/jev", json.dumps({"key": "k" * 20})) in FakeCamera.seen
+    status, body, _ = call(companion, "/cam/cambot-ab12/api/v1/keys/jev", "DELETE")
+    assert status == 200 and json.loads(body)["keys"]["jev"]["set"] is False
+    status, body, _ = call(companion, "/cam/cambot-ab12/api/v1/nouls/hand", "DELETE")
+    assert status == 204 and body == b""
+    assert ("DELETE", "/api/v1/nouls/hand", "") in FakeCamera.seen
+    status, _, _ = call(companion, "/cam/cambot-ab12/api/v1/../x", "DELETE")
+    assert status == 404
+    status, _, _ = call(companion, "/cam/cambot-ab12/api/v1/keys/jev", "PATCH")
+    assert status in (404, 405, 501)
+
+
+def test_noul_tests_wait_for_the_model():
+    """A noul test blocks on the camera for up to 45 s while JEV answers."""
+    assert _proxy_timeout("/api/v1/nouls/test") > 45
+    assert _proxy_timeout("/mcp") == 30.0
+    assert _proxy_timeout("/api/v1/frame.jpg") == 8.0
 
 
 def test_unreachable_camera_reports_cleanly(companion):

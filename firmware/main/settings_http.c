@@ -78,6 +78,7 @@ void cambot_settings_apply_indexing(const cambot_config_t *cfg) {
     s.motion_min = (int)cambot_config_int(cfg, "idx_motion");
     cambot_indexer_configure(&s);
     cambot_indexer_set_keys(cfg->openai_key, cfg->jev_key);
+    cambot_indexer_keep_on(strcmp(cfg->idx_keep, "on") == 0);
 }
 
 /* ---- Settings ---- */
@@ -102,6 +103,7 @@ static cJSON *settings_json(void) {
     cJSON_AddBoolToObject(root, "restart_needed", strcmp(c->face_model, ops.face_model_active) != 0);
     cJSON_AddBoolToObject(idx, "enabled", cambot_indexer_enabled());
     cJSON_AddBoolToObject(idx, "watch", cambot_jev_enabled());
+    cJSON_AddBoolToObject(idx, "keep_on", strcmp(c->idx_keep, "on") == 0);
     cJSON_AddNumberToObject(idx, "active_s", (double)cambot_config_int(c, "idx_active_s"));
     cJSON_AddNumberToObject(idx, "idle_s", (double)cambot_config_int(c, "idx_idle_s"));
     cJSON_AddNumberToObject(idx, "motion_min", (double)cambot_config_int(c, "idx_motion"));
@@ -171,8 +173,8 @@ static bool only_known(cJSON *obj, const char *const *known, size_t n, const cha
  * anything changes; one bad field changes nothing. */
 static esp_err_t settings_post(httpd_req_t *req) {
     static const char *const TOP[] = {"name", "tz", "scene", "orientation", "face_mask", "face_model", "indexing"};
-    static const char *const IDX[] = {"enabled", "watch", "active_s", "idle_s", "motion_min", "caption_model",
-                                      "daily_cap"};
+    static const char *const IDX[] = {"enabled", "watch", "keep_on", "active_s", "idle_s", "motion_min",
+                                      "caption_model", "daily_cap"};
     if (!ops.authorized(req)) {
         return unauthorized(req);
     }
@@ -190,6 +192,7 @@ static esp_err_t settings_post(httpd_req_t *req) {
     cJSON *idx = cJSON_GetObjectItem(body, "indexing");
     cJSON *enabled = idx ? cJSON_GetObjectItem(idx, "enabled") : NULL;
     cJSON *watch = idx ? cJSON_GetObjectItem(idx, "watch") : NULL;
+    cJSON *keep = idx ? cJSON_GetObjectItem(idx, "keep_on") : NULL;
     bool ok = only_known(body, TOP, sizeof TOP / sizeof TOP[0], &unknown) &&
               (!idx || (cJSON_IsObject(idx) && only_known(idx, IDX, sizeof IDX / sizeof IDX[0], &unknown)));
     if (!ok) {
@@ -222,6 +225,13 @@ static esp_err_t settings_post(httpd_req_t *req) {
         if (ok && watch && !cJSON_IsBool(watch)) {
             ok = false;
             bad = "watch";
+        }
+        if (ok && keep && !cJSON_IsBool(keep)) {
+            ok = false;
+            bad = "keep_on";
+        }
+        if (ok && keep) {
+            cambot_config_set(&next, "idx_keep", cJSON_IsTrue(keep) ? "on" : "off");
         }
     }
     /* The camera has no zoneinfo; only zones in its table are accepted. */
@@ -258,13 +268,13 @@ static esp_err_t settings_post(httpd_req_t *req) {
     if (mask_changed) {
         cambot_privacy_set_enabled(strcmp(ops.config->face_mask, "on") == 0);
     }
-    cambot_settings_apply_indexing(ops.config);
     if (turn_on || turn_off) {
         cambot_indexer_set_enabled(turn_on);
     }
     if (watch_on || watch_off) {
         cambot_jev_set_enabled(watch_on);
     }
+    cambot_settings_apply_indexing(ops.config);
     printf("settings=saved\n");
     return send_cjson(req, settings_json());
 }

@@ -69,7 +69,7 @@ static void json_public_and_detail(void) {
     cambot_health_t h = healthy();
     snprintf(h.last_model_error, sizeof h.last_model_error, "http_429");
     h.last_model_error_at = 1797000000;
-    char pub[1024], det[1024];
+    char pub[1024], det[1600];
     CHECK(cambot_health_json(&h, false, pub, sizeof pub) > 0);
     CHECK(cambot_health_json(&h, true, det, sizeof det) > 0);
     CHECK(strstr(pub, "\"status\":\"ok\"") && strstr(pub, "\"rssi\":-58") && strstr(pub, "\"fps\":4.9,"));
@@ -85,6 +85,52 @@ static void json_public_and_detail(void) {
     CHECK(cambot_health_json(&h, true, det, sizeof det) > 0);
     CHECK(strstr(det, "\"rssi\":null") && strstr(det, "\"hours_kept\":null") && strstr(det, "\"last_error\":null"));
     CHECK(strstr(det, "\"wifi_down\""));
+    CHECK(strstr(det, "\"keep_on\":false,\"alerts\":{\"sent\":0,\"failed\":0,\"last_sent\":null,\"last_failure\":null}"));
+}
+
+static cambot_health_alert_t alert(int64_t at, const char *noul, int status, int latency, const char *error) {
+    cambot_health_alert_t a;
+    memset(&a, 0, sizeof a);
+    a.at = at;
+    snprintf(a.noul, sizeof a.noul, "%s", noul);
+    snprintf(a.when, sizeof a.when, "yes");
+    a.http_status = status;
+    a.latency_ms = latency;
+    snprintf(a.error, sizeof a.error, "%s", error);
+    return a;
+}
+
+/* The longest detail body fits the firmware's buffer (health_http.c, 1600). */
+static void alerts_and_size(void) {
+    cambot_health_t h = healthy();
+    char det[1600];
+    h.keep_on = true;
+    h.alerts_sent = 4294967295u;
+    h.alerts_failed = 4294967295u;
+    h.last_alert = alert(1797273005, "hand", 200, 2450, "");
+    h.last_alert_failure = alert(1797273100, "hand", 0, -1, "network");
+    CHECK(cambot_health_json(&h, true, det, sizeof det) > 0);
+    CHECK(strstr(det, "\"keep_on\":true"));
+    CHECK(strstr(det, "\"last_sent\":{\"at\":1797273005,\"noul\":\"hand\",\"when\":\"yes\",\"status\":200,"
+                      "\"latency_ms\":2450,\"error\":null}"));
+    CHECK(strstr(det, "\"last_failure\":{\"at\":1797273100,\"noul\":\"hand\",\"when\":\"yes\",\"status\":null,"
+                      "\"latency_ms\":null,\"error\":\"network\"}"));
+    CHECK(!strstr(det, "https://"));
+    char longest[48];
+    memset(longest, 'n', sizeof longest - 1);
+    longest[sizeof longest - 1] = '\0';
+    snprintf(h.name, sizeof h.name, "%s", "\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"\"");
+    snprintf(h.last_model_error, sizeof h.last_model_error, "%s", longest);
+    h.last_model_error_at = 1797000000;
+    h.last_alert = alert(1797273005, longest, 200, 2147483647, "");
+    h.last_alert_failure = alert(1797273100, longest, 999, 2147483647, "network");
+    h.uptime_s = 4294967295u;
+    h.sd_free_mb = h.sd_total_mb = h.heap_free = h.heap_min_free = h.psram_free = 4294967295u;
+    h.model_frames_today = h.model_frames_cap = 2147483647;
+    h.hours_kept = 2147483647;
+    h.have_rssi = false;
+    h.time_synced = false;
+    CHECK(cambot_health_json(&h, true, det, sizeof det) > 0);
 }
 
 static void escaping_and_overflow(void) {
@@ -126,13 +172,22 @@ static void html_next_step(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "dump") == 0) {
         cambot_health_t h = healthy();
-        char out[1024];
+        char out[1600];
         cambot_health_json(&h, false, out, sizeof out);
         puts(out);
         snprintf(h.last_model_error, sizeof h.last_model_error, "timeout");
         h.last_model_error_at = 1797000000;
+        h.keep_on = true;
+        h.alerts_sent = 3;
+        h.alerts_failed = 1;
+        h.last_alert = alert(1797273005, "hand", 200, 2450, "");
+        h.last_alert_failure = alert(1797273100, "hand", 404, 900, "http");
         cambot_health_json(&h, true, out, sizeof out);
         puts(out);
+        h.keep_on = false;
+        h.alerts_sent = h.alerts_failed = 0;
+        memset(&h.last_alert, 0, sizeof h.last_alert);
+        memset(&h.last_alert_failure, 0, sizeof h.last_alert_failure);
         h.have_rssi = false;
         h.hours_kept = -1;
         h.configured = false;
@@ -147,6 +202,7 @@ int main(int argc, char **argv) {
     json_public_and_detail();
     escaping_and_overflow();
     html_next_step();
+    alerts_and_size();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

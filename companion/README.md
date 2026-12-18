@@ -225,8 +225,27 @@ Set `CAMBOT_HOME` to use another folder.
     message: `static/picture.js` keeps an `<img>` off the page unless it holds
     a loaded picture, for the live view too.
 
-Next, in the order of the plan: model keys for setup, Scene page and nouls,
-settings, health, ask.
+- **Scene and alerts** page (A-7 and the noul part of A-10), a tab next to
+  Timeline (`static/scene.js`).
+  - **Watching:** the Watch switch, and **Keep on after a restart**
+    (`indexing.keep_on`), which brings captions and watching back at boot. Nothing is
+    scored before the camera clock is set. Alert status, read from
+    `/api/v1/health` every 10 s: alerts sent and failed, and the last of each
+    with its time, noul, HTTP status and the time from picture to reply. The
+    alert address is never shown.
+  - **Nouls:** list, add, edit, delete, and four starter nouls to copy. **Test**
+    scores a noul on the live frame without alerting. Each noul can have an
+    alert address (https, a Slack incoming webhook or anything that takes
+    `{"text": ...}`) and fire when the answer turns yes or turns no. The address
+    is a hidden field and the page never displays it.
+  - **Model keys:** set or clear the JEV, OpenAI and Anthropic keys; the page
+    shows only the last four characters. **Test** (JEV only) scores one frame
+    and names the problem: network, bad key, no credit, rate limit.
+  - Tested on a camera on 18 Dec 2026: about 1.5 s from picture to Slack's
+    reply, and alerts still sent after a restart with keep-on.
+
+Next, in the order of the plan: model keys in first-run setup, settings,
+health, ask.
 
 ## The setup page
 

@@ -27,6 +27,7 @@ static const cambot_config_field_t FIELDS[] = {
     FIELD(idx_motion, false, false),
     FIELD(caption_model, false, false),
     FIELD(daily_cap, false, false),
+    FIELD(idx_keep, false, false),
 };
 
 #define FIELD_COUNT (sizeof FIELDS / sizeof FIELDS[0])
@@ -61,6 +62,7 @@ void cambot_config_defaults(cambot_config_t *cfg) {
     strcpy(cfg->idx_motion, "10");
     strcpy(cfg->caption_model, "gpt-4.1-mini");
     strcpy(cfg->daily_cap, "5000");
+    strcpy(cfg->idx_keep, "off");
 }
 
 /* Printable ASCII with no spaces: tokens, keys. */
@@ -228,7 +230,7 @@ cambot_config_err_t cambot_config_check(const char *key, const char *value) {
     if (strcmp(key, "tz") == 0) {
         return is_tz(value) ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
     }
-    if (strcmp(key, "face_mask") == 0) {
+    if (strcmp(key, "face_mask") == 0 || strcmp(key, "idx_keep") == 0) {
         return strcmp(value, "on") == 0 || strcmp(value, "off") == 0 ? CAMBOT_CONFIG_OK : CAMBOT_CONFIG_BAD_VALUE;
     }
     if (strcmp(key, "face_model") == 0) {

@@ -41,6 +41,7 @@ typedef struct {
     char idx_motion[5];      /* motion score (per mille) that counts as motion, 1 to 1000 */
     char caption_model[48];  /* OpenAI model for captions */
     char daily_cap[7];       /* indexed frames per UTC day, 0 to 100000 */
+    char idx_keep[4];        /* on or off: turn captions and watch back on at boot as they were last set */
 } cambot_config_t;
 
 typedef struct {
@@ -65,7 +66,8 @@ const cambot_config_field_t *cambot_config_field(const char *key);
 /* Empty strings everywhere, tz "UTC", orientation "rotate180" (how the case
  * holds the board), face_mask "on", face_model "accurate", and indexing:
  * keyframes every 3 s with motion and 60 s without, motion at 10 per mille,
- * captions by gpt-4.1-mini, at most 5000 indexed frames a day. */
+ * captions by gpt-4.1-mini, at most 5000 indexed frames a day, and idx_keep
+ * "off" (the indexing switches boot off). */
 void cambot_config_defaults(cambot_config_t *cfg);
 
 /* Check one value for a field. Does not change cfg. */

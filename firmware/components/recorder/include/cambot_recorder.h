@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <time.h>
 
+#include "cambot_alert.h"
 #include "cambot_keyframe.h"
 #include "esp_err.h"
 #include "esp_http_server.h"
@@ -17,6 +18,12 @@
 
 esp_err_t cambot_recorder_start(SemaphoreHandle_t camera_lock);
 void cambot_indexer_start(void);
+/* The owner's "keep indexing on across restarts" setting (idx_keep). Set it
+ * before cambot_indexer_start: with it on, captions and watch start as they
+ * were last switched (kept in NVS); with it off they start off. Either way
+ * nothing is indexed until the clock is set (the recorder sends no keyframes
+ * before then). */
+void cambot_indexer_keep_on(bool keep);
 /* Copies the keys; later changes to the caller's strings do not reach the
  * indexer until it is called again. */
 void cambot_indexer_set_keys(const char *openai_key, const char *jev_key);
@@ -61,6 +68,8 @@ bool cambot_status_camera_ok(void);
  * code (caption_failed or watch_failed), empty for none, and when (Unix s). */
 void cambot_index_model_use(int *frames_today, int *frames_cap, char *last_error, size_t error_cap,
                             int64_t *last_error_at);
+/* Alerts sent and failed since boot, with the last of each (no web address). */
+void cambot_index_alert_log(cambot_alert_log_t *out);
 SemaphoreHandle_t cambot_recorder_lock(void);
 
 /* Make the minute being recorded readable up to now. FATFS writes a file's

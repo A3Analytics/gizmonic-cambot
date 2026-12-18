@@ -448,7 +448,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {description: "`{\"error\":\"noul\"}`: no stored noul with that name."}
         "409": {description: "`{\"error\":\"no_key\",\"key\":\"jev\"}`: set the JEV key first (`PUT /api/v1/keys/jev`)."}
-        "502": {description: "`{\"error\":\"model\"}`: JEV failed or gave no score."}
+        "502": {description: "`{\"error\":\"model\",\"reason\":...,\"status\":...}`: JEV failed or gave no score. `status` is JEV's HTTP status (0 for no reply); `reason` is `key` (401, 403), `credit` (402), `limit` (429), `not_found` (404), `server` (5xx), `request` (other 4xx), `network` (no reply) or `reply` (no usable score)."}
         "503": {description: "`{\"error\":\"no_frame\"}`, `{\"error\":\"privacy\"}` (masking failed, nothing sent) or `{\"error\":\"busy\"}` (another test is running)."}
         "504": {description: "`{\"error\":\"timeout\"}`: no answer in 45 s."}
   /api/v1/nouls/{name}:
@@ -1039,6 +1039,7 @@ components:
           properties:
             enabled: {type: boolean}
             watch: {type: boolean}
+            keep_on: {type: boolean}
             active_s: {$ref: "#/components/schemas/IndexingSettings/properties/active_s"}
             idle_s: {$ref: "#/components/schemas/IndexingSettings/properties/idle_s"}
             motion_min: {$ref: "#/components/schemas/IndexingSettings/properties/motion_min"}
@@ -1055,7 +1056,7 @@ components:
     IndexingSettings:
       type: object
       additionalProperties: false
-      required: [enabled, watch, active_s, idle_s, motion_min, caption_model, daily_cap]
+      required: [enabled, watch, keep_on, active_s, idle_s, motion_min, caption_model, daily_cap]
       description: |
         Requirement I-1. A frame becomes a keyframe (sent for a caption or
         watch answer) when it moved by at least `motion_min` and `active_s`
@@ -1064,8 +1065,15 @@ components:
         the previous frame, in thousandths of full scale (TBV: the default 10
         is not yet tuned on real benches).
       properties:
-        enabled: {type: boolean, description: Captions with the model. Live only; boots off.}
-        watch: {type: boolean, description: JEV watch questions. Live only; boots off.}
+        enabled: {type: boolean, description: Captions with the model. Boots off unless `keep_on`.}
+        watch: {type: boolean, description: JEV watch questions and their alerts. Boots off unless `keep_on`.}
+        keep_on:
+          type: boolean
+          default: false
+          description: |
+            Kept in NVS. When true, `enabled` and `watch` start at boot as they
+            were last set, so a power cut does not stop alerts. Nothing is
+            indexed until the camera clock is set.
         active_s: {type: integer, minimum: 1, maximum: 600, default: 3}
         idle_s: {type: integer, minimum: 0, maximum: 86400, default: 60, description: 0 means no keyframes without motion.}
         motion_min: {type: integer, minimum: 1, maximum: 1000, default: 10}
@@ -1248,9 +1256,20 @@ components:
       unevaluatedProperties: false
     HealthDetail:
       allOf: [{$ref: "#/components/schemas/HealthFields"}]
-      required: [indexing, watch, hours_kept, model, memory]
+      required: [indexing, watch, hours_kept, model, memory, keep_on, alerts]
       unevaluatedProperties: false
       properties:
+        keep_on: {type: boolean, description: "The owner's keep-on setting (`indexing.keep_on`): captions and watch start at boot as last set."}
+        alerts:
+          type: object
+          additionalProperties: false
+          required: [sent, failed, last_sent, last_failure]
+          description: Noul alerts since boot. Never includes the alert web address.
+          properties:
+            sent: {type: integer, minimum: 0}
+            failed: {type: integer, minimum: 0}
+            last_sent: {$ref: "#/components/schemas/AlertEvent"}
+            last_failure: {$ref: "#/components/schemas/AlertEvent"}
         indexing: {type: boolean, description: Captioning with the model is on.}
         watch: {type: boolean, description: JEV watch questions are on.}
         hours_kept:
@@ -1279,6 +1298,18 @@ components:
             heap_free: {type: integer, minimum: 0, description: Internal heap free, bytes.}
             heap_min_free: {type: integer, minimum: 0, description: Lowest internal heap free since boot, bytes.}
             psram_free: {type: integer, minimum: 0}
+    AlertEvent:
+      type: [object, "null"]
+      additionalProperties: false
+      required: [at, noul, when, status, latency_ms, error]
+      description: One alert POST, or null for none since boot.
+      properties:
+        at: {type: integer, description: Unix seconds when the POST finished.}
+        noul: {type: string, description: The noul's name.}
+        when: {enum: ["yes", "no"], description: The side that fired.}
+        status: {type: [integer, "null"], description: The web address's HTTP status; null when there was no reply.}
+        latency_ms: {type: [integer, "null"], minimum: 0, description: From taking the keyframe to the reply.}
+        error: {enum: [null, http, network], description: "Null when sent; `http` for a reply outside 2xx; `network` for no reply."}
     JsonRpcRequest:
       type: object
       required: [jsonrpc, method]

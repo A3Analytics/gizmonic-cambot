@@ -14,8 +14,9 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
-#include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "mbedtls/base64.h"
+#include "nvs.h"
 #include "cambot_alert.h"
 #include "cambot_keyframe.h"
 #include "cambot_noul_check.h"
@@ -35,6 +36,7 @@
 #define ALERT_SLOTS 16
 
 typedef struct {
+    int64_t captured_ms; /* esp_timer ms when the keyframe was taken, for alert latency */
     uint8_t *jpeg;
     size_t len;
     time_t when;
@@ -103,6 +105,15 @@ static time_t budget_day;
 static volatile bool index_enabled;
 static volatile bool jev_enabled;
 static alert_slot_t alert_slots[ALERT_SLOTS];
+static bool keep_on;
+static cambot_alert_log_t alert_log;
+static portMUX_TYPE alert_mux = portMUX_INITIALIZER_UNLOCKED;
+
+void cambot_index_alert_log(cambot_alert_log_t *out) {
+    taskENTER_CRITICAL(&alert_mux);
+    *out = alert_log;
+    taskEXIT_CRITICAL(&alert_mux);
+}
 
 #define CAPTION_FORMAT                                                                                   \
     "Return only a JSON object with keys caption (string), objects (array of strings), "                \
@@ -162,9 +173,47 @@ void cambot_indexer_keyframe_rule(cambot_keyframe_rule_t *rule) {
     rule->motion_min = rule_motion_min;
 }
 
+/* The switches as last set, in NVS (namespace cambot_sw), so the owner's
+ * keep-on setting can restore them at boot. Read only when it is on. */
+#define SWITCH_NS "cambot_sw"
+
+static void save_switch(const char *key, bool on) {
+    nvs_handle_t nvs;
+    if (nvs_open(SWITCH_NS, NVS_READWRITE, &nvs) != ESP_OK) {
+        printf("index=switch_not_saved\n");
+        return;
+    }
+    if (nvs_set_u8(nvs, key, on ? 1 : 0) != ESP_OK || nvs_commit(nvs) != ESP_OK) {
+        printf("index=switch_not_saved\n");
+    }
+    nvs_close(nvs);
+}
+
+static bool saved_switch(const char *key) {
+    nvs_handle_t nvs;
+    uint8_t on = 0;
+    if (nvs_open(SWITCH_NS, NVS_READONLY, &nvs) != ESP_OK) {
+        return false;
+    }
+    if (nvs_get_u8(nvs, key, &on) != ESP_OK) {
+        on = 0;
+    }
+    nvs_close(nvs);
+    return on == 1;
+}
+
+void cambot_indexer_keep_on(bool keep) {
+    if (keep && !keep_on && indexer_running) {
+        /* Turned on now: keep the switches as they are at this moment. */
+        save_switch("index", index_enabled);
+        save_switch("watch", jev_enabled);
+    }
+    keep_on = keep;
+}
+
 static void load_enabled(void) {
-    /* Always boot with indexing off. The registrar turns it on when needed. */
-    index_enabled = false;
+    /* Off at boot unless the owner chose to keep indexing on. */
+    index_enabled = keep_on && saved_switch("index");
 }
 
 bool cambot_indexer_enabled(void) {
@@ -172,14 +221,8 @@ bool cambot_indexer_enabled(void) {
 }
 
 bool cambot_indexer_set_enabled(bool enabled) {
-    FILE *file = fopen(CAMBOT_ROOT "/index_enabled", "w");
-    if (file) {
-        fputc(enabled ? '1' : '0', file);
-        fputc('\n', file);
-        fclose(file);
-    } else {
-        /* No card yet: keep the switch live in RAM so the registrar UX works. */
-        printf("index=ram_only\n");
+    if (enabled != index_enabled) {
+        save_switch("index", enabled);
     }
     index_enabled = enabled;
     printf("index=%s\n", enabled ? "started" : "stopped");
@@ -187,8 +230,7 @@ bool cambot_indexer_set_enabled(bool enabled) {
 }
 
 static void load_jev_enabled(void) {
-    /* Always boot with JEV off. */
-    jev_enabled = false;
+    jev_enabled = keep_on && saved_switch("watch");
 }
 
 bool cambot_jev_enabled(void) {
@@ -196,13 +238,8 @@ bool cambot_jev_enabled(void) {
 }
 
 bool cambot_jev_set_enabled(bool enabled) {
-    FILE *file = fopen(CAMBOT_ROOT "/jev_enabled", "w");
-    if (file) {
-        fputc(enabled ? '1' : '0', file);
-        fputc('\n', file);
-        fclose(file);
-    } else {
-        printf("jev=ram_only\n");
+    if (enabled != jev_enabled) {
+        save_switch("watch", enabled);
     }
     jev_enabled = enabled;
     printf("jev=%s\n", enabled ? "started" : "stopped");
@@ -767,8 +804,10 @@ static int *alert_previous(const char *name) {
     return &alert_slots[free_slot].previous_hit;
 }
 
-static void maybe_alert(const question_t *question, double score, const char *iso) {
+static void maybe_alert(const question_t *question, double score, const char *iso, int64_t captured_ms) {
     int *previous;
+    int status = 0;
+    cambot_alert_event_t event;
     int saved;
     const char *side;
     char text[320];
@@ -796,11 +835,17 @@ static void maybe_alert(const question_t *question, double score, const char *is
         *previous = saved;
         return;
     }
-    if (cambot_llm_alert(question->alert_url, printed) == ESP_OK) {
-        printf("alert=sent name=%s\n", question->name);
+    bool ok = cambot_llm_alert(question->alert_url, printed, &status) == ESP_OK;
+    int latency = captured_ms > 0 ? (int)(esp_timer_get_time() / 1000 - captured_ms) : -1;
+    cambot_alert_event(&event, (int64_t)time(NULL), question->name, question->alert_yes, score, ok, status, latency);
+    taskENTER_CRITICAL(&alert_mux);
+    cambot_alert_log_note(&alert_log, &event);
+    taskEXIT_CRITICAL(&alert_mux);
+    if (ok) {
+        printf("alert=sent name=%s status=%d latency_ms=%d\n", question->name, status, latency);
     } else {
         *previous = saved;
-        printf("alert=dropped name=%s\n", question->name);
+        printf("alert=dropped name=%s status=%d\n", question->name, status);
     }
     free(printed);
 }
@@ -826,7 +871,7 @@ static int box_edges(cJSON *answer, double *top, double *bottom, double *left, d
 }
 
 static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions, int count, cJSON *watch,
-                    cJSON *boxes, const char *iso, bool alerts) {
+                    cJSON *boxes, const char *iso, bool alerts, int64_t captured_ms) {
     char key[sizeof jev_key];
     cambot_jev_asset assets[QUESTION_MAX * EXAMPLE_MAX];
     char asset_keys[QUESTION_MAX * EXAMPLE_MAX][16];
@@ -923,7 +968,7 @@ static bool ask_jev(const uint8_t *jpeg, size_t len, const question_t *questions
             cJSON_AddNumberToObject(watch, questions[i].label, score);
             any = true;
             if (alerts) {
-                maybe_alert(&questions[i], score, iso);
+                maybe_alert(&questions[i], score, iso, captured_ms);
             }
             if (!questions[i].box || score < 0.5) {
                 continue;
@@ -1264,7 +1309,8 @@ static void flush_batch(keyframe_t *batch, int count) {
         bool have_watch = false;
         stamp(batch[i].when, iso, sizeof iso, day, sizeof day, hour, sizeof hour);
         if (jev_enabled && watch && boxes) {
-            have_watch = ask_jev(safe.jpeg, safe.len, questions, question_count, watch, boxes, iso, true);
+            have_watch = ask_jev(safe.jpeg, safe.len, questions, question_count, watch, boxes, iso, true,
+                                 batch[i].captured_ms);
         }
         if (caption || have_watch) {
             write_record(&batch[i], caption, watch, boxes, have_watch);
@@ -1347,12 +1393,17 @@ static void run_noul_test(struct noul_test *test) {
     cJSON *boxes = cJSON_CreateArray();
     char iso[40], day[16], hour[8];
     stamp(time(NULL), iso, sizeof iso, day, sizeof day, hour, sizeof hour);
-    bool answered = watch && boxes && ask_jev(safe.jpeg, safe.len, &question, 1, watch, boxes, iso, false);
+    bool answered = watch && boxes && ask_jev(safe.jpeg, safe.len, &question, 1, watch, boxes, iso, false, 0);
     cambot_privacy_done(&safe);
     if (!answered) {
         cJSON_Delete(watch);
         cJSON_Delete(boxes);
-        test_reply(test, 502, "{\"error\":\"model\"}");
+        /* Say why, so the companion's key Test can name the problem. */
+        int status = cambot_llm_jev_last_status();
+        char why[96];
+        snprintf(why, sizeof why, "{\"error\":\"model\",\"reason\":\"%s\",\"status\":%d}",
+                 cambot_llm_failure_reason(status), status);
+        test_reply(test, 502, why);
         return;
     }
     frames_today++; /* a model call, counted like any other */
@@ -1461,6 +1512,7 @@ void cambot_indexer_submit(const uint8_t *jpeg, size_t len, time_t when, uint16_
     }
     memcpy(copy, jpeg, len);
     keyframe_t item = {
+        .captured_ms = esp_timer_get_time() / 1000,
         .jpeg = copy,
         .len = len,
         .when = when,

@@ -38,3 +38,9 @@ int cambot_jev_body(char *dst, size_t cap, const char *model, const char *questi
 int cambot_jev_request(char *dst, size_t cap, const char *model, const char *photo_b64,
                         const cambot_jev_asset *assets, int asset_count,
                         const cambot_jev_question *questions, int question_count);
+
+/* Why a model call failed, from its HTTP status (0 for no reply): "network",
+ * "key" (401, 403), "credit" (402), "limit" (429), "not_found" (404),
+ * "server" (5xx), "request" (other 4xx) or "reply" (a 2xx the camera could
+ * not use). */
+const char *cambot_llm_failure_reason(int http_status);

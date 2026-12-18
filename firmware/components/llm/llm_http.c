@@ -184,6 +184,11 @@ esp_err_t cambot_llm_jev(const char *api_key, const uint8_t *jpeg, size_t jpeg_l
  * costs about 1.8 s on the camera; a reused connection skips it. */
 static esp_http_client_handle_t jev_client;
 static SemaphoreHandle_t jev_lock;
+static volatile int jev_last_status;
+
+int cambot_llm_jev_last_status(void) {
+    return jev_last_status;
+}
 
 static void jev_drop(void) {
     if (jev_client) {
@@ -274,6 +279,7 @@ esp_err_t cambot_llm_jev_post(const char *api_key, const char *body, char *out, 
         /* The server closed the idle connection; one retry on a fresh one. */
         err = jev_exchange(auth, body, out, out_cap, &status, &reused);
     }
+    jev_last_status = err == ESP_OK ? status : 0;
     xSemaphoreGive(jev_lock);
     memset(auth, 0, strlen(api_key) + 8);
     free(auth);
@@ -295,12 +301,15 @@ esp_err_t cambot_llm_jev_post(const char *api_key, const char *body, char *out, 
     return ESP_OK;
 }
 
-esp_err_t cambot_llm_alert(const char *url, const char *json_body) {
+esp_err_t cambot_llm_alert(const char *url, const char *json_body, int *http_status) {
     esp_http_client_config_t cfg;
     esp_http_client_handle_t client;
     int body_len;
     int status_code = 0;
     esp_err_t err;
+    if (http_status) {
+        *http_status = 0;
+    }
     if (!url || strncmp(url, "https://", 8) != 0 || !json_body || !json_body[0]) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -326,6 +335,9 @@ esp_err_t cambot_llm_alert(const char *url, const char *json_body) {
     }
     esp_http_client_cleanup(client);
     ESP_LOGI(TAG, "alert_http status=%d", status_code);
+    if (http_status) {
+        *http_status = status_code;
+    }
     if (err != ESP_OK) {
         return err;
     }
