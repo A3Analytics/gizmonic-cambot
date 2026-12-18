@@ -89,6 +89,11 @@ jobs:
           want = os.path.join(os.environ["APPDATA"], "cambot")
           assert lines[1].strip() == f"settings in {want}", lines
           PY
+      - name: Run the script meant for a real PC
+        # CI has no camera, no prompts and no SmartScreen; this checks that the
+        # script itself works.
+        shell: pwsh
+        run: ./companion/windows/test-windows.ps1 -Exe dist\cambot.exe
       - name: Defender scan of the .exe
         # A false positive here is what users would see. Runners may have
         # Defender off; then this step only says so.
