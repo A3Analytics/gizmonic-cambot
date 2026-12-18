@@ -110,6 +110,10 @@ cambot --version
 
 With `uv` instead of pipx, use `uvx cambot` wherever this guide says `cambot`.
 
+On Windows without Python, download `cambot.exe` from the latest release and
+use `.\cambot.exe` wherever this guide says `cambot`
+([details](../companion/README.md#on-windows-without-python)).
+
 **Expect:** `cambot --version` prints a version. For option B,
 `idf.py --version` prints v5.5.
 
